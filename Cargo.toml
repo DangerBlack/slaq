@@ -147,3 +147,9 @@ opt-level = 0
 # rebuilding every dependency.
 [profile.dev.package.slaq]
 opt-level = 2
+
+# screenshots 0.6 stopped compiling on Rust 1.100: two `method_call` sites
+# left the reply type to the never-type fallback, which changed. The vendored
+# copy only annotates them as `()`; drop it when moving to a fixed release.
+[patch.crates-io]
+screenshots = { path = "vendor/screenshots" }
