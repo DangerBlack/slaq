@@ -7485,6 +7485,51 @@ impl App {
         });
     }
 
+    /// Rings people into the call in progress (`rooms.notifyMember`, one per
+    /// person, as the official client does).
+    pub fn invite_to_call(&self, channel: String, user_ids: Vec<String>) {
+        let api = self.api_client.clone();
+        let state = self.state.clone();
+        tokio::spawn(async move {
+            let mut failed = None;
+            for u in &user_ids {
+                if let Err(e) = api.rooms_notify_member(&channel, u).await {
+                    tracing::warn!(user = %u, "huddle invite failed: {e:#}");
+                    failed = Some(e);
+                }
+            }
+            let mut s = state.write().await;
+            match failed {
+                None => s.status = t!("app.call_invited", n = user_ids.len()).to_string(),
+                Some(e) => s.fail(t!("app.call_invite_failed", e = e).to_string()),
+            }
+        });
+    }
+
+    /// Looks people up across the whole workspace and adds them to the known
+    /// names, so pickers find people never met in a conversation.
+    pub fn search_people(&self, query: String) {
+        let api = self.api_client.clone();
+        let state = self.state.clone();
+        tokio::spawn(async move {
+            let team = state.read().await.team_id.clone();
+            if team.is_empty() || query.trim().is_empty() {
+                return;
+            }
+            match api.users_search(&team, query.trim()).await {
+                Ok(found) if !found.is_empty() => {
+                    let mut s = state.write().await;
+                    let names = Arc::make_mut(&mut s.user_names);
+                    for (id, name) in found {
+                        names.entry(id).or_insert(name);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => tracing::debug!("people search failed: {e:#}"),
+            }
+        });
+    }
+
     /// Raises or lowers our hand in the call in progress.
     pub fn toggle_call_hand(&self) {
         let state = self.state.clone();

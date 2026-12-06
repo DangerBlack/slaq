@@ -16,6 +16,7 @@ gui:
   channel_name_hint: "channel-name"
   private_channel: "Private"
   create: "Create"
+  invite_to_huddle: "Invite to huddle"
   add_people: "Add people"
   invite: "Invite"
   group_search_hint: "Search people…"

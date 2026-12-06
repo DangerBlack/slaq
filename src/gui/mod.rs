@@ -1790,6 +1790,9 @@ struct NewChannel {
 #[derive(Default)]
 struct PeoplePick {
     invite_to: Option<String>,
+    /// Set when the picker rings people into the running huddle on this
+    /// channel instead.
+    ring_into: Option<String>,
     search: String,
     selected: std::collections::HashSet<String>,
 }
@@ -5593,8 +5596,10 @@ impl Gui {
         let mut cancel = false;
         let modal_resp = {
             let state = self.people_pick.as_mut().expect("checked above");
-            let invite = state.invite_to.is_some();
-            let title = if invite {
+            let invite = state.invite_to.is_some() || state.ring_into.is_some();
+            let title = if state.ring_into.is_some() {
+                t!("gui.invite_to_huddle").to_string()
+            } else if invite {
                 t!("gui.add_people").to_string()
             } else {
                 t!("gui.new_group_dm").to_string()
@@ -5602,11 +5607,16 @@ impl Gui {
             modal(ctx, "people_pick").show(ctx, |ui| {
                 ui.set_min_width(340.0);
                 ui.heading(title);
-                ui.add(
+                let typed = ui.add(
                     egui::TextEdit::singleline(&mut state.search)
                         .hint_text(t!("gui.group_search_hint").to_string())
                         .desired_width(320.0),
                 );
+                // Ask the workspace too: the local names only cover people
+                // already met in a conversation.
+                if typed.changed() && state.search.trim().chars().count() >= 2 {
+                    app.search_people(state.search.clone());
+                }
                 let q = state.search.to_lowercase();
                 egui::ScrollArea::vertical()
                     .max_height(260.0)
@@ -5660,6 +5670,13 @@ impl Gui {
         if confirm {
             let state = self.people_pick.as_ref().expect("checked above");
             let users: Vec<String> = state.selected.iter().cloned().collect();
+            if let Some(channel) = state.ring_into.clone() {
+                if !users.is_empty() {
+                    app.invite_to_call(channel, users);
+                    self.people_pick = None;
+                }
+                return;
+            }
             match state.invite_to.clone() {
                 Some(channel) if !users.is_empty() => {
                     app.invite_to_channel(channel, users);
@@ -8164,6 +8181,7 @@ impl Gui {
                             invite_to: Some(info.id.clone()),
                             search: String::new(),
                             selected: std::collections::HashSet::new(),
+                            ring_into: None,
                         });
                     }
                     if do_leave {
@@ -9989,6 +10007,16 @@ impl Gui {
                     }
                     if hand.clicked() {
                         self.app.toggle_call_hand();
+                    }
+                    if ui
+                        .button(t!("gui.invite").to_string())
+                        .on_hover_text(t!("gui.invite_to_huddle").to_string())
+                        .clicked()
+                    {
+                        self.people_pick = Some(PeoplePick {
+                            ring_into: Some(call.channel.clone()),
+                            ..Default::default()
+                        });
                     }
                     for emoji in HUDDLE_REACTIONS {
                         if self.emoji_button(ui, emoji) {

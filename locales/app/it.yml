@@ -76,6 +76,8 @@ app:
   channel_created: "Canale creato"
   channel_create_failed: "Canale non creato: %{e}"
   group_opened: "Chat di gruppo aperta"
+  call_invited: "Persone invitate nella huddle: %{n}"
+  call_invite_failed: "Invito alla huddle non inviato: %{e}"
   group_open_failed: "Chat di gruppo non aperta: %{e}"
   channel_renamed: "Canale rinominato"
   channel_rename_failed: "Rinomina non riuscita: %{e}"

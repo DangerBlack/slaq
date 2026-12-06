@@ -1548,6 +1548,59 @@ pub async fn rooms_leave(
     .await
 }
 
+/// Rings someone into a huddle already running: `rooms.notifyMember`.
+///
+/// It is what the official client's "Invite people" sends, one call per
+/// person; the invitee receives the same `huddle_invite` event as when the
+/// huddle starts. The channel is the huddle's, not a DM with the invitee.
+pub async fn rooms_notify_member(&self, channel_id: &str, user_id: &str) -> Result<()> {
+    self.call_raw(
+        "rooms.notifyMember",
+        vec![
+            ("channel_id", channel_id),
+            ("user_id", user_id),
+            ("_x_reason", "huddle-notify-member"),
+        ],
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Searches the workspace's people by name: the edge cache endpoint the
+/// official client's pickers use, so people never seen in a conversation are
+/// found too. Returns `(user id, display name)` pairs, deactivated users
+/// excluded.
+pub async fn users_search(&self, team_id: &str, query: &str) -> Result<Vec<(String, String)>> {
+    let url = format!("https://edgeapi.slack.com/cache/{team_id}/users/search");
+    let body = serde_json::json!({
+        "token": self.creds.xoxc,
+        "include_profile_only_users": true,
+        "query": query,
+        "count": 24,
+        "fuzz": 1,
+        "enable_workspace_ranking": true,
+        "filter": "NOT deactivated",
+    });
+    let response = self
+        .http
+        .post(&url)
+        .header("Cookie", self.cookie_header())
+        .header("Content-Type", "text/plain;charset=UTF-8")
+        .body(body.to_string())
+        .send()
+        .await
+        .context("HTTP request to users/search failed")?;
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .context("Failed to parse users/search response")?;
+    if !body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let error = body.get("error").and_then(|v| v.as_str()).unwrap_or("unknown_error");
+        anyhow::bail!("users/search error: {error}");
+    }
+    Ok(parse_users_search(&body))
+}
+
 /// Like [`Client::call`] but returns the raw JSON.
 ///
 /// `call` deserialises into a type and discards the rest; here everything is
@@ -1861,9 +1914,52 @@ pub async fn users_list(&self) -> Result<Vec<UserInfo>> {
     }
 }
 
+/// Pulls `(id, name)` out of an edge `users/search` response, preferring the
+/// display name, then the real name, then the handle.
+fn parse_users_search(body: &serde_json::Value) -> Vec<(String, String)> {
+    let Some(results) = body.get("results").and_then(|r| r.as_array()) else {
+        return Vec::new();
+    };
+    let s = |v: Option<&serde_json::Value>| {
+        v.and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string)
+    };
+    results
+        .iter()
+        .filter_map(|u| {
+            let id = s(u.get("id"))?;
+            let p = u.get("profile");
+            let name = s(p.and_then(|p| p.get("display_name")))
+                .or_else(|| s(p.and_then(|p| p.get("real_name"))))
+                .or_else(|| s(u.get("real_name")))
+                .or_else(|| s(u.get("name")))
+                .unwrap_or_else(|| id.clone());
+            Some((id, name))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn users_search_prefers_display_then_real_name() {
+        let body = serde_json::json!({"ok": true, "results": [
+            {"id": "U1", "name": "ann", "profile": {"display_name": "Annie", "real_name": "Ann Smith"}},
+            {"id": "U2", "name": "bob", "profile": {"display_name": "", "real_name": "Bob Ross"}},
+            {"id": "U3", "name": "cat"},
+            {"name": "no-id"}
+        ]});
+        assert_eq!(
+            parse_users_search(&body),
+            vec![
+                ("U1".to_string(), "Annie".to_string()),
+                ("U2".to_string(), "Bob Ross".to_string()),
+                ("U3".to_string(), "cat".to_string()),
+            ]
+        );
+        assert!(parse_users_search(&serde_json::json!({"ok": true})).is_empty());
+    }
 
     /// A user with the given names; the username is fixed so the fallback is
     /// predictable.
