@@ -35,3 +35,4 @@ netlog*.json
 # egui_kittest snapshot artifacts (only the baseline .png is committed)
 tests/snapshots/*.new.png
 tests/snapshots/*.diff.png
+/dist/
