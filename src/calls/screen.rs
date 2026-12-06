@@ -90,6 +90,8 @@ pub enum Decoder {
     Av1(Av1Decoder),
     #[cfg(feature = "vp8")]
     Vp8(VpxDecoder),
+    #[cfg(feature = "video")]
+    H264(H264Decoder),
     /// Built without the codecs: the window says who is sharing and no more.
     None,
 }
@@ -98,8 +100,8 @@ impl Decoder {
     /// Picks the decoder from the codec that is actually arriving.
     ///
     /// Slack shares the screen in AV1, but a different client or platform may
-    /// well settle on something else, so the choice is made from the wire and
-    /// not assumed.
+    /// well settle on something else (an iPad: H.264), so the choice is made
+    /// from the wire and not assumed.
     #[allow(unused_variables)]
     pub fn new(mime: &str) -> Result<Self> {
         #[cfg(feature = "video")]
@@ -108,6 +110,7 @@ impl Decoder {
                 "video/AV1" => Ok(Self::Av1(Av1Decoder::new()?)),
                 #[cfg(feature = "vp8")]
                 "video/VP8" => Ok(Self::Vp8(VpxDecoder::new()?)),
+                "video/H264" => Ok(Self::H264(H264Decoder::new()?)),
                 other => anyhow::bail!("codec {other} not yet decodable"),
             }
         }
@@ -125,6 +128,8 @@ impl Decoder {
             Self::Av1(d) => d.decode(frame),
             #[cfg(feature = "vp8")]
             Self::Vp8(d) => d.decode(frame),
+            #[cfg(feature = "video")]
+            Self::H264(d) => d.decode(frame),
             Self::None => Ok(None),
         }
     }
@@ -132,11 +137,15 @@ impl Decoder {
 
 #[cfg(feature = "video")]
 pub use av1::Av1Decoder;
+#[cfg(feature = "video")]
+pub use h264::H264Decoder;
 #[cfg(feature = "vp8")]
 pub use vpx::VpxDecoder;
 
 #[cfg(feature = "video")]
 mod av1;
+#[cfg(feature = "video")]
+mod h264;
 #[cfg(feature = "vp8")]
 mod vpx;
 
@@ -197,5 +206,79 @@ mod tests {
     fn an_empty_frame_is_not_a_frame() {
         let mut f = Frames::default();
         assert_eq!(f.push(1, true, b""), None);
+    }
+}
+
+/// The whole H.264 receive path without a sender: frames encoded by OpenH264,
+/// cut into RTP payloads the way a sender does (FU-A at a 1200-byte MTU),
+/// depacketized, reassembled on the marker bit and decoded back to RGBA.
+#[cfg(all(test, feature = "video"))]
+mod h264_tests {
+    use super::*;
+    use openh264::encoder::Encoder;
+    use openh264::formats::{RgbSliceU8, YUVBuffer};
+    use webrtc::rtp::codecs::h264::{H264Packet, H264Payloader};
+    use webrtc::rtp::packetizer::{Depacketizer as _, Payloader as _};
+
+    const W: usize = 320;
+    const H: usize = 240;
+
+    fn picture(shift: usize) -> YUVBuffer {
+        // A gradient with detail, so the keyframe is far larger than one MTU.
+        let mut rgb = vec![0u8; W * H * 3];
+        for y in 0..H {
+            for x in 0..W {
+                let i = (y * W + x) * 3;
+                rgb[i] = ((x + shift) * 255 / W) as u8;
+                rgb[i + 1] = (y * 255 / H) as u8;
+                rgb[i + 2] = (((x ^ y) + shift) & 0xff) as u8;
+            }
+        }
+        YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (W, H)))
+    }
+
+    /// Payloads of one encoded frame; the last one carries the marker.
+    fn packetize(payloader: &mut H264Payloader, frame: &[u8]) -> Vec<(bool, bytes::Bytes)> {
+        let payloads = payloader
+            .payload(1200, &bytes::Bytes::copy_from_slice(frame))
+            .unwrap();
+        let n = payloads.len();
+        payloads.into_iter().enumerate().map(|(i, p)| (i + 1 == n, p)).collect()
+    }
+
+    #[test]
+    fn h264_frames_survive_rtp_and_decode() {
+        let mut encoder = Encoder::new().unwrap();
+        let mut payloader = H264Payloader::default();
+        let mut depacketizer = H264Packet::default();
+        let mut frames = Frames::default();
+        let mut decoder = Decoder::new("video/H264").unwrap();
+
+        let mut seq: u16 = 65_530; // across the 16-bit wrap on purpose
+        let mut pictures = 0;
+        let mut fragmented = false;
+        for shift in 0..3 {
+            let encoded = encoder.encode(&picture(shift * 7)).unwrap().to_vec();
+            let packets = packetize(&mut payloader, &encoded);
+            fragmented |= packets.len() > 1;
+            for (marker, payload) in packets {
+                let nal = depacketizer.depacketize(&payload).unwrap();
+                if let Some(frame) = frames.push(seq, marker, &nal) {
+                    if let Some(pic) = decoder.decode(&frame).unwrap() {
+                        assert_eq!((pic.width, pic.height), (W as u32, H as u32));
+                        assert_eq!(pic.rgba.len(), W * H * 4);
+                        pictures += 1;
+                    }
+                }
+                seq = seq.wrapping_add(1);
+            }
+        }
+        assert!(fragmented, "the keyframe should have needed FU-A");
+        assert!(pictures >= 2, "decoded {pictures} pictures out of 3 frames");
+    }
+
+    #[test]
+    fn unknown_codecs_are_refused_not_misdecoded() {
+        assert!(Decoder::new("video/VP9").is_err());
     }
 }

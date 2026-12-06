@@ -18,7 +18,7 @@ default = ["gui", "vp8"]
 gui = ["dep:eframe", "dep:egui", "dep:rfd", "dep:arboard", "video"]
 # Showing a screen someone else is sharing. Separate because it is the only
 # native dependency, and it costs a long first build.
-video = ["dep:rav1d"]
+video = ["dep:rav1d", "dep:openh264"]
 # VP8, through libvpx: the codec our screen-share send uses, so it is on by
 # default. Building libvpx from source costs ~15 minutes the first time.
 vp8 = ["dep:shiguredo_libvpx"]
@@ -65,6 +65,9 @@ sonora = { version = "0.2", default-features = false }
 # VP8, for a shared screen. Built from source so the binary stays
 # self-contained; it needs nasm and the llvm-tools rustup component to build.
 shiguredo_libvpx = { version = "2026.1", features = ["source-build"], optional = true }
+# H.264 screen shares (iPad, Safari, …): Cisco's OpenH264, compiled in (BSD-2).
+# Decoder only is used. See docs/roadmap.md for why it is built from source.
+openh264 = { version = "0.9", optional = true }
 # AV1, which is what Slack shares a screen in. Pure Rust: no C toolchain.
 rav1d = { version = "1.1", optional = true }
 # Immagini dagli appunti: egui espone solo il testo, e uno screenshot

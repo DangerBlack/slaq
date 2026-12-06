@@ -198,7 +198,11 @@ async fn show_screen(
     info!("screen incoming, codec {codec}");
 
     let is_vp8 = codec == "video/VP8";
-    let mut frames = if is_vp8 {
+    // H.264 (an iPad, Safari) goes through its own depacketizer — single NAL
+    // units, STAP-A aggregates and FU-A fragments, turned into Annex-B — and
+    // then the same marker-bit reassembly as VP8.
+    let is_h264 = codec.eq_ignore_ascii_case("video/H264");
+    let mut frames = if is_vp8 || is_h264 {
         Reassembler::Vp8(Default::default())
     } else {
         Reassembler::Av1(Default::default())
@@ -213,7 +217,8 @@ async fn show_screen(
         },
     ));
     let mut vp8 = webrtc::rtp::codecs::vp8::Vp8Packet::default();
-    let mut av1_dump = if is_vp8 {
+    let mut h264 = webrtc::rtp::codecs::h264::H264Packet::default();
+    let mut av1_dump = if is_vp8 || is_h264 {
         None
     } else {
         std::env::var_os("SLAQ_DUMP_AV1").and_then(|p| std::fs::File::create(p).ok())
@@ -239,6 +244,11 @@ async fn show_screen(
             let d = pkt.header.sequence_number.wrapping_sub(prev) as u32;
             if d > 1 && d < 5000 {
                 lost += (d - 1) as u64;
+            }
+            // A gap may have cut an FU-A fragment in half: the depacketizer
+            // holds the first part, and must not glue it to the next frame.
+            if d != 1 {
+                h264 = Default::default();
             }
         }
         last_seq = Some(pkt.header.sequence_number);
@@ -300,6 +310,14 @@ async fn show_screen(
                 Ok(p) => frames.push(pkt.header.sequence_number, pkt.header.marker, &p),
                 Err(e) => {
                     warn!("VP8 packet dropped: {e}");
+                    continue;
+                }
+            }
+        } else if is_h264 {
+            match h264.depacketize(&pkt.payload) {
+                Ok(p) => frames.push(pkt.header.sequence_number, pkt.header.marker, &p),
+                Err(e) => {
+                    warn!("H.264 packet dropped: {e}");
                     continue;
                 }
             }
