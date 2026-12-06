@@ -462,6 +462,18 @@ enum Command {
 #[cfg(feature = "mods")]
 #[derive(Subcommand)]
 enum ModsAction {
+    /// Install a mod from a `.zip` (a path or an http(s) URL); with `--grant`
+    /// it also grants what the manifest asks for, in one command
+    Install {
+        /// The mod archive: a local `.zip`, or an http(s) URL to one
+        source: String,
+        /// Also grant every capability the manifest asks for (the consent)
+        #[arg(long)]
+        grant: bool,
+        /// Replace an already installed mod with the same id
+        #[arg(long)]
+        force: bool,
+    },
     /// List installed mods with their requested and granted capabilities
     List,
     /// Grant capabilities to a mod (by manifest id)
@@ -713,6 +725,100 @@ fn grant_details(
 #[cfg(feature = "mods")]
 fn installed_request(id: &str, what: &str) -> anyhow::Result<mods::capability::Requested> {
     installed_package(id, what).map(|l| l.requested)
+}
+
+/// Grants `caps` to the installed mod `id`, seeding the read scope and egress
+/// allow-list from the package. Shared by `slaq mods grant` and
+/// `slaq mods install --grant`.
+#[cfg(feature = "mods")]
+fn grant_capabilities(id: &str, caps: &[mods::capability::Capability]) -> anyhow::Result<()> {
+    // The read scope and egress allow-list are part of the consent: seed them
+    // from the installed package. Re-granting never widens (`Consent::grant`
+    // keeps them); revoke first to change them.
+    let (manifest_scope, manifest_egress) = grant_details(id, caps)?;
+    let path = mods::consent::default_path()?;
+    // Serialize concurrent `slaq mods` transactions so a grant cannot resurrect
+    // a capability another command just revoked.
+    let _lock = mods::consent::lock(&path)?;
+    let mut consent = mods::consent::Consent::load(&path)?;
+    let before = consent.granted(id);
+    consent.grant_full(id, caps, manifest_scope.clone(), manifest_egress.clone());
+    let after = consent.granted(id);
+    consent.save(&path)?;
+    println!(
+        "granted {} capability(ies) to {}",
+        after.difference(&before).count(),
+        mods::sanitize_log(id)
+    );
+    if manifest_scope.is_some() {
+        // Show the scope actually enforced (the user's choice, or min of consent
+        // and manifest), as `mods list` does.
+        let effective = installed_request(id, "granting")
+            .ok()
+            .and_then(|req| mods::consent::Grants::effective_read_scope(&req, &consent.entry(id)));
+        match effective {
+            Some(scope) => println!("  read scope: {}", describe_scope(&scope)),
+            None => println!("  read scope: denied (no channels in scope)"),
+        }
+    }
+    println!("  {}", mods::sanitize_log(&path.display().to_string()));
+    Ok(())
+}
+
+/// The bytes of a mod archive: a local `.zip`, or an http(s) URL to one.
+#[cfg(feature = "mods")]
+async fn fetch_package(source: &str) -> anyhow::Result<Vec<u8>> {
+    let lower = source.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        let max = mods::install::MAX_DOWNLOAD;
+        // `no_gzip`: a decoded body arrives without a `Content-Length`, and the
+        // cap has to see the bytes that actually come in. The timeout bounds a
+        // server that drips.
+        let client = reqwest::Client::builder()
+            .no_gzip()
+            .timeout(std::time::Duration::from_secs(120))
+            .user_agent(USER_AGENT)
+            .build()
+            .context("cannot build the HTTP client")?;
+        let mut resp = client
+            .get(source)
+            .send()
+            .await
+            .with_context(|| format!("cannot fetch {source}"))?;
+        if !resp.status().is_success() {
+            anyhow::bail!("{} answered {}", source, resp.status());
+        }
+        if let Some(len) = resp.content_length()
+            && len > max
+        {
+            anyhow::bail!("the archive is larger than {} MiB", max / (1024 * 1024));
+        }
+        // Enforce the cap on the chunks, not after buffering them whole: a
+        // chunked or lying response would otherwise be fully in memory before
+        // any check could refuse it.
+        let mut buf: Vec<u8> = Vec::new();
+        let mut total: u64 = 0;
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .with_context(|| format!("cannot read {source}"))?
+        {
+            total = total.saturating_add(chunk.len() as u64);
+            if total > max {
+                anyhow::bail!("the archive is larger than {} MiB", max / (1024 * 1024));
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        Ok(buf)
+    } else {
+        // A local archive is bounded the same way (the unpacked side has its
+        // own cap, but reading a 4 GiB file into memory is already too late).
+        mods::read_bounded(
+            std::path::Path::new(source),
+            mods::install::MAX_DOWNLOAD as usize,
+        )
+        .with_context(|| format!("cannot read {source}"))
+    }
 }
 
 /// `slaq mods keep-secrets|forget-secrets`: the secrets saved for an earlier
@@ -1629,6 +1735,46 @@ async fn main() -> Result<()> {
         }
         #[cfg(feature = "mods")]
         Command::Mods { action } => match action {
+            ModsAction::Install {
+                source,
+                grant,
+                force,
+            } => {
+                let bytes = fetch_package(&source).await?;
+                let installed = mods::install::from_zip(&bytes, &mods::default_dir()?, force)?;
+                println!(
+                    "installed {} {} ({})",
+                    mods::sanitize_log(&installed.name),
+                    mods::sanitize_log(&installed.version),
+                    mods::sanitize_log(&installed.id)
+                );
+                println!(
+                    "  {}",
+                    mods::sanitize_log(&installed.dir.display().to_string())
+                );
+                let caps: Vec<mods::capability::Capability> =
+                    installed.requested.caps().iter().copied().collect();
+                if caps.is_empty() {
+                    println!("  it asks for no capabilities");
+                } else if grant {
+                    // Say what is being granted *before* granting it: `--grant`
+                    // is the explicit consent, and it must be visible — the
+                    // egress hosts included, since they decide where data goes.
+                    println!("  granting: {}", installed.requested.names().join(" "));
+                    let egress = installed.requested.egress();
+                    if !egress.is_empty() {
+                        println!("  egress hosts: {}", egress.join(" "));
+                    }
+                    grant_capabilities(&installed.id, &caps)?;
+                } else {
+                    println!(
+                        "  grant them with: slaq mods grant {} {}",
+                        mods::sanitize_log(&installed.id),
+                        installed.requested.names().join(" ")
+                    );
+                }
+                println!("  restart slaq (or reload the mods) to load it");
+            }
             ModsAction::List => list_mods()?,
             ModsAction::Grant { id, capabilities } => {
                 if !mods::valid_mod_id(&id) {
@@ -1638,43 +1784,7 @@ async fn main() -> Result<()> {
                     );
                 }
                 let caps = parse_capabilities(&capabilities)?;
-                // The read scope and egress allow-list are part of the consent:
-                // seed them from the installed package. Re-granting never widens
-                // (`Consent::grant` keeps them); revoke first to change them.
-                let (manifest_scope, manifest_egress) = grant_details(&id, &caps)?;
-                let path = mods::consent::default_path()?;
-                // Serialize concurrent `slaq mods` transactions so a grant cannot
-                // resurrect a capability another command just revoked.
-                let _lock = mods::consent::lock(&path)?;
-                let mut consent = mods::consent::Consent::load(&path)?;
-                let before = consent.granted(&id);
-                consent.grant_full(
-                    &id,
-                    &caps,
-                    manifest_scope.clone(),
-                    manifest_egress.clone(),
-                );
-                let after = consent.granted(&id);
-                consent.save(&path)?;
-                println!(
-                    "granted {} capability(ies) to {}",
-                    after.difference(&before).count(),
-                    mods::sanitize_log(&id)
-                );
-                if manifest_scope.is_some() {
-                    // Show the scope actually enforced (the user's choice, or
-                    // min of consent and manifest), as `mods list` does.
-                    let effective = installed_request(&id, "granting")
-                        .ok()
-                        .and_then(|req| {
-                            mods::consent::Grants::effective_read_scope(&req, &consent.entry(&id))
-                        });
-                    match effective {
-                        Some(scope) => println!("  read scope: {}", describe_scope(&scope)),
-                        None => println!("  read scope: denied (no channels in scope)"),
-                    }
-                }
-                println!("  {}", mods::sanitize_log(&path.display().to_string()));
+                grant_capabilities(&id, &caps)?;
             }
             ModsAction::Revoke { id, capabilities } => {
                 if !mods::valid_mod_id(&id) {

@@ -24,7 +24,7 @@ video = ["dep:rav1d"]
 vp8 = ["dep:shiguredo_libvpx"]
 # The mod host: loads and runs WASM components (see docs/mods/). Optional, so
 # the default build is unaffected until the host is ready.
-mods = ["dep:wasmtime"]
+mods = ["dep:wasmtime", "dep:zip"]
 
 [dependencies]
 # Mod host runtime (WebAssembly component model). Optional, behind `mods`.
@@ -104,6 +104,8 @@ bytes = "1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 base64 = "0.23.1"
 rust-i18n = "4.2.4"
+# `slaq mods install`: unpack a mod archive. Deflate only (no zopfli), behind `mods`.
+zip = { version = "9.3.0", optional = true, default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service = { version = "4", features = ["rt-async-io-crypto-rust"] }

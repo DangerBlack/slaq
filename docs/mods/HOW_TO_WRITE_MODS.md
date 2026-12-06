@@ -470,12 +470,18 @@ slaq mod --dir ./mymod --grant filesystem --fs-slot docs=/tmp/docs-demo
 **Installed-mod consent** (persisted; used by the GUI/TUI at startup):
 
 ```sh
+slaq mods install ./mymod-0.1.0.zip --grant   # install + grant, one command
 slaq mods list                                  # requested vs granted caps
 slaq mods grant  com.example.mymod messages.read ui.message_decoration
 slaq mods revoke com.example.mymod net.egress
 slaq mods map    com.example.mymod docs /home/me/notes      # filesystem slot → dir
 slaq mods unmap  com.example.mymod docs
 ```
+
+`mods install` takes a local `.zip` or an `http(s)` URL to one: it unpacks it
+into `~/.config/slaq/mods/<manifest id>/` (rejecting entry paths that would
+escape the folder) and validates the package with the same loader the app uses.
+Without `--grant` it prints the `mods grant` line to run.
 
 Grants take effect on the next load. The GUI/TUI also show an in-app consent
 prompt at startup for any undecided mod.

@@ -38,6 +38,7 @@ pub mod capability;
 pub mod consent;
 pub mod events;
 pub mod fs;
+pub mod install;
 pub mod settings;
 pub mod sql;
 pub mod store;

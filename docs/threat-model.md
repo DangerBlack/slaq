@@ -137,6 +137,15 @@ A mod is a WebAssembly component. What constrains it, and where:
   - The user can stop it at once from **Running mods**; in-flight requests are
     cancelled.
   - A trapping mod is quarantined without affecting the others.
+- **Installation is itself an untrusted-input path.** `slaq mods install` fetches
+  a `.zip` from a URL or a file: entry paths are resolved so nothing can be
+  written outside the package folder, the downloaded and unpacked sizes are
+  capped, and the package is validated with the same loader the app uses. The
+  transport is the only trust in a URL install — there is no signature or
+  checksum — and `--grant` is the user's explicit consent (without it the
+  capabilities, including the egress hosts, are only printed). Secrets stay
+  bound to the exact package fingerprint, so a replacement under the same id
+  does not receive an older version's secrets.
 - **Output.** Everything a mod shows is size-capped and sanitized by the host
   before a front end gets it (`sanitize` / `sanitize_multiline` in
   `src/mods/mod.rs`): its notes, views, dialogs, names and labels.
