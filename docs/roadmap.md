@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-11-03 (the latest update entry is first). The order is by *how often it forces you to reopen
+Status as of 2026-12-06 (the latest update entry is first). The order is by *how often it forces you to reopen
 Slack*, not by difficulty.
 
 Effort legend: **S** a few hours · **M** a day · **L** several days.
@@ -8,6 +8,29 @@ Effort legend: **S** a few hours · **M** a day · **L** several days.
 The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
+
+## Update — 2026-12-06 — 0.10.0
+
+- **0.10.0: a mod installs in one command, and Linux can import its Slack
+  Desktop session.**
+  - **`slaq mods install <.zip | url> [--grant]`.** Download or read the
+    archive, check it with the same loader the app uses, move it into place;
+    `--grant` shows what the mod asks for (its egress hosts too) and grants it.
+    Zip-slip proof, size-capped while streaming, and a failed install never
+    touches the working copy.
+  - **Importing the Slack Desktop session works on Linux** (first outside
+    contribution, #6 by @tsoernes). It had never worked: the key was looked up
+    under the wrong keyring attributes, derived with macOS's 1003 PBKDF2
+    rounds instead of Linux's 1, and newer cookie stores prefix the value with
+    a host digest. The local store is now read from a private RAM snapshot with
+    a real LevelDB reader, and a token is only ever sent to a
+    `https://*.slack.com/` workspace. Edge can be picked for the browser login
+    (`SLAQ_BROWSER`), and the windows carry a Wayland app ID so the dock groups
+    them.
+  - **Security:** 28 advisories published since 0.9.4 are closed — wasmtime
+    51, rusqlite 0.43 (SQLite 3.54), cookie, url. Three are ignored with the
+    reasons in `deny.toml` (two "unmaintained" notices, and an AVX-512 bug in a
+    backend compiled only on nightly).
 
 ## Update — 2026-11-04 — 0.9.4
 
