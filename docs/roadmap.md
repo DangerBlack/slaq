@@ -9,6 +9,29 @@ The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
 
+## Update — 2026-12-06 — 0.11.0
+
+- **0.11.0: huddles catch up with the official client.**
+  - **Invite people into a running huddle** (#9). An Invite button in the
+    huddle window opens the people picker and rings the chosen people with
+    `rooms.notifyMember`, as the official client does. The picker now also
+    searches the whole workspace (the edge `users/search` cache), so people
+    never met in a conversation are found.
+  - **Reactions and the raised hand** (#12), sent and shown, on the same
+    data-message topics the official client uses.
+  - **Mute is visible both ways** (#11, #13): the room is told when we mute,
+    and the huddle shows who is muted.
+  - **H.264 screen shares** (#14) are decoded, so a share from an iPad or
+    Safari shows up. VP9 is still not supported.
+  - **"Open in browser" is gone** from the huddle: screen sharing and viewing
+    are native.
+  - **The sidebar follows** being added to, removed from or renaming a channel
+    (#10), and the browser login follows the Slack window when it moves to
+    another workspace URL.
+  - **Builds on Rust 1.100**: `screenshots` 0.6 no longer compiled after the
+    never-type fallback change; it is vendored with the two affected calls
+    annotated, until a fixed release replaces it.
+
 ## Update — 2026-12-06 — 0.10.0
 
 - **0.10.0: a mod installs in one command, and Linux can import its Slack
