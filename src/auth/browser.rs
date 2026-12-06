@@ -100,21 +100,11 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
 
     eprintln!("login: browser launched, waiting for DevTools...");
     let (port, browser_ws) = wait_for_port(&profile).await?;
-    let page_ws = wait_for_page_ws(port).await?;
+    let match_host = workspace.map(normalize_workspace);
+    let mut page_ws = wait_for_page_ws(port, match_host.as_deref()).await?;
 
     let debug = debug_enabled();
-    let mut cdp = CdpClient::connect(&page_ws, debug).await?;
-    cdp.call("Page.enable", json!({})).await?;
-    cdp.call("Runtime.enable", json!({})).await?;
-    cdp.call("Network.enable", json!({})).await?;
-    let _ = cdp
-        .call(
-            "Runtime.evaluate",
-            json!({ "expression": HOOK_JS, "returnByValue": true }),
-        )
-        .await;
-
-    let match_host = workspace.map(normalize_workspace);
+    let mut cdp = attach(&page_ws, debug).await?;
     let deadline = Instant::now() + LOGIN_TIMEOUT;
     let mut token: Option<String> = None;
     let mut cookie: Option<String> = None;
@@ -123,7 +113,29 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
     while Instant::now() < deadline {
         tokio::time::sleep(Duration::from_secs(1)).await;
 
-        let href = eval_string(&mut cdp, "location.href").await.unwrap_or_default();
+        let href = match eval_string(&mut cdp, "location.href").await {
+            Ok(href) if !href.is_empty() => href,
+            // The window we drive is gone or no longer answers: Slack carried
+            // the login on in another window (`get-started`, a sign-in popup,
+            // "open in browser"). Follow it instead of waiting on a dead page.
+            _ => {
+                if let Some((ws, new_cdp)) =
+                    reattach(port, &page_ws, match_host.as_deref(), debug).await
+                {
+                    if ws != page_ws {
+                        eprintln!("login: following the Slack window that took over");
+                    }
+                    // A token seen on the old page is still good.
+                    let seen = cdp.captured_token();
+                    cdp = new_cdp;
+                    page_ws = ws;
+                    if token.is_none() {
+                        token = seen;
+                    }
+                }
+                continue;
+            }
+        };
         let stripped = strip_query(&href);
         if stripped != last_url && !stripped.is_empty() {
             eprintln!("login: navigated to {stripped}");
@@ -347,14 +359,52 @@ async fn graceful_close(port: u16, browser_path: &str) {
     }
 }
 
-async fn wait_for_page_ws(port: u16) -> Result<String> {
+/// Connects to a page and turns on what the login needs: network events (the
+/// token travels in a request) and the hook that also catches it in the page.
+async fn attach(page_ws: &str, debug: bool) -> Result<CdpClient> {
+    let mut cdp = CdpClient::connect(page_ws, debug).await?;
+    cdp.call("Page.enable", json!({})).await?;
+    cdp.call("Runtime.enable", json!({})).await?;
+    cdp.call("Network.enable", json!({})).await?;
+    let _ = cdp
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": HOOK_JS, "returnByValue": true }),
+        )
+        .await;
+    Ok(cdp)
+}
+
+/// Picks the Slack page again and attaches to it, if it is a different one
+/// from `current` (or `current` itself can be reached again).
+async fn reattach(
+    port: u16,
+    current: &str,
+    match_host: Option<&str>,
+    debug: bool,
+) -> Option<(String, CdpClient)> {
+    let targets: Value = reqwest::get(format!("http://127.0.0.1:{port}/json"))
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let ws = pick_page_ws(&targets, match_host)?;
+    if debug {
+        eprintln!("login[debug]: reattach current={current} picked={ws}");
+    }
+    let cdp = attach(&ws, debug).await.ok()?;
+    Some((ws, cdp))
+}
+
+async fn wait_for_page_ws(port: u16, match_host: Option<&str>) -> Result<String> {
     let url = format!("http://127.0.0.1:{port}/json");
     let client = reqwest::Client::new();
     let deadline = Instant::now() + READY_TIMEOUT;
     while Instant::now() < deadline {
         if let Ok(response) = client.get(&url).send().await {
             if let Ok(targets) = response.json::<Value>().await {
-                if let Some(ws) = pick_page_ws(&targets) {
+                if let Some(ws) = pick_page_ws(&targets, match_host) {
                     return Ok(ws);
                 }
             }
@@ -364,8 +414,29 @@ async fn wait_for_page_ws(port: u16) -> Result<String> {
     anyhow::bail!("no drivable page target appeared")
 }
 
-fn pick_page_ws(targets: &Value) -> Option<String> {
+fn pick_page_ws(targets: &Value, match_host: Option<&str>) -> Option<String> {
     let array = targets.as_array()?;
+    let page_url = |target: &Value| -> Option<String> {
+        (target.get("type").and_then(Value::as_str) == Some("page"))
+            .then(|| target.get("url").and_then(Value::as_str).map(str::to_owned))
+            .flatten()
+    };
+    // Best first: a page already inside the app (the login is done there),
+    // then the workspace's own address, then any Slack page below.
+    let best = array
+        .iter()
+        .find(|t| page_url(t).is_some_and(|u| u.contains("app.slack.com/client")))
+        .or_else(|| {
+            let host = match_host.filter(|h| !h.is_empty())?;
+            array
+                .iter()
+                .find(|t| page_url(t).is_some_and(|u| u.contains(host)))
+        })
+        .and_then(|t| t.get("webSocketDebuggerUrl").and_then(Value::as_str))
+        .map(str::to_owned);
+    if best.is_some() {
+        return best;
+    }
     // Prefer a real page target; fall back to any http(s) target so that an
     // app-typed window (or a Chrome that labels its window differently) is
     // still drivable.
@@ -687,6 +758,26 @@ fn start_url(workspace: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_choice_follows_the_login_into_the_app() {
+        let t = |url: &str, ws: &str| json!({"type": "page", "url": url, "webSocketDebuggerUrl": ws});
+        // The `get-started` window is still open, but the login went on in
+        // another one: the page inside the app wins.
+        let targets = json!([
+            t("https://slack.com/get-started", "ws://old"),
+            t("https://app.slack.com/client/T1/C1", "ws://app"),
+        ]);
+        assert_eq!(pick_page_ws(&targets, Some("acme-1.slack.com")).as_deref(), Some("ws://app"));
+        // Before the app: the workspace's own address beats Slack's marketing pages.
+        let targets = json!([
+            t("https://slack.com/intl/it-it/", "ws://home"),
+            t("https://acme-1.slack.com/sign_in_with_password", "ws://ws"),
+        ]);
+        assert_eq!(pick_page_ws(&targets, Some("acme-1.slack.com")).as_deref(), Some("ws://ws"));
+        // Nothing better: any Slack page, as before.
+        assert_eq!(pick_page_ws(&targets, None).as_deref(), Some("ws://home"));
+    }
 
     #[test]
     fn browser_selection_supports_edge_and_explicit_override() {
