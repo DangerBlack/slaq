@@ -134,7 +134,7 @@ impl ModSql {
         if self.conn.is_some() {
             return Ok(());
         }
-        let conn = match &self.db_path {
+        let mut conn = match &self.db_path {
             None => Connection::open_in_memory().context("opening the in-memory scratch DB")?,
             Some(p) => {
                 // A `store.sql`-only mod has no KV/vector store to create the
@@ -288,8 +288,7 @@ fn run_stmt(
         let mut stmt = conn.prepare(sql).context("cannot prepare")?;
         let columns: Vec<String> = stmt
             .column_names()
-            .iter()
-            .map(|s| (*s).to_string())
+            .map(str::to_string)
             .collect();
         let bound: Vec<Value> = params.iter().map(to_rusqlite).collect();
         let mut rows_out: Vec<Vec<SqlValue>> = Vec::new();

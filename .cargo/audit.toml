@@ -17,4 +17,10 @@ ignore = [
     # behind. `deny.toml` carries the full reasoning; the roadmap carries the
     # upgrade as open work.
     "RUSTSEC-2026-0387",
+    # `chrono`, `pin-utils` — informational "unmaintained", no vulnerability,
+    # no successor; `curve25519-dalek` 4.1 AVX-512 bug — that backend is only
+    # compiled on nightly, we build on stable. Reasons in `deny.toml`.
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0441",
+    "RUSTSEC-2026-0620",
 ]
