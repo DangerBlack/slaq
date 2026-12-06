@@ -88,12 +88,11 @@ The first build compiles **libvpx from source**: ~15 minutes. Only the first tim
 The binary lands in `target/release/slaq`.
 The **debug build is huge (~650 MB)**: always share the **release** one.
 
-For a user-local graphical launcher and icon (fish shell):
+For a user-local graphical launcher:
 
 ```fish
 install -Dm755 target/release/slaq ~/.local/bin/slaq
 install -Dm644 data/slaq.desktop ~/.local/share/applications/slaq.desktop
-install -Dm644 data/slaq.svg ~/.local/share/icons/hicolor/scalable/apps/slaq.svg
 ```
 
 The launcher expects `~/.local/bin` to be on the desktop session's `PATH`.

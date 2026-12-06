@@ -12,6 +12,8 @@
 pub mod cookie;
 pub mod token;
 #[cfg(target_os = "linux")]
+mod linux_leveldb;
+#[cfg(target_os = "linux")]
 mod browser;
 
 /// Complete the login by driving the installed Chromium/Chrome over CDP

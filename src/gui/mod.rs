@@ -9930,6 +9930,7 @@ impl Gui {
 
         let id = egui::ViewportId::from_hash_of("huddle");
         let builder = egui::ViewportBuilder::default()
+            .with_app_id("slaq")
             .with_title(t!("gui.huddle_title").to_string())
             .with_inner_size([640.0, 420.0]);
 

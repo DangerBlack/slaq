@@ -1,5 +1,5 @@
 //! Read Slack's live local storage through a short-lived private RAM snapshot.
-use super::TeamEntry;
+use super::token::TeamEntry;
 use anyhow::{Context, Result, bail};
 use rusty_leveldb::{DB, LdbIterator, Options};
 use serde::Deserialize;
@@ -95,8 +95,14 @@ fn parse(value: &[u8]) -> Result<Vec<TeamEntry>> {
         if !team.token.starts_with("xoxc-") {
             continue;
         }
-        let url = url::Url::parse(&team.url).context("Invalid workspace URL")?;
+        let Ok(url) = url::Url::parse(&team.url) else {
+            tracing::warn!("Skipping team {team_id}: invalid workspace URL");
+            continue;
+        };
         let host = url.host_str().unwrap_or_default();
+        // The token is sent to this URL by auth.test: only a plain
+        // https://<name>.slack.com/ qualifies. Anything else (GovSlack, a
+        // tampered store) is skipped so the other workspaces still import.
         if url.scheme() != "https"
             || !host.ends_with(".slack.com")
             || !url.username().is_empty()
@@ -106,7 +112,8 @@ fn parse(value: &[u8]) -> Result<Vec<TeamEntry>> {
             || url.query().is_some()
             || url.fragment().is_some()
         {
-            bail!("Refusing a non-Slack workspace URL");
+            tracing::warn!("Skipping team {team_id}: not a https://*.slack.com/ workspace URL");
+            continue;
         }
         result.push(TeamEntry {
             url: team.url,
@@ -129,7 +136,7 @@ pub(super) fn extract(slack_dir: &Path) -> Result<Vec<TeamEntry>> {
         .context("Failed to create private RAM snapshot")?;
     for name in before.keys() {
         std::fs::copy(source.join(name), snapshot.path().join(name))
-            .context("Failed to copy Slack local storage snapshot")?;
+            .context("Failed to copy Slack local storage snapshot (Slack may be compacting it; retry)")?;
     }
     if before != files(&source).context("Failed to recheck Slack local storage")? {
         bail!("Slack local storage changed during snapshot; retry");
@@ -165,7 +172,14 @@ mod tests {
         let bad = json.replace("example.slack.com", "example.invalid");
         let mut bytes = vec![1];
         bytes.extend_from_slice(bad.as_bytes());
-        assert!(parse(&bytes).is_err());
+        assert!(parse(&bytes).unwrap().is_empty(), "a non-Slack host is skipped");
+        // One bad team must not cost the others their import.
+        let mixed = r#"{"teams":{"T01":{"token":"xoxc-a","url":"https://a.slack.com/"},"T02":{"token":"xoxc-b","url":"https://evil.example/"},"T03":{"token":"xoxc-c","url":"not a url"}}}"#;
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(mixed.as_bytes());
+        let teams = parse(&bytes).unwrap();
+        assert_eq!(teams.len(), 1);
+        assert_eq!(teams[0].team_id, "T01");
     }
 
     #[test]
