@@ -198,21 +198,24 @@ impl Call {
         let join_token = pick(fw.get("attendee"), &["JoinToken", "joinToken"])
             .context("JoinToken missing")?;
         // Who we are in the room, for the raised hand (it names the room and
-        // the person): the room from `call_id`, else from our external id
-        // `<team>-<room>-<user>`.
-        let room_id = pick(Some(&call), &["call_id", "id"])
-            .filter(|r| r.starts_with('R'))
-            .or_else(|| {
-                pick(fw.get("attendee"), &["ExternalUserId", "externalUserId"]).and_then(|e| {
-                    e.split('-')
-                        .find(|f| f.starts_with('R') && f.len() >= 9)
-                        .map(str::to_string)
-                })
-            })
+        // the person). The server's own name for us, `<team>-<room>-<user>`,
+        // first: it is what everyone else checks the hand against. The login
+        // can leave the credentials' user id empty.
+        let external = pick(fw.get("attendee"), &["ExternalUserId", "externalUserId"]);
+        let (ext_room, ext_user) = external
+            .as_deref()
+            .and_then(room_and_user_from_external_id)
+            .unzip();
+        let room_id = ext_room
+            .or_else(|| pick(Some(&call), &["call_id"]).filter(|r| !r.is_empty()))
             .unwrap_or_default();
+        let user = ext_user
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| creds.user_id.clone());
+        tracing::info!(room = %room_id, user = %user, "call: who we are in the room");
         let me = Me {
             room: room_id,
-            user: creds.user_id.clone(),
+            user,
             attendee: attendee_id.clone(),
         };
 
@@ -315,6 +318,14 @@ impl Call {
 }
 
 const SPEAKER_VOLUME_THRESHOLD: u32 = 10;
+
+/// The room and the user out of a Chime external id, `<team>-<room>-<user>`.
+fn room_and_user_from_external_id(ext: &str) -> Option<(String, String)> {
+    let mut parts = ext.split('-');
+    let (_team, room, user) = (parts.next()?, parts.next()?, parts.next()?);
+    (parts.next().is_none() && !room.is_empty() && !user.is_empty())
+        .then(|| (room.to_string(), user.to_string()))
+}
 
 /// Ourselves in the room: what our reactions and raised hand carry.
 struct Me {
@@ -421,6 +432,7 @@ async fn run(
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_millis() as u64)
                         .unwrap_or(0);
+                    info!(room = %me.room, user = %me.user, raised, "call: raised hand");
                     let data = crate::calls::huddle_data::hand(&me.room, &me.user, raised, now_ms);
                     match sig.send_data(crate::calls::huddle_data::TOPIC_AWARENESS, data).await {
                         Ok(()) => apply_incoming(
@@ -708,6 +720,16 @@ mod mute_tests {
 mod huddle_data_tests {
     use super::*;
     use crate::calls::huddle_data::Incoming;
+
+    #[test]
+    fn our_room_and_user_come_from_the_external_id() {
+        assert_eq!(
+            room_and_user_from_external_id("T0CPT6RJJUB-R0CQU1B3DB2-U0CQTQCGJGY"),
+            Some(("R0CQU1B3DB2".into(), "U0CQTQCGJGY".into()))
+        );
+        assert_eq!(room_and_user_from_external_id("garbage"), None);
+        assert_eq!(room_and_user_from_external_id("T-R-U-extra"), None);
+    }
 
     #[test]
     fn hands_go_up_and_down_and_reactions_pile_up() {
