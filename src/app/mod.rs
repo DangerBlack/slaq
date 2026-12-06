@@ -2335,6 +2335,92 @@ fn ensure_channel(
     s.channels.len() - 1
 }
 
+/// A change to which conversations we are in, read off a WebSocket event.
+#[derive(Debug, PartialEq)]
+enum Membership {
+    /// We are in it now: added by someone, joined, or invited to a private one.
+    Joined(String),
+    /// We are no longer in it, or it is gone from the sidebar (left, kicked,
+    /// archived, deleted).
+    Left(String),
+    Renamed { id: String, name: String },
+}
+
+/// Reads a membership change out of a raw event, or `None`.
+///
+/// Slack is not uniform here: `channel_joined`/`group_joined`/`*_rename`
+/// carry the channel as an object, the others as a bare id, and
+/// `member_joined_channel`/`member_left_channel` arrive for *anyone* in a
+/// channel we are in, so only the ones about `me` count.
+fn membership_change(raw: &serde_json::Value, me: &str) -> Option<Membership> {
+    let kind = raw.get("type")?.as_str()?;
+    let channel = raw.get("channel")?;
+    let id = channel
+        .as_str()
+        .or_else(|| channel.get("id").and_then(|v| v.as_str()))
+        .filter(|id| !id.is_empty())?
+        .to_string();
+    let about_me = || raw.get("user").and_then(|v| v.as_str()) == Some(me) && !me.is_empty();
+    match kind {
+        "channel_joined" | "group_joined" => Some(Membership::Joined(id)),
+        "member_joined_channel" if about_me() => Some(Membership::Joined(id)),
+        "channel_left" | "group_left" | "channel_archive" | "group_archive"
+        | "channel_deleted" | "group_deleted" => Some(Membership::Left(id)),
+        "member_left_channel" if about_me() => Some(Membership::Left(id)),
+        "channel_rename" | "group_rename" => {
+            let name = channel.get("name").and_then(|v| v.as_str())?;
+            Some(Membership::Renamed {
+                id,
+                name: name.to_string(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// A sidebar entry for a conversation Slack just described.
+fn entry_from_info(
+    ch: &crate::api::client::ChannelInfo,
+    usernames: &HashMap<String, String>,
+) -> ChannelEntry {
+    let is_dm = ch.is_im || ch.is_mpim;
+    let name = if ch.is_mpim {
+        mpim_label(&ch.name, usernames)
+    } else if ch.name.is_empty() {
+        ch.id.clone()
+    } else {
+        ch.name.clone()
+    };
+    ChannelEntry {
+        id: ch.id.clone(),
+        name,
+        is_dm,
+        unread: false,
+        mentions: 0,
+        user: if ch.is_im { ch.user.clone() } else { None },
+        last_read: String::new(),
+        external: ch.is_ext_shared,
+    }
+}
+
+/// Removes a conversation from the sidebar, keeping the *same conversation*
+/// selected (by id, not by position: removing one above it would otherwise
+/// silently move the selection to its neighbour). Returns whether it was there.
+fn remove_channel(s: &mut AppState, channel_id: &str) -> bool {
+    let Some(pos) = s.channels.iter().position(|c| c.id == channel_id) else {
+        return false;
+    };
+    let selected = s.channels.get(s.selected_channel).map(|c| c.id.clone());
+    Arc::make_mut(&mut s.channels).remove(pos);
+    s.selected_channel = selected
+        .and_then(|id| s.channels.iter().position(|c| c.id == id))
+        .unwrap_or_else(|| pos.min(s.channels.len().saturating_sub(1)));
+    if s.channel_info.as_ref().is_some_and(|i| i.id == channel_id) {
+        s.channel_info = None;
+    }
+    true
+}
+
 /// Extracts the conversation and the message timestamp from a Slack message
 /// permalink, so a click can open the message here instead of in the browser.
 ///
@@ -4503,6 +4589,68 @@ impl App {
     /// The cache is the source we redraw from, so edits and deletions follow the
     /// same path as new messages instead of needing three different updates of the
     /// in-memory state.
+    /// Applies a [`Membership`] change to the sidebar, then rebuilds the
+    /// folders (they index the list).
+    async fn apply_membership(
+        change: Membership,
+        state: &Arc<RwLock<AppState>>,
+        store: &Arc<tokio::sync::Mutex<crate::store::Store>>,
+        api: &crate::api::Client,
+    ) {
+        match change {
+            Membership::Joined(id) => {
+                if state.read().await.channels.iter().any(|c| c.id == id) {
+                    return;
+                }
+                // The events carry little or nothing (`member_joined_channel`
+                // only the id): one `conversations.info` gives the name, the
+                // kind and whether it is shared outside.
+                let info = match api.conversations_info(&id).await {
+                    Ok(info) => info,
+                    Err(e) => {
+                        tracing::warn!("joined {id}, but conversations.info failed: {e}");
+                        return;
+                    }
+                };
+                if info.is_archived {
+                    return;
+                }
+                if let Err(e) = store.lock().await.upsert_channels(std::slice::from_ref(&info)) {
+                    tracing::warn!("could not cache the joined channel: {e}");
+                }
+                let mut s = state.write().await;
+                if s.channels.iter().any(|c| c.id == id) {
+                    return; // two events for one join, raced
+                }
+                let entry = entry_from_info(&info, &s.usernames);
+                tracing::info!("added to {}", entry.name);
+                // Appended: the folders index the list, and are rebuilt below.
+                Arc::make_mut(&mut s.channels).push(entry);
+                wake(&s);
+            }
+            Membership::Left(id) => {
+                let mut s = state.write().await;
+                if !remove_channel(&mut s, &id) {
+                    return;
+                }
+                tracing::info!("no longer in {id}");
+                wake(&s);
+            }
+            Membership::Renamed { id, name } => {
+                let mut s = state.write().await;
+                if let Some(c) = Arc::make_mut(&mut s.channels)
+                    .iter_mut()
+                    .find(|c| c.id == id && !c.is_dm)
+                {
+                    c.name = name;
+                    wake(&s);
+                }
+                return; // same position: the folders stay valid
+            }
+        }
+        Self::spawn_sections_with(api.clone(), state.clone());
+    }
+
     pub async fn apply_ws_update(
         update: crate::ws::WsUpdate,
         state: &Arc<RwLock<AppState>>,
@@ -4607,6 +4755,14 @@ impl App {
                     wake(&st);
                 }
             }
+            return;
+        }
+
+        // Being added to (or removed from) a conversation: the sidebar follows
+        // at once instead of at the next start.
+        let me = state.read().await.my_user_id.clone();
+        if let Some(change) = membership_change(&env.raw, &me) {
+            Self::apply_membership(change, state, store, api).await;
             return;
         }
 
@@ -7055,19 +7211,7 @@ impl App {
                 Ok(()) => {
                     {
                         let mut s = me.state.write().await;
-                        s.channels = Arc::new(
-                            s.channels
-                                .iter()
-                                .filter(|c| c.id != channel_id)
-                                .cloned()
-                                .collect(),
-                        );
-                        if s.channel_info.as_ref().is_some_and(|i| i.id == channel_id) {
-                            s.channel_info = None;
-                        }
-                        if s.selected_channel >= s.channels.len() {
-                            s.selected_channel = s.channels.len().saturating_sub(1);
-                        }
+                        remove_channel(&mut s, &channel_id);
                         s.status = t!("app.left_channel").to_string();
                         wake(&s);
                     }
@@ -7090,8 +7234,12 @@ impl App {
     /// the channels: the folders contain indices into that list, and loading them
     /// first would give an empty sidebar.
     pub fn spawn_sections(&self) {
-        let api = self.api_client.clone();
-        let state = self.state.clone();
+        Self::spawn_sections_with(self.api_client.clone(), self.state.clone());
+    }
+
+    /// [`App::spawn_sections`] for callers without an `App` (the WebSocket
+    /// handler).
+    fn spawn_sections_with(api: crate::api::Client, state: Arc<RwLock<AppState>>) {
         tokio::spawn(async move {
             let secs = match api.channel_sections().await {
                 Ok(s) => s,
@@ -9065,5 +9213,89 @@ mod consent_prompt_tests {
         assert!(!review.pending);
 
         let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod membership_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(id: &str) -> ChannelEntry {
+        ChannelEntry {
+            id: id.to_string(),
+            name: id.to_lowercase(),
+            is_dm: false,
+            unread: false,
+            mentions: 0,
+            user: None,
+            last_read: String::new(),
+            external: false,
+        }
+    }
+
+    #[test]
+    fn joined_events_in_both_shapes() {
+        // `channel_joined`/`group_joined`: the channel is an object.
+        let ev = json!({"type": "channel_joined", "channel": {"id": "C1", "name": "dev"}});
+        assert_eq!(membership_change(&ev, "U_ME"), Some(Membership::Joined("C1".into())));
+        let ev = json!({"type": "group_joined", "channel": {"id": "G1", "name": "secret"}});
+        assert_eq!(membership_change(&ev, "U_ME"), Some(Membership::Joined("G1".into())));
+        // `member_joined_channel`: a bare id, and only when it is about us.
+        let ev = json!({"type": "member_joined_channel", "user": "U_ME", "channel": "C2"});
+        assert_eq!(membership_change(&ev, "U_ME"), Some(Membership::Joined("C2".into())));
+        let ev = json!({"type": "member_joined_channel", "user": "U_OTHER", "channel": "C2"});
+        assert_eq!(membership_change(&ev, "U_ME"), None);
+    }
+
+    #[test]
+    fn left_archived_kicked_and_renamed() {
+        for kind in ["channel_left", "group_left", "channel_archive", "group_archive", "channel_deleted"] {
+            let ev = json!({"type": kind, "channel": "C1"});
+            assert_eq!(membership_change(&ev, "U_ME"), Some(Membership::Left("C1".into())), "{kind}");
+        }
+        let kicked = json!({"type": "member_left_channel", "user": "U_ME", "channel": "C3"});
+        assert_eq!(membership_change(&kicked, "U_ME"), Some(Membership::Left("C3".into())));
+        let other = json!({"type": "member_left_channel", "user": "U_OTHER", "channel": "C3"});
+        assert_eq!(membership_change(&other, "U_ME"), None);
+        let ev = json!({"type": "channel_rename", "channel": {"id": "C1", "name": "new-name"}});
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Renamed { id: "C1".into(), name: "new-name".into() })
+        );
+    }
+
+    #[test]
+    fn ignores_unrelated_and_malformed_events() {
+        assert_eq!(membership_change(&json!({"type": "message", "channel": "C1"}), "U_ME"), None);
+        assert_eq!(membership_change(&json!({"type": "channel_left"}), "U_ME"), None);
+        assert_eq!(membership_change(&json!({"type": "channel_left", "channel": ""}), "U_ME"), None);
+        // An empty own id (not logged in yet) never matches an empty `user`.
+        let ev = json!({"type": "member_joined_channel", "user": "", "channel": "C2"});
+        assert_eq!(membership_change(&ev, ""), None);
+    }
+
+    #[test]
+    fn removing_a_channel_keeps_the_open_one_selected() {
+        let mut s = AppState::default();
+        s.channels = Arc::new(vec![entry("C1"), entry("C2"), entry("C3")]);
+        s.selected_channel = 2; // C3 is open
+        assert!(remove_channel(&mut s, "C1"));
+        assert_eq!(s.channels[s.selected_channel].id, "C3", "still C3, not its neighbour");
+        assert!(!remove_channel(&mut s, "C9"), "unknown id: nothing to do");
+        // Removing the open one falls back to a neighbour, within bounds.
+        assert!(remove_channel(&mut s, "C3"));
+        assert_eq!(s.selected_channel, 0);
+        assert_eq!(s.channels.len(), 1);
+    }
+
+    #[test]
+    fn entry_from_info_maps_kind_and_sharing() {
+        let info: crate::api::client::ChannelInfo = serde_json::from_value(json!({
+            "id": "C7", "name": "partners", "is_channel": true, "is_ext_shared": true
+        }))
+        .unwrap();
+        let e = entry_from_info(&info, &HashMap::new());
+        assert_eq!((e.id.as_str(), e.name.as_str(), e.is_dm, e.external), ("C7", "partners", false, true));
     }
 }
