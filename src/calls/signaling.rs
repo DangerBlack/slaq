@@ -46,6 +46,7 @@ pub mod frame_type {
     pub const RESUME: i32 = 8;
     pub const LEAVE: i32 = 9;
     pub const LEAVE_ACK: i32 = 10;
+    pub const AUDIO_CONTROL: i32 = 16;
     pub const PING_PONG: i32 = 19;
     pub const CLIENT_METRIC: i32 = 21;
     pub const REMOTE_VIDEO_UPDATE: i32 = 24;
@@ -738,6 +739,14 @@ impl SignalingClient {
     }
 
     /// Sends LEAVE. The server answers with LEAVE_ACK and closes.
+    /// Tells the room we muted or unmuted (`AUDIO_CONTROL`), as the SDK does
+    /// on every toggle. The server relays it to everyone as an
+    /// `AUDIO_STREAM_ID_INFO` update for our stream (capture of 2026-12-06):
+    /// without it the others only ever saw the state we joined with.
+    pub async fn send_mute(&mut self, muted: bool) -> Result<()> {
+        self.send_frame(mute_frame(muted)).await
+    }
+
     pub async fn leave(&mut self) -> Result<()> {
         self.send_frame(SdkSignalFrame {
             timestamp_ms: 0,
@@ -746,6 +755,16 @@ impl SignalingClient {
             ..Default::default()
         })
         .await
+    }
+}
+
+/// The `AUDIO_CONTROL` frame that says we muted or unmuted.
+fn mute_frame(muted: bool) -> SdkSignalFrame {
+    SdkSignalFrame {
+        timestamp_ms: 0,
+        r#type: frame_type::AUDIO_CONTROL,
+        audio_control: Some(chime::SdkAudioControlFrame { muted: Some(muted) }),
+        ..Default::default()
     }
 }
 
@@ -859,5 +878,21 @@ mod screen_tests {
         // This is also how a share that has stopped is recognised: the index
         // carries every source in the room, so its absence is the signal.
         assert_eq!(shared_screen(&index(vec![])), None);
+    }
+}
+
+#[cfg(test)]
+mod mute_frame_tests {
+    use super::*;
+    use prost::Message as _;
+
+    #[test]
+    fn mute_frame_is_audio_control_with_the_state() {
+        for muted in [true, false] {
+            let bytes = mute_frame(muted).encode_to_vec();
+            let back = SdkSignalFrame::decode(bytes.as_slice()).unwrap();
+            assert_eq!(back.r#type, 16, "AUDIO_CONTROL");
+            assert_eq!(back.audio_control.and_then(|c| c.muted), Some(muted));
+        }
     }
 }

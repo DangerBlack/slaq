@@ -1073,6 +1073,23 @@ mod anim_tests {
     }
 }
 
+/// The "muted" badge on a huddle participant: a crossed-out microphone on a
+/// red disc, at the avatar's bottom-right like the official client. Painted,
+/// not an icon or a glyph, so it needs no font coverage and scales with the UI.
+fn paint_muted_badge(painter: &egui::Painter, avatar: egui::Rect) {
+    let r = HUDDLE_AVATAR * 0.16;
+    let c = avatar.right_bottom() - egui::vec2(r * 0.9, r * 0.9);
+    painter.circle(c, r, pal().danger_fill, egui::Stroke::new(1.5, pal().bg_panel));
+    let ink = egui::Stroke::new(1.4, pal().on_danger);
+    // The microphone: a capsule, the cradle under it, the stand.
+    let cap = egui::Rect::from_center_size(c - egui::vec2(0.0, r * 0.18), egui::vec2(r * 0.5, r * 0.8));
+    painter.rect_stroke(cap, r * 0.25, ink);
+    painter.line_segment([c + egui::vec2(0.0, r * 0.38), c + egui::vec2(0.0, r * 0.58)], ink);
+    painter.line_segment([c + egui::vec2(-r * 0.25, r * 0.58), c + egui::vec2(r * 0.25, r * 0.58)], ink);
+    // The slash across it.
+    painter.line_segment([c + egui::vec2(-r * 0.55, -r * 0.55), c + egui::vec2(r * 0.55, r * 0.55)], ink);
+}
+
 /// A stable, muted colour for a person's initials plate, derived from their id.
 ///
 /// Deterministic on purpose: the same person keeps the same colour across
@@ -10146,6 +10163,20 @@ impl Gui {
         let speaker = self.snap.call.as_ref().and_then(|c| c.speaker.clone());
         let self_level = self.snap.call.as_ref().map(|c| c.self_level).unwrap_or(0);
         let me = self.snap.me.clone();
+        // Who is muted: the others as the room reports them, ourselves from
+        // our own switch (the room does not echo our state back to us).
+        let muted: std::collections::BTreeSet<String> = self
+            .snap
+            .call
+            .as_ref()
+            .map(|c| {
+                let mut m = c.muted_users.clone();
+                if c.muted {
+                    m.insert(me.clone());
+                }
+                m
+            })
+            .unwrap_or_default();
         let mut row_h = 0.0;
         ui.horizontal_wrapped(|ui| {
             for u in people {
@@ -10186,6 +10217,9 @@ impl Gui {
                                     HUDDLE_AVATAR / 2.0,
                                     egui::Stroke::new(3.0_f32, pal().success),
                                 );
+                            }
+                            if muted.contains(u) {
+                                paint_muted_badge(ui.painter(), avatar_resp.rect);
                             }
                             ui.add_space(HUDDLE_GAP);
                             // One line, ellipsized: it bounds the row's height,
@@ -11203,6 +11237,37 @@ mod snapshot_tests {
              name is forcing the panel wider instead of truncating",
             crate::app::SIDEBAR_WIDTH_DEFAULT
         );
+    }
+
+    /// Who is muted in a huddle: the room's muted participants (here Ana) and
+    /// ourselves when our own switch is off get the crossed-out microphone;
+    /// Marco, open, does not.
+    #[test]
+    fn huddle_shows_who_is_muted() {
+        let (_rt, mut gui) = demo_gui();
+        gui.snap.me = "U_ME".into();
+        gui.snap.user_names = std::sync::Arc::new(
+            [("U_ME", "Io"), ("U_MARCO", "Marco"), ("U_ANA", "Ana")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        );
+        gui.snap.call = Some(crate::calls::live::CallStatus {
+            connected: true,
+            muted: true,
+            muted_users: ["U_ANA".to_string()].into(),
+            ..Default::default()
+        });
+        let people: Vec<String> = vec!["U_ME".into(), "U_MARCO".into(), "U_ANA".into()];
+        let mut h = the_harness(egui::vec2(520.0, 200.0), move |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                gui.huddle_tiles(ui, &people);
+            });
+        });
+        for _ in 0..3 {
+            h.run();
+        }
+        snapshot(&h, "huddle_muted");
     }
 
     /// The huddle participants strip must always show one full row of tiles.

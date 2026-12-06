@@ -48,6 +48,54 @@ pub struct CallStatus {
     /// Our own microphone level (0..100): the SFU does not report our track,
     /// so it is measured locally to highlight ourselves while we talk.
     pub self_level: u32,
+    /// The other participants who are muted, as Slack user ids. Ourselves:
+    /// see `muted`.
+    pub muted_users: std::collections::BTreeSet<String>,
+}
+
+/// Applies an `AUDIO_STREAM_ID_INFO` frame to what we know of each audio
+/// stream: who it is, and whether it is muted.
+///
+/// The first entry for a stream names the person (`external_user_id`) and
+/// carries its mute state; later ones — a mute toggle — carry the stream id and
+/// `muted` only, so the person has to be remembered from the first.
+fn apply_stream_info(
+    streams: &[crate::calls::signaling::chime::SdkAudioStreamIdInfo],
+    users: &mut std::collections::HashMap<u32, String>,
+    muted: &mut std::collections::HashMap<u32, bool>,
+) {
+    for st in streams {
+        let Some(id) = st.audio_stream_id else { continue };
+        if st.dropped.unwrap_or(false) {
+            users.remove(&id);
+            muted.remove(&id);
+            continue;
+        }
+        if let Some(u) = st
+            .external_user_id
+            .as_deref()
+            .and_then(slack_user_from_external_id)
+        {
+            // `external_user_id` is `<team>-<call>-<user>`: stored whole, the
+            // speaker never matched a participant and the green ring never lit.
+            users.insert(id, u.to_string());
+        }
+        if let Some(m) = st.muted {
+            muted.insert(id, m);
+        }
+    }
+}
+
+/// The people whose stream is muted.
+fn muted_users(
+    users: &std::collections::HashMap<u32, String>,
+    muted: &std::collections::HashMap<u32, bool>,
+) -> std::collections::BTreeSet<String> {
+    muted
+        .iter()
+        .filter(|(_, m)| **m)
+        .filter_map(|(id, _)| users.get(id).cloned())
+        .collect()
 }
 
 /// A live call.
@@ -255,6 +303,8 @@ async fn run(
     // back into a person.
     let mut stream_users: std::collections::HashMap<u32, String> =
         std::collections::HashMap::new();
+    let mut stream_muted: std::collections::HashMap<u32, bool> =
+        std::collections::HashMap::new();
     // Our own publishing session, when one is running. It lives here, on the
     // call's dedicated thread, together with its encoder and second runtime
     // resources.
@@ -270,6 +320,10 @@ async fn run(
                 Cmd::ToggleMute => {
                     let muted = session.toggle_mute().await;
                     status.write().await.muted = muted;
+                    // Muting is sending silence; *saying* it is this frame.
+                    if let Err(e) = sig.send_mute(muted).await {
+                        warn!("mute state not sent to the room: {e:#}");
+                    }
                 }
                 Cmd::ToggleScreenShare(display_id) => {
                     #[cfg(feature = "vp8")]
@@ -415,20 +469,11 @@ async fn run(
                     }
                     Some(f) if f.audio_stream_id_info.is_some() => {
                         if let Some(info) = &f.audio_stream_id_info {
-                            for st in &info.streams {
-                                let Some(id) = st.audio_stream_id else { continue };
-                                if st.dropped.unwrap_or(false) {
-                                    stream_users.remove(&id);
-                                } else if let Some(u) = st
-                                    .external_user_id
-                                    .as_deref()
-                                    .and_then(slack_user_from_external_id)
-                                {
-                                    // `external_user_id` is `<team>-<call>-<user>`:
-                                    // stored whole, the speaker never matched a
-                                    // participant and the green ring never lit.
-                                    stream_users.insert(id, u.to_string());
-                                }
+                            apply_stream_info(&info.streams, &mut stream_users, &mut stream_muted);
+                            let now = muted_users(&stream_users, &stream_muted);
+                            let mut st = status.write().await;
+                            if st.muted_users != now {
+                                st.muted_users = now;
                             }
                         }
                     }
@@ -478,4 +523,59 @@ async fn run(
     session.close().await.ok();
     info!("call closed");
     Ok(())
+}
+
+#[cfg(test)]
+mod mute_tests {
+    use super::*;
+    use crate::calls::signaling::chime::SdkAudioStreamIdInfo;
+    use std::collections::HashMap;
+
+    fn joined(stream: u32, user: &str, muted: bool) -> SdkAudioStreamIdInfo {
+        SdkAudioStreamIdInfo {
+            audio_stream_id: Some(stream),
+            attendee_id: Some(format!("attendee-{stream}")),
+            muted: Some(muted),
+            external_user_id: Some(format!("T0CPT6RJJUB-R0CQ36C7GCU-{user}")),
+            dropped: None,
+        }
+    }
+
+    /// A mute toggle as the server sends it: the stream and `muted`, no one named.
+    fn toggled(stream: u32, muted: bool) -> SdkAudioStreamIdInfo {
+        SdkAudioStreamIdInfo {
+            audio_stream_id: Some(stream),
+            muted: Some(muted),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn follows_mute_toggles_that_name_no_one() {
+        let (mut users, mut muted) = (HashMap::new(), HashMap::new());
+        // Joined: one open, one already muted.
+        apply_stream_info(
+            &[joined(1, "U0CQTQCGJGY", false), joined(2, "U0CPJ30N9D5", true)],
+            &mut users,
+            &mut muted,
+        );
+        assert_eq!(muted_users(&users, &muted), ["U0CPJ30N9D5".to_string()].into());
+        // Stream 1 mutes, then stream 2 unmutes: the updates carry no user.
+        apply_stream_info(&[toggled(1, true)], &mut users, &mut muted);
+        apply_stream_info(&[toggled(2, false)], &mut users, &mut muted);
+        assert_eq!(muted_users(&users, &muted), ["U0CQTQCGJGY".to_string()].into());
+        // An update without `muted` (seen on leaving) changes nothing.
+        apply_stream_info(&[SdkAudioStreamIdInfo { audio_stream_id: Some(1), ..Default::default() }], &mut users, &mut muted);
+        assert_eq!(muted_users(&users, &muted), ["U0CQTQCGJGY".to_string()].into());
+    }
+
+    #[test]
+    fn a_dropped_stream_is_no_longer_muted() {
+        let (mut users, mut muted) = (HashMap::new(), HashMap::new());
+        apply_stream_info(&[joined(1, "U0CQTQCGJGY", true)], &mut users, &mut muted);
+        let gone = SdkAudioStreamIdInfo { audio_stream_id: Some(1), dropped: Some(true), ..Default::default() };
+        apply_stream_info(&[gone], &mut users, &mut muted);
+        assert!(muted_users(&users, &muted).is_empty());
+        assert!(users.is_empty(), "the speaker map forgets it too");
+    }
 }

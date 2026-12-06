@@ -416,7 +416,9 @@ impl CallSystem {
                         match c {
                             ' ' => if let Some(m) = &media {
                                 let muted = m.toggle_mute().await;
-                                let _ = muted;
+                                if let Err(e) = sig.send_mute(muted).await {
+                                    println!("\r  ⚠ mute state not sent: {e:#}");
+                                }
                             },
                             'q' => {
                                 println!("\r  hanging up…                                        ");
@@ -488,9 +490,28 @@ impl CallSystem {
                                         continue;
                                     }
                                     println!(
-                                        "      mappa: stream={} attendee={:?}",
+                                        "      mappa: stream={} attendee={:?} muted={:?} dropped={:?}",
                                         st.audio_stream_id.unwrap_or(0),
                                         st.attendee_id,
+                                        st.muted,
+                                        st.dropped,
+                                    );
+                                }
+                            }
+                            // Reactions, raised hands and the like travel as data
+                            // messages (capture of 2026-12-06): print what they say.
+                            if let Some(dm) = &f.data_message {
+                                for m in &dm.messages {
+                                    if interactive {
+                                        continue;
+                                    }
+                                    let data = String::from_utf8_lossy(m.data.as_deref().unwrap_or_default());
+                                    println!(
+                                        "      data: topic={:?} from={:?} lifetime_ms={:?} data={}",
+                                        m.topic,
+                                        m.sender_attendee_id,
+                                        m.lifetime_ms,
+                                        data.chars().take(400).collect::<String>(),
                                     );
                                 }
                             }
