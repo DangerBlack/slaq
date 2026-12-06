@@ -47,6 +47,7 @@ pub mod frame_type {
     pub const LEAVE: i32 = 9;
     pub const LEAVE_ACK: i32 = 10;
     pub const AUDIO_CONTROL: i32 = 16;
+    pub const DATA_MESSAGE: i32 = 22;
     pub const PING_PONG: i32 = 19;
     pub const CLIENT_METRIC: i32 = 21;
     pub const REMOTE_VIDEO_UPDATE: i32 = 24;
@@ -745,6 +746,25 @@ impl SignalingClient {
     /// without it the others only ever saw the state we joined with.
     pub async fn send_mute(&mut self, muted: bool) -> Result<()> {
         self.send_frame(mute_frame(muted)).await
+    }
+
+    /// Sends one data message (reactions, raised hands: see
+    /// `calls::huddle_data`). The sender fields are left to the server, which
+    /// fills them in for everyone else.
+    pub async fn send_data(&mut self, topic: &str, data: Vec<u8>) -> Result<()> {
+        self.send_frame(SdkSignalFrame {
+            timestamp_ms: 0,
+            r#type: frame_type::DATA_MESSAGE,
+            data_message: Some(chime::SdkDataMessageFrame {
+                messages: vec![chime::SdkDataMessagePayload {
+                    topic: Some(topic.to_string()),
+                    data: Some(data),
+                    ..Default::default()
+                }],
+            }),
+            ..Default::default()
+        })
+        .await
     }
 
     pub async fn leave(&mut self) -> Result<()> {

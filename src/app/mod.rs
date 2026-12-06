@@ -7474,6 +7474,27 @@ impl App {
         });
     }
 
+    /// Sends an emoji reaction into the call in progress.
+    pub fn call_react(&self, emoji: &str) {
+        let state = self.state.clone();
+        let emoji = emoji.to_string();
+        tokio::spawn(async move {
+            if let Some(c) = state.read().await.call.as_ref() {
+                c.react(&emoji);
+            }
+        });
+    }
+
+    /// Raises or lowers our hand in the call in progress.
+    pub fn toggle_call_hand(&self) {
+        let state = self.state.clone();
+        tokio::spawn(async move {
+            if let Some(c) = state.read().await.call.as_ref() {
+                c.toggle_hand();
+            }
+        });
+    }
+
     /// Starts or stops publishing our screen into the call in progress.
     pub fn toggle_call_screen_share(&self, display_id: Option<u32>) {
         let state = self.state.clone();

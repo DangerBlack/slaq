@@ -40,6 +40,7 @@ use crate::auth::Credentials;
 use anyhow::{Context, Result};
 
 mod audio;
+pub mod huddle_data;
 pub mod live;
 pub mod wav;
 pub mod screen;

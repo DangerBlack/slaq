@@ -16,6 +16,10 @@ use tracing::{info, warn};
 /// What you can ask of a call in progress.
 enum Cmd {
     ToggleMute,
+    /// Send an emoji reaction, by Slack name.
+    React(String),
+    /// Raise or lower our hand.
+    ToggleHand,
     ToggleScreenShare(Option<u32>),
     HangUp,
 }
@@ -51,6 +55,41 @@ pub struct CallStatus {
     /// The other participants who are muted, as Slack user ids. Ourselves:
     /// see `muted`.
     pub muted_users: std::collections::BTreeSet<String>,
+    /// Reactions sent in the last few seconds, ours included, newest last:
+    /// they float over the sender's tile and then fade.
+    pub reactions: Vec<HuddleReaction>,
+    /// Whose hand is up, ourselves included.
+    pub raised_hands: std::collections::BTreeSet<String>,
+}
+
+/// One emoji reaction in a huddle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HuddleReaction {
+    pub user: String,
+    /// Slack's name for it (`+1`, `heart`, a custom one).
+    pub emoji: String,
+    pub at: std::time::Instant,
+}
+
+/// How long a reaction stays on screen.
+pub const REACTION_TTL: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Applies something a participant did to the call status.
+fn apply_incoming(st: &mut CallStatus, ev: crate::calls::huddle_data::Incoming) {
+    use crate::calls::huddle_data::Incoming;
+    match ev {
+        Incoming::Reaction { user, emoji } => st.reactions.push(HuddleReaction {
+            user,
+            emoji,
+            at: std::time::Instant::now(),
+        }),
+        Incoming::Hand { user, raised: true } => {
+            st.raised_hands.insert(user);
+        }
+        Incoming::Hand { user, raised: false } => {
+            st.raised_hands.remove(&user);
+        }
+    }
 }
 
 /// Applies an `AUDIO_STREAM_ID_INFO` frame to what we know of each audio
@@ -158,6 +197,24 @@ impl Call {
             .context("AttendeeId missing")?;
         let join_token = pick(fw.get("attendee"), &["JoinToken", "joinToken"])
             .context("JoinToken missing")?;
+        // Who we are in the room, for the raised hand (it names the room and
+        // the person): the room from `call_id`, else from our external id
+        // `<team>-<room>-<user>`.
+        let room_id = pick(Some(&call), &["call_id", "id"])
+            .filter(|r| r.starts_with('R'))
+            .or_else(|| {
+                pick(fw.get("attendee"), &["ExternalUserId", "externalUserId"]).and_then(|e| {
+                    e.split('-')
+                        .find(|f| f.starts_with('R') && f.len() >= 9)
+                        .map(str::to_string)
+                })
+            })
+            .unwrap_or_default();
+        let me = Me {
+            room: room_id,
+            user: creds.user_id.clone(),
+            attendee: attendee_id.clone(),
+        };
 
         let status = Arc::new(RwLock::new(CallStatus {
             channel: channel_id.clone(),
@@ -188,6 +245,7 @@ impl Call {
             };
             rt.block_on(async move {
                 let outcome = run(
+                    &me,
                     &signaling_url,
                     &join_token,
                     &attendee_id,
@@ -232,6 +290,16 @@ impl Call {
         let _ = self.cmds.send(Cmd::ToggleMute);
     }
 
+    /// Sends an emoji reaction (by Slack name) to everyone in the call.
+    pub fn react(&self, emoji: &str) {
+        let _ = self.cmds.send(Cmd::React(emoji.to_string()));
+    }
+
+    /// Raises our hand, or lowers it.
+    pub fn toggle_hand(&self) {
+        let _ = self.cmds.send(Cmd::ToggleHand);
+    }
+
     /// Starts or stops publishing our own screen.
     pub fn toggle_screen_share(&self, display_id: Option<u32>) {
         let _ = self.cmds.send(Cmd::ToggleScreenShare(display_id));
@@ -248,10 +316,18 @@ impl Call {
 
 const SPEAKER_VOLUME_THRESHOLD: u32 = 10;
 
+/// Ourselves in the room: what our reactions and raised hand carry.
+struct Me {
+    room: String,
+    user: String,
+    attendee: String,
+}
+
 /// The call's life cycle: signaling, media, and the traffic that keeps
 /// the session alive.
 #[allow(clippy::too_many_arguments)]
 async fn run(
+    me: &Me,
     signaling_url: &str,
     join_token: &str,
     attendee_id: &str,
@@ -323,6 +399,38 @@ async fn run(
                     // Muting is sending silence; *saying* it is this frame.
                     if let Err(e) = sig.send_mute(muted).await {
                         warn!("mute state not sent to the room: {e:#}");
+                    }
+                }
+                Cmd::React(emoji) => {
+                    let data = crate::calls::huddle_data::reaction(&emoji, &me.attendee);
+                    match sig.send_data(crate::calls::huddle_data::TOPIC_REACTION, data).await {
+                        // The room does not echo it back to us: shown here.
+                        Ok(()) => apply_incoming(
+                            &mut *status.write().await,
+                            crate::calls::huddle_data::Incoming::Reaction {
+                                user: me.user.clone(),
+                                emoji,
+                            },
+                        ),
+                        Err(e) => warn!("reaction not sent: {e:#}"),
+                    }
+                }
+                Cmd::ToggleHand => {
+                    let raised = !status.read().await.raised_hands.contains(&me.user);
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let data = crate::calls::huddle_data::hand(&me.room, &me.user, raised, now_ms);
+                    match sig.send_data(crate::calls::huddle_data::TOPIC_AWARENESS, data).await {
+                        Ok(()) => apply_incoming(
+                            &mut *status.write().await,
+                            crate::calls::huddle_data::Incoming::Hand {
+                                user: me.user.clone(),
+                                raised,
+                            },
+                        ),
+                        Err(e) => warn!("raised hand not sent: {e:#}"),
                     }
                 }
                 Cmd::ToggleScreenShare(display_id) => {
@@ -400,6 +508,9 @@ async fn run(
                 if st.self_level != level {
                     st.self_level = level;
                 }
+                if st.reactions.iter().any(|r| r.at.elapsed() >= REACTION_TTL) {
+                    st.reactions.retain(|r| r.at.elapsed() < REACTION_TTL);
+                }
             }
             _ = ping_timer.tick() => {
                 ping_id += 1;
@@ -466,6 +577,19 @@ async fn run(
                             p.map(|p| p.group_ids.clone()).unwrap_or_default(),
                             p.map(|p| p.stream_ids.clone()).unwrap_or_default(),
                         );
+                    }
+                    Some(f) if f.data_message.is_some() => {
+                        let mut st = status.write().await;
+                        for m in f.data_message.iter().flat_map(|d| &d.messages) {
+                            let ev = crate::calls::huddle_data::parse(
+                                m.topic.as_deref().unwrap_or_default(),
+                                m.data.as_deref().unwrap_or_default(),
+                                m.sender_external_user_id.as_deref(),
+                            );
+                            if let Some(ev) = ev {
+                                apply_incoming(&mut st, ev);
+                            }
+                        }
                     }
                     Some(f) if f.audio_stream_id_info.is_some() => {
                         if let Some(info) = &f.audio_stream_id_info {
@@ -577,5 +701,28 @@ mod mute_tests {
         apply_stream_info(&[gone], &mut users, &mut muted);
         assert!(muted_users(&users, &muted).is_empty());
         assert!(users.is_empty(), "the speaker map forgets it too");
+    }
+}
+
+#[cfg(test)]
+mod huddle_data_tests {
+    use super::*;
+    use crate::calls::huddle_data::Incoming;
+
+    #[test]
+    fn hands_go_up_and_down_and_reactions_pile_up() {
+        let mut st = CallStatus::default();
+        apply_incoming(&mut st, Incoming::Hand { user: "U1".into(), raised: true });
+        apply_incoming(&mut st, Incoming::Hand { user: "U2".into(), raised: true });
+        apply_incoming(&mut st, Incoming::Hand { user: "U1".into(), raised: false });
+        assert_eq!(st.raised_hands, ["U2".to_string()].into());
+        // Lowering a hand that was never up is harmless.
+        apply_incoming(&mut st, Incoming::Hand { user: "U3".into(), raised: false });
+        assert_eq!(st.raised_hands.len(), 1);
+
+        apply_incoming(&mut st, Incoming::Reaction { user: "U1".into(), emoji: "+1".into() });
+        apply_incoming(&mut st, Incoming::Reaction { user: "U1".into(), emoji: "heart".into() });
+        let names: Vec<_> = st.reactions.iter().map(|r| r.emoji.as_str()).collect();
+        assert_eq!(names, ["+1", "heart"], "in arrival order: the last one is drawn");
     }
 }

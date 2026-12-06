@@ -1073,6 +1073,9 @@ mod anim_tests {
     }
 }
 
+/// The quick reactions offered in the huddle window, by Slack name.
+const HUDDLE_REACTIONS: [&str; 5] = ["+1", "heart", "joy", "tada", "clap"];
+
 /// The "muted" badge on a huddle participant: a crossed-out microphone on a
 /// red disc, at the avatar's bottom-right like the official client. Painted,
 /// not an icon or a glyph, so it needs no font coverage and scales with the UI.
@@ -9966,6 +9969,33 @@ impl Gui {
                     {
                         self.app.toggle_call_mute();
                     }
+                    ui.separator();
+                    // Reactions and the raised hand, as in the official
+                    // client: they travel on the call, everyone sees them.
+                    let hand_up = call.raised_hands.contains(&self.snap.me);
+                    let hand = self
+                        .emoji_icon_button(ui, "raised_hand")
+                        .on_hover_text(if hand_up {
+                            t!("gui.lower_hand").to_string()
+                        } else {
+                            t!("gui.raise_hand").to_string()
+                        });
+                    if hand_up {
+                        ui.painter().rect_stroke(
+                            hand.rect.expand(1.0),
+                            4.0,
+                            egui::Stroke::new(2.0_f32, pal().success),
+                        );
+                    }
+                    if hand.clicked() {
+                        self.app.toggle_call_hand();
+                    }
+                    for emoji in HUDDLE_REACTIONS {
+                        if self.emoji_button(ui, emoji) {
+                            self.app.call_react(emoji);
+                        }
+                    }
+                    ui.separator();
                     // Sharing needs the VP8 encoder, which is behind the `vp8`
                     // feature because libvpx costs a long first build. Without
                     // it the button stays disabled and says why, rather than
@@ -10177,6 +10207,22 @@ impl Gui {
                 m
             })
             .unwrap_or_default();
+        let hands = self
+            .snap
+            .call
+            .as_ref()
+            .map(|c| c.raised_hands.clone())
+            .unwrap_or_default();
+        let reactions = self
+            .snap
+            .call
+            .as_ref()
+            .map(|c| c.reactions.clone())
+            .unwrap_or_default();
+        if !reactions.is_empty() {
+            // They rise and fade: keep drawing until they are gone.
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
         let mut row_h = 0.0;
         ui.horizontal_wrapped(|ui| {
             for u in people {
@@ -10221,6 +10267,18 @@ impl Gui {
                             if muted.contains(u) {
                                 paint_muted_badge(ui.painter(), avatar_resp.rect);
                             }
+                            if hands.contains(u) {
+                                self.paint_tile_emoji(ui, "raised_hand", avatar_resp.rect, 0.0, 1.0, false);
+                            }
+                            // The latest reaction of theirs, rising and fading
+                            // over its few seconds.
+                            if let Some(r) = reactions.iter().rev().find(|r| &r.user == u) {
+                                let t = (r.at.elapsed().as_secs_f32()
+                                    / crate::calls::live::REACTION_TTL.as_secs_f32())
+                                .clamp(0.0, 1.0);
+                                let emoji = r.emoji.clone();
+                                self.paint_tile_emoji(ui, &emoji, avatar_resp.rect, t, 1.0 - t * t, true);
+                            }
                             ui.add_space(HUDDLE_GAP);
                             // One line, ellipsized: it bounds the row's height,
                             // so the strip below the screen can reserve exactly
@@ -10234,6 +10292,42 @@ impl Gui {
             }
         });
         row_h
+    }
+
+    /// An emoji over a participant's avatar: the raised hand at its top-left,
+    /// a reaction at its top-right rising by `rise` (0..1) of the avatar.
+    fn paint_tile_emoji(
+        &mut self,
+        ui: &mut egui::Ui,
+        name: &str,
+        avatar: egui::Rect,
+        rise: f32,
+        alpha: f32,
+        right: bool,
+    ) {
+        let size = HUDDLE_AVATAR * 0.38;
+        let corner = if right { avatar.right_top() } else { avatar.left_top() };
+        let center = corner + egui::vec2(0.0, size * 0.3 - rise * HUDDLE_AVATAR * 0.5);
+        let rect = egui::Rect::from_center_size(center, egui::vec2(size, size));
+        let tex = self.emoji_texture(ui.ctx(), name);
+        // A child that takes no room in the tile: an overlay, not content.
+        let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        overlay.set_clip_rect(ui.clip_rect().expand(size));
+        {
+            let ui = &mut overlay;
+            ui.multiply_opacity(alpha.clamp(0.0, 1.0));
+            if let Some(tex) = tex {
+                egui::Image::new(&tex).paint_at(ui, rect);
+            } else if let Some(ch) = mrkdwn::unicode_emoji(name) {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    ch,
+                    egui::FontId::proportional(size * 0.8),
+                    ui.visuals().text_color(),
+                );
+            }
+        }
     }
 
     fn open_huddle(&self) {
@@ -11268,6 +11362,36 @@ mod snapshot_tests {
             h.run();
         }
         snapshot(&h, "huddle_muted");
+    }
+
+    /// A raised hand shows on the person's tile, and so does our own.
+    #[test]
+    fn huddle_shows_raised_hands() {
+        let (_rt, mut gui) = demo_gui();
+        gui.snap.me = "U_ME".into();
+        gui.snap.user_names = std::sync::Arc::new(
+            [("U_ME", "Io"), ("U_MARCO", "Marco"), ("U_ANA", "Ana")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        );
+        gui.snap.call = Some(crate::calls::live::CallStatus {
+            connected: true,
+            raised_hands: ["U_ME".to_string(), "U_ANA".to_string()].into(),
+            ..Default::default()
+        });
+        // No download in a test: an empty image URL leaves the glyph.
+        gui.snap.emoji = std::sync::Arc::new([("raised_hand".to_string(), String::new())].into());
+        let people: Vec<String> = vec!["U_ME".into(), "U_MARCO".into(), "U_ANA".into()];
+        let mut h = the_harness(egui::vec2(520.0, 200.0), move |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                gui.huddle_tiles(ui, &people);
+            });
+        });
+        for _ in 0..3 {
+            h.run();
+        }
+        snapshot(&h, "huddle_hands");
     }
 
     /// The huddle participants strip must always show one full row of tiles.

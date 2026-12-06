@@ -176,6 +176,8 @@ gui:
   open_in_browser: "Open in browser"
   open_for_screen_share_hover: "for screen sharing"
   huddle_title: "Huddle"
+  raise_hand: "Raise hand"
+  lower_hand: "Lower hand"
   stop_sharing: "Stop sharing"
   share_screen: "Share screen"
   vp8_hint: "build with --features vp8 to share your screen"
