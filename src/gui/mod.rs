@@ -3750,7 +3750,7 @@ impl Gui {
         if self.new_channel.is_some() {
             self.new_channel_dialog(ctx);
         }
-        if self.people_pick.is_some() {
+        if self.people_pick.as_ref().is_some_and(|p| p.ring_into.is_none()) {
             self.people_pick_dialog(ctx);
         }
         if self.kick_pending.is_some() {
@@ -9932,16 +9932,6 @@ impl Gui {
             if ui.button(t!("gui.hang_up").to_string()).clicked() {
                 self.app.hang_up();
             }
-            ui.separator();
-            // We cannot share a screen yet: for that you need the
-            // browser.
-            if ui
-                .button(t!("gui.open_in_browser").to_string())
-                .on_hover_text(t!("gui.open_for_screen_share_hover").to_string())
-                .clicked()
-            {
-                self.open_huddle();
-            }
         });
         ui.separator();
     }
@@ -10051,17 +10041,16 @@ impl Gui {
                         if ui.button(t!("gui.log_out").to_string()).clicked() {
                             self.app.hang_up();
                         }
-                        if ui
-                            .button(t!("gui.open_in_browser").to_string())
-                            .on_hover_text(t!("gui.open_to_share_hover").to_string())
-                            .clicked()
-                        {
-                            self.open_huddle();
-                        }
                     });
                 });
                 ui.add_space(6.0);
             });
+
+            // The huddle invite picker belongs to this window: drawn on the
+            // main one it would open behind the call.
+            if self.people_pick.as_ref().is_some_and(|p| p.ring_into.is_some()) {
+                self.people_pick_dialog(ctx);
+            }
 
             // The shared screen is what you are there for, so it takes the room
             // and the faces move to a strip along the bottom. That strip is a
@@ -10355,20 +10344,6 @@ impl Gui {
                     ui.visuals().text_color(),
                 );
             }
-        }
-    }
-
-    fn open_huddle(&self) {
-        let Some(id) = self.current_channel() else {
-            return;
-        };
-        if self.snap.team_id.is_empty() {
-            tracing::warn!("team id not available yet");
-            return;
-        }
-        let browser = crate::huddle::Browser::from_env();
-        if let Err(e) = crate::huddle::open(&self.snap.team_id, &id, &browser) {
-            tracing::warn!("failed to open huddle: {e}");
         }
     }
 }
