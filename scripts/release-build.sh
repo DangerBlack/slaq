@@ -22,11 +22,20 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 [ -n "$version" ] || { echo "release-build: no version in Cargo.toml" >&2; exit 1; }
 name="slaq-${version}-linux-x86_64"
 
-# With libopus-dev installed (the CI runners need it: CMake 4 refuses the
-# vendored libopus) audiopus_sys would link libopus.so dynamically; this makes
-# it take libopus.a instead. Without libopus-dev it builds the vendored copy,
-# static as before.
+# Opus must end up inside the binary. With libopus-dev installed (the CI
+# runners need it: CMake 4 refuses the vendored libopus) audiopus_sys asks
+# pkg-config, and pkg-config never links a library from a system directory
+# statically, even when asked to. So skip pkg-config and hand audiopus_sys a
+# directory holding only libopus.a. Without libopus.a (this machine) it builds
+# the vendored copy, static as before.
 export LIBOPUS_STATIC=1
+opus_a=$(ls /usr/lib/x86_64-linux-gnu/libopus.a /usr/lib/libopus.a 2>/dev/null | head -1 || true)
+if [ -n "$opus_a" ]; then
+    opus_dir="$PWD/target/opus-static"
+    mkdir -p "$opus_dir/lib"
+    cp "$opus_a" "$opus_dir/lib/"
+    export LIBOPUS_NO_PKG=1 LIBOPUS_LIB_DIR="$opus_dir"
+fi
 cargo build --release --locked --features mods
 
 stage="$out/$name"
