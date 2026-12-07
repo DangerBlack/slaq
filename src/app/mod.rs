@@ -747,6 +747,11 @@ pub struct AppState {
     /// Desktop notifications on or off, persisted in the store. The settings
     /// panel flips it; the notifier reads the same value.
     pub desktop_notifications: bool,
+    /// A newer release than this build, as `(tag, page URL)`, until dismissed
+    /// (#29).
+    pub update_available: Option<(String, String)>,
+    /// Whether slaq looks for new releases (Settings; on by default).
+    pub update_check: bool,
     /// A backward load is in progress: without this, scrolling to the top
     /// would start one on every frame.
     pub loading_older: bool,
@@ -2245,6 +2250,67 @@ fn is_auth_error(e: &anyhow::Error) -> bool {
     msg.contains("invalid_auth")
         || msg.contains("token_revoked")
         || msg.contains("account_inactive")
+}
+
+/// How often the new-release check asks GitHub: once a day.
+const UPDATE_CHECK_EVERY_SECS: i64 = 24 * 60 * 60;
+
+/// The latest published release: `(tag, page URL)`.
+async fn fetch_latest_release() -> anyhow::Result<(String, String)> {
+    #[derive(serde::Deserialize)]
+    struct Release {
+        tag_name: String,
+        html_url: String,
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("slaq-update-check")
+        .timeout(std::time::Duration::from_secs(10))
+        .build()?;
+    let r: Release = client
+        .get("https://api.github.com/repos/DangerBlack/slaq/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    if !r
+        .html_url
+        .starts_with("https://github.com/DangerBlack/slaq/")
+    {
+        anyhow::bail!("unexpected release URL");
+    }
+    Ok((r.tag_name, r.html_url))
+}
+
+/// Whether release `tag` (`v1.2.3` or `1.2.3`) is newer than `current`.
+/// Anything that does not parse as three numbers is not newer.
+fn is_newer_release(tag: &str, current: &str) -> bool {
+    fn parse(v: &str) -> Option<(u64, u64, u64)> {
+        let v = v.trim().trim_start_matches('v');
+        let core = v.split(['-', '+']).next()?;
+        let mut it = core.split('.').map(|p| p.parse::<u64>().ok());
+        let t = (it.next()??, it.next()??, it.next()??);
+        it.next().is_none().then_some(t)
+    }
+    matches!((parse(tag), parse(current)), (Some(t), Some(c)) if t > c)
+}
+
+#[cfg(test)]
+mod update_check_tests {
+    use super::is_newer_release;
+
+    #[test]
+    fn compares_release_tags_with_this_build() {
+        assert!(is_newer_release("v0.12.0", "0.11.10"));
+        assert!(is_newer_release("0.11.11", "0.11.10"));
+        assert!(is_newer_release("v1.0.0", "0.99.99"));
+        assert!(!is_newer_release("v0.11.10", "0.11.10"));
+        assert!(!is_newer_release("v0.11.9", "0.11.10"));
+        assert!(!is_newer_release("nightly", "0.11.10"));
+        assert!(!is_newer_release("v1.2", "0.11.10"));
+        assert!(!is_newer_release("v1.2.3.4", "0.11.10"));
+    }
 }
 
 /// Applies a change to the state from the UI thread without blocking it and
@@ -4311,6 +4377,8 @@ impl App {
             crate::notify::set_enabled(false);
         }
         state.desktop_notifications = crate::notify::enabled();
+        state.update_check =
+            store.get_meta("update_check").ok().flatten().as_deref() != Some("off");
         state.user_names = Arc::new(store.user_names().unwrap_or_default());
         state.usernames = Arc::new(store.username_names().unwrap_or_default());
         state.team_id = if creds.team_id.is_empty() {
@@ -4489,6 +4557,88 @@ impl App {
                 .lock()
                 .await
                 .set_meta("notify", if on { "on" } else { "off" })
+                .ok();
+        });
+    }
+
+    /// Looks for a newer slaq release, at most once a day (#29).
+    ///
+    /// One unauthenticated GET to GitHub's latest-release API, with a generic
+    /// User-Agent and no cookie or identifier; the answer is cached in the
+    /// store for a day. A release newer than this build that the user has not
+    /// dismissed shows as a notice. Off in Settings, and never called for the
+    /// demo or the CLI.
+    pub fn spawn_update_check(&self) {
+        let state = self.state.clone();
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            if !state.read().await.update_check {
+                return;
+            }
+            let now = chrono::Utc::now().timestamp();
+            let (checked, cached_tag, cached_url, dismissed) = {
+                let st = store.lock().await;
+                let get = |k: &str| st.get_meta(k).ok().flatten().unwrap_or_default();
+                (
+                    get("update_checked_at").parse::<i64>().unwrap_or(0),
+                    get("update_latest_tag"),
+                    get("update_latest_url"),
+                    get("update_dismissed"),
+                )
+            };
+            let (tag, url) = if now - checked < UPDATE_CHECK_EVERY_SECS && !cached_tag.is_empty() {
+                (cached_tag, cached_url)
+            } else {
+                match fetch_latest_release().await {
+                    Ok((tag, url)) => {
+                        let st = store.lock().await;
+                        st.set_meta("update_checked_at", &now.to_string()).ok();
+                        st.set_meta("update_latest_tag", &tag).ok();
+                        st.set_meta("update_latest_url", &url).ok();
+                        (tag, url)
+                    }
+                    Err(e) => {
+                        tracing::debug!("update check failed: {e:#}");
+                        return;
+                    }
+                }
+            };
+            if tag != dismissed && is_newer_release(&tag, env!("CARGO_PKG_VERSION")) {
+                let mut s = state.write().await;
+                s.update_available = Some((tag, url));
+                wake(&s);
+            }
+        });
+    }
+
+    /// Hides the new-release notice for this release; a later one shows again.
+    pub fn dismiss_update(&self) {
+        let store = self.store.clone();
+        update_state(&self.state, move |s| {
+            if let Some((tag, _)) = s.update_available.take() {
+                tokio::spawn(async move {
+                    store.lock().await.set_meta("update_dismissed", &tag).ok();
+                });
+            }
+            wake(s);
+        });
+    }
+
+    /// Turns the new-release check on or off (Settings).
+    pub fn set_update_check(&self, on: bool) {
+        update_state(&self.state, move |s| {
+            s.update_check = on;
+            if !on {
+                s.update_available = None;
+            }
+            wake(s);
+        });
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            store
+                .lock()
+                .await
+                .set_meta("update_check", if on { "on" } else { "off" })
                 .ok();
         });
     }
