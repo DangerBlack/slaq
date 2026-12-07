@@ -13,7 +13,7 @@
 use anyhow::Result;
 
 mod frames;
-pub use frames::{Frames, MAX_FRAME_BYTES};
+pub use frames::Frames;
 
 /// A picture ready to be shown, in RGBA.
 pub struct Picture {
@@ -94,6 +94,8 @@ mod vpx;
 
 #[cfg(feature = "vp8")]
 pub mod capture;
+#[cfg(feature = "vp8")]
+pub mod monitors;
 #[cfg(all(target_os = "linux", feature = "vp8"))]
 pub mod shm;
 

@@ -1,13 +1,13 @@
 //! Isolated X11 MIT-SHM screen capture prototype.
 //!
-//! The production path (`calls::video::spawn_capture`) uses the `screenshots`
+//! The production path (`calls::video::spawn_capture`) uses the `xcap`
 //! crate, which on X11 opens a new connection per frame and calls the core
 //! `GetImage` request, so every pixel crosses the X socket. This module is a
 //! de-risking prototype: it opens one connection, attaches one shared-memory
 //! segment, and asks the server to write pixels into it, then measures the
 //! result. It is deliberately not wired into the capture loop yet.
 //!
-//! Geometry follows `screenshots`/`display-info` exactly: logical coordinates
+//! Geometry follows `monitors::DisplayInfo` (as `screenshots` reported it): logical coordinates
 //! and sizes are multiplied by `scale_factor` to get physical pixels.
 
 use anyhow::{Result, anyhow, bail};
@@ -74,7 +74,7 @@ pub struct ShmCapturer {
 impl ShmCapturer {
     /// Opens the display, verifies MIT-SHM and attaches a segment sized for
     /// the physical geometry of `display`.
-    pub fn new(display: &screenshots::DisplayInfo) -> Result<Self> {
+    pub fn new(display: &super::monitors::DisplayInfo) -> Result<Self> {
         let (conn, index) =
             xcb::Connection::connect(None).map_err(|e| anyhow!("xcb connect failed: {e}"))?;
 
@@ -216,7 +216,7 @@ mod tests {
     #[test]
     #[ignore]
     fn measure_shm_capture() {
-        let screens = screenshots::Screen::all().expect("screens");
+        let screens = crate::calls::screen::monitors::Monitor::all().expect("screens");
         let screen = screens
             .iter()
             .find(|s| s.display_info.is_primary)

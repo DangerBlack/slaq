@@ -27,7 +27,8 @@ files**. It takes a few minutes and catches most things before CI does.
 ```bash
 # build tools (Debian/Ubuntu/Mint)
 sudo apt install -y build-essential pkg-config nasm cmake \
-  libssl-dev libasound2-dev libxcb1-dev libx11-dev libgl1-mesa-dev libegl1-mesa-dev
+  libssl-dev libasound2-dev libxcb1-dev libx11-dev libgl1-mesa-dev libegl1-mesa-dev \
+  libpipewire-0.3-dev libspa-0.2-dev libclang-dev libgbm-dev
 
 # scanners
 python3 -m venv ~/.venvs/semgrep && ~/.venvs/semgrep/bin/pip install semgrep

@@ -296,7 +296,7 @@ pub(crate) fn fit_within(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> (u32
 /// Downscaling is nearest-neighbour, so it works for any ratio (the source is
 /// 3840x2400 on a 2x display, the target 1728x1080). The coefficients are
 /// BT.601 limited range in fixed point. `order` says whether the source bytes
-/// are RGBA (the `screenshots` crate) or BGRA (the X server's ZPixmap on a
+/// are RGBA (the `xcap` crate) or BGRA (the X server's ZPixmap on a
 /// little-endian host). `width` and `height` must be even, because libvpx's
 /// plane strides depend on it.
 #[cfg(feature = "vp8")]
@@ -515,7 +515,7 @@ mod i420_conversion {
     #[test]
     #[ignore]
     fn measure_capture() {
-        let screens = screenshots::Screen::all().expect("screens");
+        let screens = crate::calls::screen::monitors::Monitor::all().expect("screens");
         let screen = screens.first().expect("at least one screen");
         let _ = screen.capture();
         let n = 20u32;
@@ -617,7 +617,7 @@ mod i420_conversion {
             cpu[n / 2],
         );
 
-        let screens = screenshots::Screen::all().expect("screens");
+        let screens = crate::calls::screen::monitors::Monitor::all().expect("screens");
         let screen = screens
             .iter()
             .find(|s| s.display_info.is_primary)
@@ -645,7 +645,7 @@ mod i420_conversion {
         }
         samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
         println!(
-            "pipeline [screenshots] capture+convert {osw}x{osh} -> {odw}x{odh}: min {:.2} / p50 {:.2} / avg {:.2} ms/frame",
+            "pipeline [xcap] capture+convert {osw}x{osh} -> {odw}x{odh}: min {:.2} / p50 {:.2} / avg {:.2} ms/frame",
             samples[0],
             samples[m / 2],
             samples.iter().sum::<f64>() / m as f64,

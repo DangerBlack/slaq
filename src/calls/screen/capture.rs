@@ -2,7 +2,7 @@
 //!
 //! Two backends exist. On Linux the SHM backend writes pixels straight into
 //! a shared segment and is the fast path; everywhere else, or if the SHM
-//! setup fails, the `screenshots` backend is used. `open` picks one and
+//! setup fails, the `xcap` backend is used. `open` picks one and
 //! returns it as a boxed trait object. The capturer is created on the capture
 //! thread, so it never has to cross a thread boundary.
 
@@ -12,7 +12,7 @@ use tracing::warn;
 /// Byte order of the four bytes of a source pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelOrder {
-    /// `[R, G, B, A]`, as produced by the `screenshots` crate.
+    /// `[R, G, B, A]`, as produced by the `xcap` crate.
     Rgba,
     /// `[B, G, R, A]`, the ZPixmap layout the X server hands back on
     /// little-endian hosts.
@@ -32,7 +32,7 @@ pub trait Capture {
 }
 
 /// Opens the best available backend for `display_id`, falling back to
-/// `screenshots` if SHM is unavailable.
+/// `xcap` if SHM is unavailable.
 pub fn open(display_id: Option<u32>) -> Result<Box<dyn Capture>> {
     let info = select_display(display_id)?;
 
@@ -40,7 +40,7 @@ pub fn open(display_id: Option<u32>) -> Result<Box<dyn Capture>> {
     {
         match ShmCapture::new(&info) {
             Ok(capture) => return Ok(Box::new(capture)),
-            Err(e) => warn!("SHM capture unavailable, falling back to screenshots: {e:#}"),
+            Err(e) => warn!("SHM capture unavailable, falling back to xcap: {e:#}"),
         }
     }
 
@@ -49,8 +49,8 @@ pub fn open(display_id: Option<u32>) -> Result<Box<dyn Capture>> {
 
 /// Picks a monitor by id, falling back to the primary one when the requested
 /// id is gone, preserving the picker's selection semantics.
-fn select_display(display_id: Option<u32>) -> Result<screenshots::DisplayInfo> {
-    let screens = screenshots::Screen::all().context("no screen found for capture")?;
+fn select_display(display_id: Option<u32>) -> Result<super::monitors::DisplayInfo> {
+    let screens = super::monitors::Monitor::all().context("no screen found for capture")?;
     let primary = screens
         .iter()
         .find(|s| s.display_info.is_primary)
@@ -79,7 +79,7 @@ struct ShmCapture {
 
 #[cfg(target_os = "linux")]
 impl ShmCapture {
-    fn new(info: &screenshots::DisplayInfo) -> Result<Self> {
+    fn new(info: &super::monitors::DisplayInfo) -> Result<Self> {
         Ok(ShmCapture {
             inner: super::shm::ShmCapturer::new(info)?,
         })
@@ -106,20 +106,20 @@ impl Capture for ShmCapture {
 }
 
 struct ScreenshotsCapture {
-    screen: screenshots::Screen,
+    screen: super::monitors::Monitor,
     dims: (u32, u32),
-    frame: Option<screenshots::Image>,
+    frame: Option<super::monitors::Image>,
 }
 
 impl ScreenshotsCapture {
-    fn new(info: &screenshots::DisplayInfo) -> Result<Self> {
+    fn new(info: &super::monitors::DisplayInfo) -> Result<Self> {
         let scale = info.scale_factor;
         let dims = (
             (info.width as f32 * scale) as u32,
             (info.height as f32 * scale) as u32,
         );
         Ok(ScreenshotsCapture {
-            screen: screenshots::Screen::new(info),
+            screen: super::monitors::Monitor::from_info(info)?,
             dims,
             frame: None,
         })

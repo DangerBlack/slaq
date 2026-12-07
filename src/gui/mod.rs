@@ -5831,7 +5831,7 @@ impl Gui {
     /// Opens the picker, enumerating the monitors and starting their previews.
     #[cfg(feature = "vp8")]
     fn open_share_picker(&mut self) {
-        let screens = match screenshots::Screen::all() {
+        let screens = match crate::calls::screen::monitors::Monitor::all() {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!("monitors could not be enumerated: {e}");
@@ -5856,7 +5856,7 @@ impl Gui {
         // Capturing is blocking: it stays off the graphics thread, and the
         // downscaled previews arrive while the window is already drawn.
         std::thread::spawn(move || {
-            let Ok(screens) = screenshots::Screen::all() else {
+            let Ok(screens) = crate::calls::screen::monitors::Monitor::all() else {
                 return;
             };
             for screen in screens {
