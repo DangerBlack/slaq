@@ -306,6 +306,22 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
 .grant.on .sw::after { transform: translateX(14px); }
 .grant .t { font-size: 14px; }
 .grant .t code { display: block; font-size: 11.5px; color: var(--muted); }
+@media (max-width: 600px) { .stage-box { min-height: 470px; } }
+.mod-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+.mod-tabs button {
+  border: 1px solid var(--line-2); background: var(--panel); color: var(--text-2); border-radius: 999px;
+  padding: 7px 15px; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .2s, color .2s, border-color .2s;
+}
+.mod-tabs button:hover { color: var(--text); border-color: var(--muted); }
+.mod-tabs button[aria-selected="true"] { background: var(--active); color: var(--text); border-color: var(--accent); }
+.asked { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+.hooks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 22px; }
+@media (max-width: 900px) { .hooks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .hooks { grid-template-columns: 1fr; } }
+.hook { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.hook b { font-size: 15px; }
+.hook span { color: var(--text-2); font-size: 13.5px; line-height: 1.45; }
+.hook code { font-size: 11.5px; color: var(--accent); margin-top: auto; padding-top: 6px; overflow-wrap: anywhere; }
 .stage-box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; position: relative; min-height: 380px; overflow: hidden; }
 #sbx { position: absolute; inset: 0; width: 100%; height: 100%; }
 .sbx-log {
@@ -516,28 +532,41 @@ footer a { color: var(--text-2); }
       </div>
     </div>
     <figure class="shot reveal" style="margin-left:0;margin-right:0">
-      <img src="screenshot.webp" width="1440" height="1040" loading="lazy" alt="slaq: a channel with colour emoji and reactions, a bot message with buttons, a Second Brain note under a question, and a thread open on the right">
+      <img src="screenshot.webp" width="1440" height="1040" loading="lazy" alt="slaq: a channel with colour emoji and reactions, a bot message with buttons, a note added by a mod under a question, and a thread open on the right">
     </figure>
-    <p class="shot-cap">The real window, with demo data. Under Tom's question: a note from the Second Brain mod, with its sources.</p>
+    <p class="shot-cap">The real window, with demo data. Under Tom's question: an answer a mod added, with its sources.</p>
   </div>
 </section>
 
 <section id="mods">
   <div class="wrap">
     <div class="kicker reveal">Mods</div>
-    <h2 class="reveal">Extensions that ask first.</h2>
-    <p class="sec-lede reveal">A mod is a WebAssembly component in a sandbox. It can reach only what you grant: these channels, these hosts, its own store. Flip a switch and watch what it can still touch.</p>
+    <h2 class="reveal">Make it yours. It asks first.</h2>
+    <p class="sec-lede reveal">A mod is a small WebAssembly component that slaq runs on its own thread. It can restyle the window, add buttons to messages, answer slash commands, keep its own data, call the web, work in the background. But only through the doors you open for it. Pick a mod, flip its permissions, and watch what still gets through.</p>
+    <div class="mod-tabs reveal" id="modtabs" role="tablist"></div>
     <div class="sandbox">
       <div class="grants reveal">
-        <h4>Second Brain</h4>
-        <div class="sub">Cited answers from your Slack, code and notes</div>
+        <h4 id="modname"></h4>
+        <div class="sub" id="moddesc"></div>
         <div id="grantlist"></div>
+        <div class="asked" id="modnote"></div>
       </div>
       <div class="stage-box reveal">
-        <canvas id="sbx"></canvas>
+        <canvas id="sbx" aria-label="The mod in its sandbox and what it can reach"></canvas>
         <div class="sbx-log" id="sbxlog"></div>
       </div>
     </div>
+    <div class="hooks">
+      <div class="hook reveal"><b>The window</b><span>themes, views, dialogs, settings pages, notes under messages</span><code>ui.theme · ui.view · ui.dialog · ui.message_decoration</code></div>
+      <div class="hook reveal"><b>Messages</b><span>read the channels you pick, react, act on a message or on the composer</span><code>messages.read · reactions.write · ui.message_action</code></div>
+      <div class="hook reveal"><b>Commands</b><span>your own <code>/commands</code>, and posting back when you ask it to</span><code>commands.slash · chat.send</code></div>
+      <div class="hook reveal"><b>Its own data</b><span>key-value, SQL and vector search, in a private store per mod</span><code>store.kv · store.sql · store.vector</code></div>
+      <div class="hook reveal"><b>The web</b><span>only the hosts listed in its manifest, nothing else</span><code>net.egress</code></div>
+      <div class="hook reveal"><b>Your files</b><span>folders you map to named slots, read-only if you like</span><code>filesystem</code></div>
+      <div class="hook reveal"><b>Background</b><span>a timer tick on its own worker, and desktop notifications</span><code>background · notify</code></div>
+      <div class="hook reveal"><b>Any time</b><span>stop a running mod, revoke a grant, uninstall</span><code>slaq mods revoke</code></div>
+    </div>
+    <p class="reveal" style="color:var(--muted);font-size:14px;margin:18px 0 0">The Light theme is published with every release; the other mods above are sketches of what the API allows. Writing one: <a href="https://github.com/DangerBlack/slaq/blob/main/docs/mods/HOW_TO_WRITE_MODS.md">HOW_TO_WRITE_MODS.md</a>.</p>
     <div class="term reveal"><span class="pr">$</span> slaq mods install https://github.com/DangerBlack/slaq/releases/download/v0.11.0/light-theme-0.1.1.zip --grant
 <span class="c">  downloads (https only), unpacks into ~/.config/slaq/mods/dev.danger.light-theme/ and grants what its manifest asks for: ui.theme</span></div>
   </div>
@@ -681,570 +710,6 @@ else {
   setTimeout(() => autoplay && setWho('slack'), 500);
   setTimeout(() => autoplay && setWho('slaq'), 3600);
 }
-/* ---------------- live demo ---------------- */
-.app {
-  --a-panel: var(--panel); --a-base: var(--base); --a-input: var(--input); --a-elev: var(--elev);
-  --a-hover: var(--hover); --a-active: var(--active); --a-line: var(--line); --a-text: var(--text);
-  --a-text-2: var(--text-2); --a-muted: var(--muted); --a-accent: var(--accent); --a-link: var(--link);
-  --a-code: #161B24; --a-badge-bg: #E6EAF2; --a-badge-fg: #14161A;
-  position: relative; border: 1px solid var(--line-2); border-radius: 14px; overflow: hidden;
-  background: var(--a-base); color: var(--a-text); font-size: 14px; line-height: 1.5;
-  box-shadow: 0 50px 120px -50px rgba(110,139,255,0.35), 0 30px 60px -30px rgba(0,0,0,0.9);
-  transition: background .5s, color .5s;
-}
-/* The Light theme mod, applied the way the real one is: by overriding roles. */
-.app.light {
-  --a-panel: #EEF1F6; --a-base: #FFFFFF; --a-input: #F4F6FA; --a-elev: #FFFFFF;
-  --a-hover: #E4E8F0; --a-active: #D9E1FF; --a-line: #D6DCE6; --a-text: #1A2030;
-  --a-text-2: #4A5568; --a-muted: #6B7686; --a-accent: #4462E8; --a-link: #1F6FD1;
-  --a-code: #F0F2F6; --a-badge-bg: #1A2030; --a-badge-fg: #FFFFFF;
-}
-.app * { transition: background-color .5s, border-color .5s, color .5s; }
-.app-top {
-  display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px;
-  background: var(--a-panel); border-bottom: 1px solid var(--a-line);
-}
-.wsname { display: flex; align-items: center; gap: 7px; font-weight: 600; white-space: nowrap; }
-.wsname .p { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-.app-search {
-  flex: 1; max-width: 420px; margin: 0 auto; background: var(--a-input); border: 1px solid var(--a-line);
-  border-radius: 8px; padding: 4px 10px; color: var(--a-muted); font-size: 13px; white-space: nowrap; overflow: hidden;
-}
-.chip {
-  border: 1px solid var(--a-line); background: var(--a-input); color: var(--a-text); border-radius: 8px;
-  padding: 3px 9px; font-size: 13px; cursor: pointer; white-space: nowrap;
-}
-.chip:hover { background: var(--a-hover); }
-.chip.on { background: var(--ok); border-color: var(--ok); color: #06210E; font-weight: 600; }
-.rss { font: 500 12px "JetBrains Mono", monospace; color: var(--a-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.rss b { color: var(--a-accent); font-weight: 700; }
-@media (max-width: 760px) { .app-search, .rss { display: none; } }
-
-.callbar {
-  display: none; align-items: center; gap: 12px; padding: 7px 14px; background: color-mix(in srgb, var(--ok) 14%, var(--a-panel));
-  border-bottom: 1px solid var(--a-line); font-size: 13px;
-}
-.callbar.on { display: flex; }
-.callbar .live { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); animation: pulse 1.4s infinite; }
-@keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(63,185,80,.6); } 50% { box-shadow: 0 0 0 6px rgba(63,185,80,0); } }
-.callbar canvas { width: 160px; height: 24px; }
-.callbar .sp { flex: 1; }
-.callbar .who { color: var(--a-text-2); }
-.callbar .chip.hang { background: var(--danger); border-color: var(--danger); color: #fff; }
-
-.app-body { display: grid; grid-template-columns: 210px 1fr; height: 520px; }
-@media (max-width: 760px) { .app-body { grid-template-columns: 1fr; } .side { display: none; } }
-.side { background: var(--a-panel); border-right: 1px solid var(--a-line); padding: 10px 8px; overflow: auto; }
-.side .hd { font-size: 12px; color: var(--a-muted); margin: 12px 6px 4px; }
-.side .row {
-  display: flex; align-items: center; gap: 7px; padding: 3px 8px; border-radius: 7px; cursor: pointer;
-  color: var(--a-text-2); width: 100%; border: 0; background: none; text-align: left; font-size: 14px;
-}
-.side .row:hover { background: var(--a-hover); }
-.side .row.sel { background: var(--a-active); color: var(--a-text); }
-.side .row.unread { color: var(--a-text); font-weight: 700; }
-.side .row .h { color: var(--a-muted); width: 12px; text-align: center; }
-.side .row .pres { width: 8px; height: 8px; border-radius: 50%; margin: 0 2px; }
-.side .row .badge {
-  margin-left: auto; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700;
-  border-radius: 999px; padding: 0 6px; line-height: 18px;
-}
-.side .row .hud { margin-left: auto; font-size: 12px; }
-
-.main { display: flex; flex-direction: column; min-width: 0; }
-.chan-head { padding: 9px 16px; border-bottom: 1px solid var(--a-line); font-weight: 700; display: flex; gap: 10px; align-items: baseline; }
-.chan-head span { font-weight: 400; color: var(--a-muted); font-size: 13px; }
-.msgs { flex: 1; overflow-y: auto; padding: 8px 0 12px; scroll-behavior: smooth; }
-.msg { display: grid; grid-template-columns: 36px 1fr; gap: 10px; padding: 6px 16px; }
-.msg:hover { background: color-mix(in srgb, var(--a-hover) 55%, transparent); }
-.av {
-  width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center;
-  font-size: 12.5px; font-weight: 600; color: #14161A;
-}
-.msg .nm { font-weight: 600; }
-.msg .ts { color: var(--a-muted); font-size: 12px; margin-left: 6px; }
-.msg .tx { word-wrap: break-word; }
-.msg .tx code { background: var(--a-code); border: 1px solid var(--a-line); border-radius: 5px; padding: 0 4px; font-size: 12.5px; }
-.msg .tx .men { color: var(--gold); font-weight: 600; }
-.reacts { display: flex; gap: 5px; margin-top: 4px; flex-wrap: wrap; }
-.react {
-  border: 1px solid var(--a-line); background: var(--a-hover); border-radius: 999px; padding: 0 8px;
-  font-size: 12.5px; cursor: pointer; line-height: 22px;
-}
-.react.mine { border-color: var(--a-accent); background: color-mix(in srgb, var(--a-accent) 18%, transparent); }
-.note {
-  margin-top: 6px; border-left: 3px solid var(--quiet); padding: 6px 10px; border-radius: 0 8px 8px 0;
-  background: color-mix(in srgb, var(--quiet) 9%, transparent); color: var(--a-text-2); font-style: italic; font-size: 13px;
-}
-.note .src { font-style: normal; color: var(--a-muted); font-size: 12px; margin-top: 4px; }
-.note .tag { font-style: normal; font-weight: 700; color: var(--quiet); font-size: 11.5px; letter-spacing: .03em; }
-.typing { height: 20px; padding: 0 16px; font-size: 12.5px; color: var(--a-muted); }
-.composer { display: flex; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--a-line); }
-.composer input {
-  flex: 1; min-width: 0; background: var(--a-input); border: 1px solid var(--a-line); color: var(--a-text);
-  border-radius: 8px; padding: 8px 11px; font: inherit; outline: none;
-}
-.composer input:focus { border-color: var(--a-accent); }
-.composer button { background: var(--a-accent); color: #fff; border: 0; border-radius: 8px; width: 40px; cursor: pointer; display: grid; place-items: center; }
-.composer button svg { width: 17px; height: 17px; }
-.newmsg { animation: slidein .35s ease; }
-@keyframes slidein { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-
-/* mod consent dialog, inside the demo */
-.scrim {
-  position: absolute; inset: 0; background: rgba(0,0,0,.55); display: none; place-items: center; z-index: 5;
-}
-.scrim.on { display: grid; animation: fade .2s; }
-@keyframes fade { from { opacity: 0; } }
-.dlg {
-  width: min(400px, 92%); background: var(--a-elev); border: 1px solid var(--a-line); border-radius: 10px;
-  padding: 18px 20px; box-shadow: 0 30px 80px rgba(0,0,0,.5);
-}
-.dlg h4 { margin: 0 0 4px; font-size: 16px; }
-.dlg p { margin: 0 0 12px; color: var(--a-text-2); font-size: 13.5px; }
-.dlg .cap { display: flex; gap: 8px; align-items: baseline; font-size: 13px; padding: 4px 0; }
-.dlg .cap code { color: var(--a-accent); font-size: 12px; }
-.dlg .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.dlg .acts .chip.pri { background: var(--a-accent); border-color: var(--a-accent); color: #fff; font-weight: 600; }
-
-.hints { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; color: var(--muted); font-size: 13.5px; }
-.hints span { border: 1px dashed var(--line-2); border-radius: 999px; padding: 4px 12px; }
-.hints kbd { font-family: "JetBrains Mono", monospace; background: var(--elev); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 5px; font-size: 12px; color: var(--text); }
-.hints span.done { border-style: solid; border-color: var(--ok); color: var(--text); }
-.hints span.done::before { content: "✓ "; color: var(--ok); }
-
-/* ---------------- features ---------------- */
-.feats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-@media (max-width: 900px) { .feats { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 600px) { .feats { grid-template-columns: 1fr; } }
-.feat {
-  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px 22px 20px;
-  position: relative; overflow: hidden; transition: border-color .3s, transform .3s;
-}
-.feat:hover { border-color: var(--line-2); transform: translateY(-3px); }
-.feat::after {
-  content: ""; position: absolute; inset: auto -40% -60% auto; width: 220px; height: 220px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(110,139,255,.13), transparent 70%); opacity: 0; transition: opacity .4s;
-}
-.feat:hover::after { opacity: 1; }
-.feat .ic { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--elev); border: 1px solid var(--line-2); margin-bottom: 14px; color: var(--accent); }
-.feat .ic svg { width: 20px; height: 20px; }
-.feat h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.01em; }
-.feat p { margin: 0; color: var(--text-2); font-size: 14.5px; }
-
-.shot { margin-top: 56px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line-2); box-shadow: 0 50px 100px -50px rgba(0,0,0,.95); }
-.shot img { display: block; width: 100%; height: auto; }
-.shot-cap { color: var(--muted); font-size: 13.5px; margin-top: 12px; text-align: center; }
-
-/* ---------------- mods sandbox ---------------- */
-.sandbox { display: grid; grid-template-columns: 330px 1fr; gap: 22px; align-items: stretch; }
-@media (max-width: 900px) { .sandbox { grid-template-columns: 1fr; } }
-.grants { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
-.grants h4 { margin: 0 0 2px; font-size: 16px; }
-.grants .sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
-.grant {
-  display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 9px; cursor: pointer;
-  border: 1px solid transparent; user-select: none;
-}
-.grant:hover { background: var(--elev); }
-.grant .sw {
-  width: 34px; height: 20px; border-radius: 999px; background: var(--line-2); position: relative; flex: none; transition: background .2s;
-}
-.grant .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform .2s; }
-.grant.on .sw { background: var(--accent); }
-.grant.on .sw::after { transform: translateX(14px); }
-.grant .t { font-size: 14px; }
-.grant .t code { display: block; font-size: 11.5px; color: var(--muted); }
-.stage-box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; position: relative; min-height: 380px; overflow: hidden; }
-#sbx { position: absolute; inset: 0; width: 100%; height: 100%; }
-.sbx-log {
-  position: absolute; left: 14px; bottom: 12px; right: 14px; font: 12px/1.55 "JetBrains Mono", monospace; color: var(--muted);
-  pointer-events: none; height: 56px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end;
-}
-.sbx-log .ok { color: var(--ok); }
-.sbx-log .no { color: var(--danger); }
-.term {
-  margin-top: 22px; background: #06080C; border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px;
-  font: 13.5px/1.7 "JetBrains Mono", monospace; color: var(--text-2); overflow-x: auto; white-space: pre;
-}
-.term .pr { color: var(--ok); }
-.term .c { color: var(--muted); }
-
-/* ---------------- tui ---------------- */
-.tui-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 40px; align-items: center; }
-@media (max-width: 900px) { .tui-grid { grid-template-columns: 1fr; } }
-.tty {
-  background: #05070A; border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px;
-  font: 12.5px/1.25 "JetBrains Mono", monospace; color: #C9D1DE; white-space: pre; overflow: hidden;
-  box-shadow: 0 30px 70px -30px rgba(0,0,0,.9);
-}
-.tty .a { color: #6E8BFF; } .tty .g { color: #3FB950; } .tty .m { color: #6B7686; } .tty .y { color: #E5B84B; } .tty .w { color: #fff; font-weight: 700; }
-.tty .cur { background: #C9D1DE; color: #05070A; animation: blink 1s steps(1) infinite; }
-@keyframes blink { 50% { background: transparent; color: inherit; } }
-
-/* ---------------- download ---------------- */
-.dl {
-  background: linear-gradient(180deg, var(--elev), var(--panel)); border: 1px solid var(--line-2); border-radius: 18px;
-  padding: 40px; display: grid; grid-template-columns: 1fr 1fr; gap: 40px; position: relative; overflow: hidden;
-}
-@media (max-width: 860px) { .dl { grid-template-columns: 1fr; padding: 26px; } }
-.dl::before {
-  content: ""; position: absolute; inset: -50% -20% auto auto; width: 600px; height: 600px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(110,139,255,.14), transparent 65%); pointer-events: none;
-}
-.rel { font-size: 14px; color: var(--muted); margin: 10px 0 22px; min-height: 1.6em; }
-.rel b { color: var(--text); }
-.steps { counter-reset: s; margin: 0; padding: 0; list-style: none; }
-.steps li { counter-increment: s; position: relative; padding-left: 38px; margin-bottom: 16px; color: var(--text-2); font-size: 14.5px; }
-.steps li::before {
-  content: counter(s); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%;
-  display: grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--hover); color: var(--text);
-}
-.copy {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px;
-  background: #06080C; border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px 7px 12px;
-  font: 13px "JetBrains Mono", monospace; color: var(--text);
-}
-.copy code { overflow-x: auto; white-space: nowrap; }
-.copy button { border: 1px solid var(--line-2); background: var(--elev); border-radius: 6px; padding: 2px 9px; font-size: 12px; cursor: pointer; color: var(--text-2); flex: none; }
-.copy button.ok { color: var(--ok); border-color: var(--ok); }
-
-footer { border-top: 1px solid var(--line); padding: 34px 0 48px; color: var(--muted); font-size: 13.5px; }
-footer .wrap { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
-footer a { color: var(--text-2); }
-
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  .reveal { opacity: 1; transform: none; transition: none; }
-  .newmsg, .callbar .live { animation: none; }
-}
-</style>
-</head>
-<body>
-
-<nav id="nav">
-  <div class="wrap">
-    <a class="brand" href="#top"><img src="favicon.svg" alt="">slaq</a>
-    <div class="nav-right">
-      <a class="l" href="#demo">Try it</a>
-      <a class="l" href="#mods">Mods</a>
-      <a class="l" href="https://github.com/DangerBlack/slaq">GitHub</a>
-      <a class="btn small" href="#download">Download</a>
-    </div>
-  </div>
-</nav>
-
-<header class="hero" id="top">
-  <div class="wrap hero-grid">
-    <div>
-      <div class="eyebrow"><span class="dot"></span><span id="eyebrow-ver">Open source · Linux · written in Rust</span></div>
-      <h1>Slack in <span class="num">113</span>&nbsp;MiB.</h1>
-      <p class="lede">The official client is a web page inside Electron and sits at <b>around 1&nbsp;GB of RAM</b> all day. slaq is a native client: same workspace, same channels, <b>huddles and screen sharing included</b>, in about a tenth of the memory.</p>
-      <div class="cta">
-        <a class="btn" href="#download">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
-          Download for Linux
-        </a>
-        <a class="btn ghost" href="#demo">Try it here</a>
-      </div>
-    </div>
-
-    <div class="mem" aria-label="Memory comparison: one square is one MiB">
-      <div class="mem-head">
-        <div class="seg" role="group" aria-label="Which client">
-          <button data-who="slack" aria-pressed="false">Official client</button>
-          <button data-who="slaq" aria-pressed="true">slaq</button>
-        </div>
-        <div class="mem-read">
-          <div class="big"><span id="memnum">0</span><small>MiB</small></div>
-          <div class="lbl">resident memory, one square = 1 MiB</div>
-        </div>
-      </div>
-      <canvas id="memgrid" width="640" height="640"></canvas>
-      <div class="mem-foot">
-        <span class="tip" id="memtip">hover a square</span>
-        <span>same workspace, calls included</span>
-      </div>
-    </div>
-  </div>
-</header>
-
-<section id="demo">
-  <div class="wrap">
-    <div class="kicker reveal">Live demo</div>
-    <h2 class="reveal">Click around. It's the real layout.</h2>
-    <p class="sec-lede reveal">This is slaq's window rebuilt in a few kilobytes of HTML, with made-up people. Switch channels, react, send a message, start a huddle, install a mod.</p>
-
-    <div class="app reveal" id="app">
-      <div class="app-top">
-        <div class="wsname"><span class="p"></span>Northwind</div>
-        <div class="app-search">Search messages…  (quote "quotes" for the exact phrase)</div>
-        <span class="rss" title="What the real process uses">RSS <b id="rss">113</b> MiB</span>
-        <button class="chip" id="callbtn">Call (F2)</button>
-        <button class="chip" id="modbtn" title="Mods">Mods</button>
-      </div>
-      <div class="callbar" id="callbar">
-        <span class="live"></span>
-        <b>Huddle</b><span class="who" id="callwho"></span>
-        <canvas id="wave" width="320" height="48"></canvas>
-        <span class="mono" id="calltime">00:00</span>
-        <span class="sp"></span>
-        <button class="chip" id="mutebtn">Mute</button>
-        <button class="chip hang" id="hangbtn">Leave</button>
-      </div>
-      <div class="app-body">
-        <aside class="side" id="side"></aside>
-        <div class="main">
-          <div class="chan-head" id="chead"></div>
-          <div class="msgs" id="msgs" aria-live="polite"></div>
-          <div class="typing" id="typing"></div>
-          <form class="composer" id="composer" autocomplete="off">
-            <input id="input" placeholder="Write a message…  (*bold*, _italic_, `code`, :emoji:)" maxlength="400">
-            <button aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
-          </form>
-        </div>
-      </div>
-      <div class="scrim" id="scrim">
-        <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt">
-          <h4 id="dlgt">Light theme</h4>
-          <p>This mod asks for:</p>
-          <div class="cap"><code>ui.theme</code><span>change the colours of the window</span></div>
-          <p style="margin-top:10px">Nothing else: it cannot read messages or reach the network.</p>
-          <div class="acts">
-            <button class="chip" id="dlgno">Cancel</button>
-            <button class="chip pri" id="dlgok">Grant and enable</button>
-          </div>
-        </div>
-      </div>
-    </div>
-    <div class="hints" id="hints">
-      <span data-h="chan">open another channel</span>
-      <span data-h="react">add a reaction</span>
-      <span data-h="send">send a message</span>
-      <span data-h="call">press <kbd>F2</kbd> for a huddle</span>
-      <span data-h="mod">install the Light theme mod</span>
-    </div>
-  </div>
-</section>
-
-<section id="features">
-  <div class="wrap">
-    <div class="kicker reveal">What works</div>
-    <h2 class="reveal">Used every day, at work.</h2>
-    <p class="sec-lede reveal">Not a proof of concept: this is the client its author runs all day, against a real company workspace.</p>
-    <div class="feats">
-      <div class="feat reveal">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-        <h3>Messages</h3>
-        <p>Channels, DMs and group chats with your sidebar folders. Threads, reactions, edits, files by drag-and-drop, search, permalinks, forwarding, slash commands, saved and pinned.</p>
-      </div>
-      <div class="feat reveal">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg></div>
-        <h3>Huddles</h3>
-        <p>Native calls with echo cancellation and noise suppression. <code>F2</code> joins, incoming calls ring, invite people from the huddle window.</p>
-      </div>
-      <div class="feat reveal">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
-        <h3>Screen sharing</h3>
-        <p>Send your screen with VP8, watch others with AV1. Pick which monitor to share before you start.</p>
-      </div>
-      <div class="feat reveal">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></div>
-        <h3>Presence, live</h3>
-        <p>Online, away, quiet hours and status emoji, all over the WebSocket. Desktop notifications for DMs, mentions and broadcasts, with Slack's defaults.</p>
-      </div>
-      <div class="feat reveal">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg></div>
-        <h3>Sandboxed mods</h3>
-        <p>WebAssembly extensions, each on its own thread, that can do only what you grant. Themes, notes under messages, commands, views.</p>
-      </div>
-      <div class="feat reveal">
-        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></div>
-        <h3>Your token, your keyring</h3>
-        <p>The session lives in the system keyring, never in a config file. No telemetry. The only call home is an optional once-a-day check for new releases.</p>
-      </div>
-    </div>
-    <figure class="shot reveal" style="margin-left:0;margin-right:0">
-      <img src="screenshot.webp" width="1440" height="1040" loading="lazy" alt="slaq: a channel with colour emoji and reactions, a bot message with buttons, a Second Brain note under a question, and a thread open on the right">
-    </figure>
-    <p class="shot-cap">The real window, with demo data. Under Tom's question: a note from the Second Brain mod, with its sources.</p>
-  </div>
-</section>
-
-<section id="mods">
-  <div class="wrap">
-    <div class="kicker reveal">Mods</div>
-    <h2 class="reveal">Extensions that ask first.</h2>
-    <p class="sec-lede reveal">A mod is a WebAssembly component in a sandbox. It can reach only what you grant: these channels, these hosts, its own store. Flip a switch and watch what it can still touch.</p>
-    <div class="sandbox">
-      <div class="grants reveal">
-        <h4>Second Brain</h4>
-        <div class="sub">Cited answers from your Slack, code and notes</div>
-        <div id="grantlist"></div>
-      </div>
-      <div class="stage-box reveal">
-        <canvas id="sbx"></canvas>
-        <div class="sbx-log" id="sbxlog"></div>
-      </div>
-    </div>
-    <div class="term reveal"><span class="pr">$</span> slaq mods install https://github.com/DangerBlack/slaq/releases/download/v0.11.0/light-theme-0.1.1.zip --grant
-<span class="c">  downloads (https only), unpacks into ~/.config/slaq/mods/dev.danger.light-theme/ and grants what its manifest asks for: ui.theme</span></div>
-  </div>
-</section>
-
-<section id="tui">
-  <div class="wrap tui-grid">
-    <div>
-      <div class="kicker reveal">Two front ends</div>
-      <h2 class="reveal">Or no graphics at all.</h2>
-      <p class="sec-lede reveal" style="margin-bottom:18px">The same core drives a native window and a terminal UI. Build with <code>--no-default-features</code> and you get a Slack client that runs over SSH: channels, messages, threads and sending.</p>
-      <p class="reveal" style="color:var(--muted);font-size:14.5px;margin:0">The GUI is where the work goes; the terminal keeps up with the essentials.</p>
-    </div>
-    <pre class="tty reveal" id="tty" aria-label="The terminal UI"></pre>
-  </div>
-</section>
-
-<section id="download">
-  <div class="wrap">
-    <div class="dl reveal">
-      <div>
-        <div class="kicker">Download</div>
-        <h2>Get slaq.</h2>
-        <div class="rel" id="rel">Linux x86_64 · the newest release from GitHub</div>
-        <div class="cta">
-          <a class="btn" id="dlbtn" href="https://github.com/DangerBlack/slaq/releases/latest">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
-            <span id="dllbl">Download for Linux</span>
-          </a>
-          <a class="btn ghost" href="https://github.com/DangerBlack/slaq">Source on GitHub</a>
-        </div>
-        <p style="color:var(--muted);font-size:13.5px;margin:22px 0 0">Releases are built by a public GitHub workflow that attaches a build provenance attestation. The Light theme mod ships in the same release.</p>
-      </div>
-      <ol class="steps">
-        <li>Install the system libraries (Debian, Ubuntu, Mint):
-          <div class="copy"><code>sudo apt install -y libxcb1 libgl1 libegl1 libgbm1 libssl3t64 libasound2t64</code><button>copy</button></div>
-        </li>
-        <li>Unzip, then log in. A Chromium window opens for Slack's own sign-in:
-          <div class="copy"><code>./slaq login</code><button>copy</button></div>
-        </li>
-        <li>Start it:
-          <div class="copy"><code>./slaq gui</code><button>copy</button></div>
-        </li>
-        <li>Other distributions, building from source: <a href="https://github.com/DangerBlack/slaq/blob/main/docs/install.md">docs/install.md</a>.</li>
-      </ol>
-    </div>
-  </div>
-</section>
-
-<footer>
-  <div class="wrap">
-    <span>slaq · MIT licence · an independent project, not made by or affiliated with Slack Technologies.</span>
-    <span><a href="https://github.com/DangerBlack/slaq">GitHub</a> · <a href="https://github.com/DangerBlack/slaq/blob/main/docs/security.md">Security</a> · <a href="https://github.com/DangerBlack/slaq/tree/main/docs/mods">Write a mod</a></span>
-  </div>
-</footer>
-
-<script>
-(() => {
-'use strict';
-const REPO = 'DangerBlack/slaq';
-const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const $ = (s, el = document) => el.querySelector(s);
-const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-/* ---------------- nav + reveal ---------------- */
-const nav = $('#nav');
-addEventListener('scroll', () => nav.classList.toggle('solid', scrollY > 20), { passive: true });
-const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: 0.12 });
-document.querySelectorAll('.reveal').forEach(el => io.observe(el));
-
-/* ---------------- memory grid ----------------
-   1024 squares, one per MiB. The official client fills ~1000 of them,
-   slaq 113. Squares are drawn on a canvas; colour follows the order in
-   which they were "allocated". */
-const MEM = { slack: 1000, slaq: 113 };
-const grid = $('#memgrid'), g = grid.getContext('2d');
-const N = 32, CELLS = N * N;
-let level = 0, target = MEM.slaq, who = 'slaq', hover = -1;
-// A fixed shuffled allocation order looks like a heap, not a progress bar.
-const order = Array.from({ length: CELLS }, (_, i) => i);
-let seed = 7;
-const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-// Mostly in order (a heap grows), with a little local jitter at the edge.
-for (let i = 0; i < CELLS; i++) {
-  const j = Math.min(CELLS - 1, i + Math.floor(rnd() * 14));
-  [order[i], order[j]] = [order[j], order[i]];
-}
-const rank = new Int32Array(CELLS);
-order.forEach((c, k) => rank[c] = k);
-
-function drawMem() {
-  const w = grid.width, s = w / N, gap = Math.max(1, s * 0.16), r = s * 0.22;
-  g.clearRect(0, 0, w, w);
-  for (let c = 0; c < CELLS; c++) {
-    const x = (c % N) * s, y = Math.floor(c / N) * s;
-    const k = rank[c];
-    let col;
-    if (k < Math.floor(level)) {
-      if (who === 'slack') col = k < 400 ? '#E5534B' : k < 750 ? '#C9463F' : '#A83B35';
-      else col = k < MEM.slaq ? '#6E8BFF' : '#E5534B';
-    } else col = '#161B24';
-    if (c === hover) col = '#E6EAF2';
-    g.fillStyle = col;
-    g.beginPath();
-    g.roundRect(x + gap / 2, y + gap / 2, s - gap, s - gap, r);
-    g.fill();
-  }
-  $('#memnum').textContent = Math.round(level);
-}
-let last = 0;
-function stepMem(t) {
-  const dt = Math.min(64, t - (last || t)); last = t;
-  const diff = target - level;
-  if (Math.abs(diff) < 0.5) level = target;
-  else level += diff * Math.min(1, dt / 260) + Math.sign(diff) * dt * 0.05;
-  if ((diff > 0 && level > target) || (diff < 0 && level < target)) level = target;
-  drawMem();
-  if (level !== target) requestAnimationFrame(stepMem); else last = 0;
-}
-function setWho(w) {
-  who = w; target = MEM[w];
-  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.who === w)));
-  if (reduced) { level = target; drawMem(); } else requestAnimationFrame(stepMem);
-}
-document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => { autoplay = false; setWho(b.dataset.who); }));
-grid.addEventListener('mousemove', e => {
-  const r = grid.getBoundingClientRect();
-  const c = Math.floor((e.clientY - r.top) / r.height * N) * N + Math.floor((e.clientX - r.left) / r.width * N);
-  hover = c; const k = rank[c] + 1;
-  $('#memtip').textContent = k <= Math.round(level)
-    ? `MiB #${k} · ${k <= MEM.slaq ? 'slaq would still be running' : 'only the official client gets here'}`
-    : `MiB #${k} · free`;
-  drawMem();
-});
-grid.addEventListener('mouseleave', () => { hover = -1; $('#memtip').textContent = 'hover a square'; drawMem(); });
-// Autoplay: fill as the official client, then drop to slaq, once.
-let autoplay = true;
-drawMem();
-if (reduced) setWho('slaq');
-else {
-  setTimeout(() => autoplay && setWho('slack'), 500);
-  setTimeout(() => autoplay && setWho('slaq'), 3600);
-}
-// the headline number counts with the grid
-(function headline() {
-  const h = $('#h1num'); let n = 0;
-  if (reduced) return;
-  h.textContent = '1000';
-  setTimeout(() => {
-    const t0 = performance.now();
-    (function f() {
-      const p = Math.max(0, Math.min(1, (performance.now() - t0) / 1100)), e = 1 - Math.pow(1 - p, 3);
-      n = Math.round(1000 - (1000 - 113) * e); h.textContent = n;
-      if (p < 1) requestAnimationFrame(f);
-    })();
-  }, 3600);
-})();
-
 /* ---------------- live demo ---------------- */
 const AV = ['#F2B8A0', '#C8B6F2', '#A8D8C8', '#F2D49B', '#A9C7F0', '#F0B3C8', '#BFD99A', '#D9C2A7'];
 const people = {
@@ -1321,7 +786,7 @@ function msgHTML(m, i, fresh) {
     `<button class="react${m.mine && m.mine[k] ? ' mine' : ''}" data-i="${i}" data-k="${k}">${EMO[k] || k} ${n}</button>`).join('')}
     <button class="react" data-i="${i}" data-k="+" title="Add reaction">＋</button></div>`
     : `<div class="reacts"><button class="react" data-i="${i}" data-k="+" title="Add reaction" style="opacity:.55">＋</button></div>`;
-  const note = m.note ? `<div class="note"><span class="tag">SECOND BRAIN</span> ${esc(m.note.a)}<div class="src">${esc(m.note.s)}</div></div>` : '';
+  const note = m.note ? `<div class="note"><span class="tag">MOD NOTE</span> ${esc(m.note.a)}<div class="src">${esc(m.note.s)}</div></div>` : '';
   return `<div class="msg${fresh ? ' newmsg' : ''}"><div class="av" style="background:${p.c}">${initials(p.n)}</div>
     <div><div><span class="nm">${esc(p.n)}</span><span class="ts">${m.t}</span></div><div class="tx">${mrkdwn(m.x)}</div>${note}${reacts}</div></div>`;
 }
@@ -1443,51 +908,92 @@ function done(h) { const el = document.querySelector(`#hints [data-h="${h}"]`); 
 renderSide(); renderMsgs(false);
 
 /* ---------------- mods sandbox ----------------
-   The mod sits in the middle. Every so often it tries to reach a resource:
-   a packet travels along the line; a granted one arrives, a denied one is
-   stopped at the sandbox wall. */
-const RES = [
-  { k: 'read', label: '#launch', cap: 'messages.read · #launch, #engineering', desc: 'Read the channels you pick', on: true, ok: 'history #launch → 40 messages', no: 'history #launch: channel not in scope' },
-  { k: 'dm', label: 'your DMs', cap: 'messages.read · DMs', desc: 'Read your direct messages', on: false, ok: 'history DM with Leo → 12 messages', no: 'history DM with Leo: not in scope' },
-  { k: 'llm', label: 'llm.example.com', cap: 'net.egress · llm.example.com', desc: 'Reach your LLM host', on: true, ok: 'POST llm.example.com → 200', no: 'POST llm.example.com: host not allowed' },
-  { k: 'net', label: 'any other host', cap: 'net.egress · *', desc: 'Reach any other host', on: false, ok: 'GET tracker.example.net → 200', no: 'GET tracker.example.net: host not allowed' },
-  { k: 'store', label: 'its own store', cap: 'store.vector', desc: 'Keep a private index', on: true, ok: 'vec-upsert: 12 notes', no: 'vec-upsert: not granted' },
-  { k: 'fs', label: '~/notes', cap: 'filesystem · slot "notes"', desc: 'Search a folder you map', on: true, ok: 'fs-search notes → 3 hits', no: 'fs-search notes: no folder mapped' },
-  { k: 'ui', label: 'notes under messages', cap: 'ui.message_decoration', desc: 'Add notes under messages', on: true, ok: 'note under Tom\'s question', no: 'decorate: not granted' },
+   Around the mod: everything a mod could reach. A mod's manifest asks for
+   some of it; what you grant lets packets through, what you don't stops
+   them at the sandbox wall, and what it never asked for stays dark. */
+const SURF = [
+  { k: 'ui', label: 'the window' }, { k: 'msg', label: 'your channels' }, { k: 'cmd', label: 'commands' },
+  { k: 'store', label: 'its own store' }, { k: 'net', label: 'the web' }, { k: 'fs', label: 'your folders' },
+  { k: 'bg', label: 'background' }, { k: 'dm', label: 'your DMs' },
 ];
-const gl = $('#grantlist');
-gl.innerHTML = RES.map((r, i) => `<div class="grant${r.on ? ' on' : ''}" data-i="${i}" role="switch" tabindex="0" aria-checked="${r.on}">
-  <span class="sw"></span><span class="t">${esc(r.desc)}<code>${esc(r.cap)}</code></span></div>`).join('');
+const MODS = [
+  { id: 'theme', name: 'Light theme', desc: 'A daytime palette for the whole window.', note: 'Published with every release.',
+    caps: [{ s: 'ui', cap: 'ui.theme', d: 'Change the colours of the window', ok: 'ui.theme: palette applied', no: 'ui.theme: not granted' }] },
+  { id: 'translate', name: 'Translate', desc: 'A Translate button on every message; the result shows as a note under it.', note: 'A sketch of what the API allows.',
+    caps: [
+      { s: 'ui', cap: 'ui.message_action', d: 'Add a button to messages', ok: 'action "Translate" clicked', no: 'message action: not granted' },
+      { s: 'net', cap: 'net.egress · translate.example.com', d: 'Reach one translation host', ok: 'POST translate.example.com → 200', no: 'POST translate.example.com: host not allowed' },
+      { s: 'ui', cap: 'ui.message_decoration', d: 'Show notes under messages', ok: 'note under the message: "Ciao a tutti"', no: 'decorate: not granted' },
+    ] },
+  { id: 'standup', name: 'Standup', desc: 'A /standup command that collects answers and posts the summary at 10:00.', note: 'A sketch of what the API allows.',
+    caps: [
+      { s: 'cmd', cap: 'commands.slash · /standup', d: 'Answer the /standup command', ok: '/standup → form opened', no: '/standup: not granted' },
+      { s: 'cmd', cap: 'chat.send', d: 'Post the summary for you', ok: 'chat.send #engineering: summary', no: 'chat.send: not granted' },
+      { s: 'store', cap: 'store.kv', d: 'Keep today\'s answers', ok: 'kv set standup/2026-12-07', no: 'store.kv: not granted' },
+      { s: 'bg', cap: 'background · every 60 s', d: 'Wake up on a timer', ok: 'tick: 09:59, one minute to go', no: 'background: not granted' },
+    ] },
+  { id: 'notes', name: 'Ask your notes', desc: 'Answers questions in a channel from your notes folder, with sources.', note: 'A sketch of what the API allows.',
+    caps: [
+      { s: 'msg', cap: 'messages.read · #launch', d: 'Read one channel you pick', ok: 'history #launch → 40 messages', no: 'history #launch: not in scope' },
+      { s: 'dm', cap: 'messages.read · DMs', d: 'Read your direct messages', on: false, ok: 'history DM with Leo → 12 messages', no: 'history DM with Leo: not in scope' },
+      { s: 'fs', cap: 'filesystem · slot "notes", read-only', d: 'Search a folder you map', ok: 'fs-search notes → 3 hits', no: 'fs-search notes: no folder mapped' },
+      { s: 'store', cap: 'store.vector', d: 'Keep a private search index', ok: 'vec-search → 5 matches', no: 'store.vector: not granted' },
+      { s: 'net', cap: 'net.egress · llm.example.com', d: 'Reach your LLM host', ok: 'POST llm.example.com → 200', no: 'POST llm.example.com: host not allowed' },
+      { s: 'ui', cap: 'ui.message_decoration', d: 'Show the answer under the question', ok: 'note under Tom\'s question', no: 'decorate: not granted' },
+    ] },
+  { id: 'watch', name: 'Release watcher', desc: 'Checks a project for new releases and tells you, in a side view.', note: 'A sketch of what the API allows.',
+    caps: [
+      { s: 'bg', cap: 'background · every 15 min', d: 'Wake up on a timer', ok: 'tick: checking releases', no: 'background: not granted' },
+      { s: 'net', cap: 'net.egress · api.github.com', d: 'Reach GitHub only', ok: 'GET api.github.com → v2.1.0', no: 'GET api.github.com: host not allowed' },
+      { s: 'bg', cap: 'notify', d: 'Send a desktop notification', ok: 'notify: "v2.1.0 is out"', no: 'notify: not granted' },
+      { s: 'ui', cap: 'ui.view', d: 'Add a side view', ok: 'view "Releases" updated', no: 'ui.view: not granted' },
+    ] },
+];
+let mod = MODS[3];
+const tabs = $('#modtabs'), gl = $('#grantlist');
+tabs.innerHTML = MODS.map(m => `<button role="tab" data-id="${m.id}">${esc(m.name)}</button>`).join('');
+function pickMod(id) {
+  mod = MODS.find(m => m.id === id);
+  mod.caps.forEach(c => { if (c.on === undefined) c.on = true; });
+  tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.id === id)));
+  $('#modname').textContent = mod.name; $('#moddesc').textContent = mod.desc; $('#modnote').textContent = mod.note;
+  gl.innerHTML = mod.caps.map((c, i) => `<div class="grant${c.on ? ' on' : ''}" data-i="${i}" role="switch" tabindex="0" aria-checked="${c.on}">
+    <span class="sw"></span><span class="t">${esc(c.d)}<code>${esc(c.cap)}</code></span></div>`).join('');
+  packets.length = 0; logEl.textContent = '';
+}
+tabs.addEventListener('click', e => { const b = e.target.closest('button'); if (b) pickMod(b.dataset.id); });
 const toggle = el => {
-  const r = RES[+el.dataset.i]; r.on = !r.on;
-  el.classList.toggle('on', r.on); el.setAttribute('aria-checked', r.on);
-  fire(RES.indexOf(r));
+  const i = +el.dataset.i, c = mod.caps[i]; c.on = !c.on;
+  el.classList.toggle('on', c.on); el.setAttribute('aria-checked', c.on);
+  fire(i);
 };
 gl.addEventListener('click', e => { const el = e.target.closest('.grant'); if (el) toggle(el); });
 gl.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && e.target.classList.contains('grant')) { e.preventDefault(); toggle(e.target); } });
 
 const sbx = $('#sbx'), sg = sbx.getContext('2d');
-let SW = 0, SH = 0, DPR = 1;
+let SW = 0, SH = 0;
 const packets = [];
+const logEl = $('#sbxlog');
 function sizeSbx() {
-  DPR = Math.min(2, devicePixelRatio || 1);
+  const dpr = Math.min(2, devicePixelRatio || 1);
   const r = sbx.getBoundingClientRect(); SW = r.width; SH = r.height;
-  sbx.width = SW * DPR; sbx.height = SH * DPR; sg.setTransform(DPR, 0, 0, DPR, 0, 0);
+  sbx.width = SW * dpr; sbx.height = SH * dpr; sg.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 function geo() {
   const cx = SW / 2, cy = (SH - 50) / 2 + 4, wallR = Math.min(SW * 0.2, SH * 0.27, 120);
-  const R = Math.min(SW / 2 - 70, (SH - 60) / 2 - 10);
-  const pts = RES.map((r, i) => {
-    const a = -Math.PI / 2 + i * (Math.PI * 2 / RES.length);
-    return { x: cx + Math.cos(a) * R * (SW > SH ? 1.25 : 1), y: cy + Math.sin(a) * R, a };
+  // an ellipse that fills the box: wide on desktop, tall on a phone
+  const ry = (SH - 60) / 2 - 18, rx = Math.min(SW / 2 - 62, ry * 1.6);
+  const pts = SURF.map((_, i) => {
+    const a = -Math.PI / 2 + i * (Math.PI * 2 / SURF.length);
+    return { x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry };
   });
   return { cx, cy, wallR, pts };
 }
+const surfIdx = k => SURF.findIndex(x => x.k === k);
 function fire(i) { packets.push({ i, t: 0 }); }
-const logEl = $('#sbxlog');
-function log(r, ok) {
+function log(c, ok) {
   const d = document.createElement('div');
-  d.innerHTML = ok ? `<span class="ok">allow</span> ${esc(r.ok)}` : `<span class="no">deny </span> ${esc(r.no)}`;
+  d.innerHTML = ok ? `<span class="ok">allow</span> ${esc(c.ok)}` : `<span class="no">deny </span> ${esc(c.no)}`;
   logEl.appendChild(d);
   while (logEl.children.length > 3) logEl.firstChild.remove();
 }
@@ -1495,69 +1001,74 @@ function drawSbx(ts) {
   const t = ts / 1000;
   sg.clearRect(0, 0, SW, SH);
   const { cx, cy, wallR, pts } = geo();
-  // lines
+  // a surface is "open" if a granted cap uses it, "asked" if only denied caps do
+  const state = SURF.map(sf => {
+    const cs = mod.caps.filter(c => c.s === sf.k);
+    return !cs.length ? 'none' : cs.some(c => c.on) ? 'open' : 'denied';
+  });
   pts.forEach((p, i) => {
-    const r = RES[i];
-    sg.setLineDash(r.on ? [] : [4, 6]);
-    sg.strokeStyle = r.on ? 'rgba(110,139,255,0.45)' : 'rgba(126,138,155,0.25)';
-    sg.lineWidth = r.on ? 1.6 : 1.2;
+    const st = state[i];
+    if (st === 'none') return;
+    sg.setLineDash(st === 'open' ? [] : [4, 6]);
+    sg.strokeStyle = st === 'open' ? 'rgba(110,139,255,0.5)' : 'rgba(229,83,75,0.35)';
+    sg.lineWidth = st === 'open' ? 1.6 : 1.2;
     sg.beginPath(); sg.moveTo(cx, cy); sg.lineTo(p.x, p.y); sg.stroke();
   });
   sg.setLineDash([]);
-  // sandbox wall: a slowly turning dashed ring
   sg.save(); sg.translate(cx, cy); sg.rotate(t * 0.15);
   sg.setLineDash([6, 7]); sg.strokeStyle = 'rgba(140,140,224,0.55)'; sg.lineWidth = 1.5;
   sg.beginPath(); sg.arc(0, 0, wallR, 0, Math.PI * 2); sg.stroke(); sg.restore();
   sg.setLineDash([]);
-  sg.fillStyle = '#8C8CE0'; sg.font = '600 10.5px "JetBrains Mono", monospace'; sg.textAlign = 'center';
+  sg.textAlign = 'center';
+  sg.fillStyle = '#8C8CE0'; sg.font = '600 10.5px "JetBrains Mono", monospace';
   sg.fillText('SANDBOX', cx, cy - wallR - 8);
-  // the mod
-  const mw = 112, mh = 54;
+  const mw = 124, mh = 54;
   sg.fillStyle = '#161B24'; sg.strokeStyle = '#6E8BFF'; sg.lineWidth = 1.5;
   sg.beginPath(); sg.roundRect(cx - mw / 2, cy - mh / 2, mw, mh, 10); sg.fill(); sg.stroke();
-  sg.fillStyle = '#E6EAF2'; sg.font = '700 13px Inter, sans-serif'; sg.fillText('Second Brain', cx, cy - 2);
+  sg.fillStyle = '#E6EAF2'; sg.font = '700 13px Inter, sans-serif'; sg.fillText(mod.name, cx, cy - 2);
   sg.fillStyle = '#7E8A9B'; sg.font = '500 10.5px "JetBrains Mono", monospace'; sg.fillText('wasm component', cx, cy + 14);
-  // resources
   pts.forEach((p, i) => {
-    const r = RES[i];
+    const st = state[i], label = SURF[i].label;
     sg.font = '600 12px Inter, sans-serif';
-    const tw = sg.measureText(r.label).width + 22;
-    sg.fillStyle = r.on ? '#161B24' : '#0B0E14';
-    sg.strokeStyle = r.on ? '#2E3A4D' : '#202836';
+    const tw = sg.measureText(label).width + 22;
+    sg.fillStyle = st === 'open' ? '#161B24' : '#0B0E14';
+    sg.strokeStyle = st === 'open' ? '#2E3A4D' : st === 'denied' ? 'rgba(229,83,75,0.45)' : '#1A202B';
     sg.beginPath(); sg.roundRect(p.x - tw / 2, p.y - 14, tw, 28, 8); sg.fill(); sg.stroke();
-    sg.fillStyle = r.on ? '#E6EAF2' : '#5C6675';
-    sg.fillText(r.label, p.x, p.y + 4);
+    sg.fillStyle = st === 'open' ? '#E6EAF2' : st === 'denied' ? '#9AA6B8' : '#3F4856';
+    sg.fillText(label, p.x, p.y + 4);
   });
-  // packets
   for (let n = packets.length - 1; n >= 0; n--) {
-    const pk = packets[n], r = RES[pk.i], p = pts[pk.i];
+    const pk = packets[n], c = mod.caps[pk.i];
+    if (!c) { packets.splice(n, 1); continue; }
+    const p = pts[surfIdx(c.s)];
     pk.t += 0.012;
     const dx = p.x - cx, dy = p.y - cy, len = Math.hypot(dx, dy);
     let d;
-    if (r.on) d = pk.t * len;
+    if (c.on) d = pk.t * len;
     else {
-      // runs to the wall, then bounces back
       const wall = wallR - 4;
       d = pk.t * len < wall ? pk.t * len : Math.max(0, wall - (pk.t * len - wall) * 1.6);
-      if (!pk.hit && pk.t * len >= wall) { pk.hit = true; log(r, false); }
+      if (!pk.hit && pk.t * len >= wall) { pk.hit = true; log(c, false); }
     }
     const x = cx + dx / len * d, y = cy + dy / len * d;
-    const col = r.on ? '#3FB950' : (pk.hit ? '#E5534B' : '#6E8BFF');
+    const col = c.on ? '#3FB950' : (pk.hit ? '#E5534B' : '#6E8BFF');
     sg.fillStyle = col; sg.shadowColor = col; sg.shadowBlur = 12;
     sg.beginPath(); sg.arc(x, y, 4, 0, Math.PI * 2); sg.fill(); sg.shadowBlur = 0;
     if (pk.hit && d <= 0.5) packets.splice(n, 1);
-    else if (r.on && pk.t >= 1) { log(r, true); packets.splice(n, 1); }
+    else if (c.on && pk.t >= 1) { log(c, true); packets.splice(n, 1); }
     else if (pk.t > 3) packets.splice(n, 1);
   }
   if (sbxVisible) requestAnimationFrame(drawSbx);
 }
 let sbxVisible = false;
-new IntersectionObserver(es => es.forEach(e => {
+const sbxObs = new IntersectionObserver(es => es.forEach(e => {
   const was = sbxVisible; sbxVisible = e.isIntersecting;
   if (sbxVisible && !was) { sizeSbx(); requestAnimationFrame(drawSbx); }
-}), { threshold: 0.05 }).observe($('.stage-box'));
+}), { threshold: 0.05 });
+sbxObs.observe($('.stage-box'));
 addEventListener('resize', () => { if (sbxVisible) sizeSbx(); });
-setInterval(() => { if (sbxVisible && packets.length < 6) fire(Math.floor(Math.random() * RES.length)); }, reduced ? 2600 : 900);
+setInterval(() => { if (sbxVisible && packets.length < 5) fire(Math.floor(Math.random() * mod.caps.length)); }, reduced ? 2600 : 900);
+pickMod('notes');
 
 /* ---------------- terminal UI ---------------- */
 const W = 64;
