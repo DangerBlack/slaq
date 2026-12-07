@@ -627,11 +627,11 @@ footer a { color: var(--text-2); }
         <li>Install the system libraries (Debian, Ubuntu, Mint):
           <div class="copy"><code>sudo apt install -y libxcb1 libgl1 libegl1 libgbm1 libssl3t64 libasound2t64</code><button>copy</button></div>
         </li>
-        <li>Unzip, then log in. A Chromium window opens for Slack's own sign-in:
-          <div class="copy"><code>./slaq login</code><button>copy</button></div>
+        <li>Unzip and install it for your user (program, menu entry and icon, no sudo):
+          <div class="copy"><code>cd slaq-*-linux-x86_64 && ./install.sh</code><button>copy</button></div>
         </li>
-        <li>Start it:
-          <div class="copy"><code>./slaq gui</code><button>copy</button></div>
+        <li>Log in once. A Chromium window opens for Slack's own sign-in; then start slaq from the menu:
+          <div class="copy"><code>slaq login</code><button>copy</button></div>
         </li>
         <li>Other distributions, building from source: <a href="https://github.com/DangerBlack/slaq/blob/main/docs/install.md">docs/install.md</a>.</li>
       </ol>

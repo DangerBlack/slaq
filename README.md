@@ -68,6 +68,12 @@ sending, and lags behind on everything else. Build without it with
 
 ## Running it
 
+**Downloaded the release zip?** Unzip it and run `./install.sh`, then
+`slaq login`: `INSTALL.md` in the same folder has the details (system
+libraries, where the files go, uninstalling).
+
+From source:
+
 ```
 cargo build --release --features mods   # GUI + TUI + VP8 + mods (what the download ships)
 cargo build --release                   # the same without mods
