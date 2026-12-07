@@ -152,14 +152,24 @@ impl ModSql {
         // `load_extension` feature, no native code either).
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
             .context("enabling defensive mode")?;
+        // Every hardening call is checked (#21): since rusqlite 0.43 they
+        // return a Result, and a limit that silently failed to apply would
+        // leave the mod running without it. A connection that cannot be
+        // hardened is not handed out.
+        //
         // No external files: no database may be attached.
-        conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0);
-        // Complexity and value limits.
-        conn.set_limit(Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQL_BYTES);
-        conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES);
-        conn.set_limit(Limit::SQLITE_LIMIT_EXPR_DEPTH, MAX_EXPR_DEPTH);
-        conn.set_limit(Limit::SQLITE_LIMIT_COMPOUND_SELECT, MAX_COMPOUND_SELECT);
-        conn.set_limit(Limit::SQLITE_LIMIT_COLUMN, MAX_COLUMNS);
+        for (limit, value, what) in [
+            (Limit::SQLITE_LIMIT_ATTACHED, 0, "attached databases"),
+            // Complexity and value limits.
+            (Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQL_BYTES, "SQL length"),
+            (Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES, "value length"),
+            (Limit::SQLITE_LIMIT_EXPR_DEPTH, MAX_EXPR_DEPTH, "expression depth"),
+            (Limit::SQLITE_LIMIT_COMPOUND_SELECT, MAX_COMPOUND_SELECT, "compound select"),
+            (Limit::SQLITE_LIMIT_COLUMN, MAX_COLUMNS, "columns"),
+        ] {
+            conn.set_limit(limit, value)
+                .with_context(|| format!("limiting {what}"))?;
+        }
         // The file quota. `max_page_count` must be set before the authorizer (it
         // is itself a pragma), and it bounds the **in-memory** store too.
         let page_size: i64 = conn
@@ -178,7 +188,8 @@ impl ModSql {
                 let d = deadline.load(Ordering::Relaxed);
                 d != 0 && now_ns() >= d
             }),
-        );
+        )
+        .context("installing the query deadline")?;
         // The authorizer: the hardening rules SQLite can only express here.
         conn.authorizer(Some(|ctx: AuthContext<'_>| -> Authorization {
             match ctx.action {
@@ -221,7 +232,8 @@ impl ModSql {
                 ref action if reserved(action) => Authorization::Deny,
                 _ => Authorization::Allow,
             }
-        }));
+        }))
+        .context("installing the authorizer")?;
         self.conn = Some(conn);
         Ok(())
     }
