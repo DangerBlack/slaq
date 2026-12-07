@@ -95,6 +95,7 @@ For a user-local graphical launcher:
 ```fish
 install -Dm755 target/release/slaq ~/.local/bin/slaq
 install -Dm644 data/slaq.desktop ~/.local/share/applications/slaq.desktop
+install -Dm644 data/slaq.svg ~/.local/share/icons/hicolor/scalable/apps/slaq.svg
 ```
 
 The launcher expects `~/.local/bin` to be on the desktop session's `PATH`.
