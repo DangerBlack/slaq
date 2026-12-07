@@ -49,7 +49,7 @@ pub struct TeamEntry {
 const KEYRING_SERVICE: &str = "slaq";
 
 /// Get the config directory path for file-based credential storage.
-fn config_dir() -> Result<PathBuf> {
+pub(crate) fn config_dir() -> Result<PathBuf> {
     let home = std::env::var("HOME").context("HOME not set")?;
     Ok(PathBuf::from(format!("{home}/.config/slaq")))
 }

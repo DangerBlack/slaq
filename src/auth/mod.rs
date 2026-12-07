@@ -10,6 +10,7 @@
 //! 3. Stored securely in the OS keychain
 
 pub mod cookie;
+pub mod default_ws;
 pub mod token;
 #[cfg(target_os = "linux")]
 mod linux_leveldb;
@@ -40,35 +41,67 @@ use anyhow::{Context, Result};
 pub use token::Credentials;
 use tracing::info;
 
-/// Load credentials from the OS keychain for the given workspace.
+/// Load the stored credentials of a workspace.
+///
+/// With `None` (no `--workspace`) it opens the default workspace: the one the
+/// first login recorded (see [`default_ws`]), else the legacy `app.slack.com`
+/// key. A workspace given as a URL or as a host finds the same session.
 pub fn load_credentials(workspace: Option<&str>) -> Result<Credentials> {
-    let ws = workspace.unwrap_or("app.slack.com");
-    info!("Loading credentials for workspace: {ws}");
-
-    let creds =
-        token::load_credentials(ws).context("Failed to load credentials")?;
-
-    // Verify credentials by making a lightweight auth.test call
-    info!(
-        "Loaded credentials for user {} on team {}",
-        creds.user_id, creds.team_id
-    );
-
-    Ok(creds)
+    let wanted: Vec<String> = match workspace {
+        Some(ws) => vec![ws.to_string()],
+        None => token::config_dir()
+            .map(|d| default_ws::candidates(&d))
+            .unwrap_or_else(|_| vec![default_ws::LEGACY_KEY.to_string()]),
+    };
+    let mut last = None;
+    for ws in &wanted {
+        info!("Loading credentials for workspace: {ws}");
+        for key in default_ws::lookup_keys(ws) {
+            match token::load_credentials(&key) {
+                Ok(creds) => return Ok(creds),
+                Err(e) => last = Some(e),
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("no workspace to load")))
+        .context("Failed to load credentials")
 }
 
-/// Store credentials in the OS keychain.
+/// Whether a workspace still has a stored session (any of its key forms).
+fn has_session(ws: &str) -> bool {
+    default_ws::lookup_keys(ws)
+        .iter()
+        .any(|k| token::load_credentials(k).is_ok())
+}
+
+/// Store a workspace's credentials, under its bare host, and make it the
+/// default workspace if there is no usable one yet.
 pub fn store_credentials(workspace: &str, xoxc: &str, xoxd: &str) -> Result<()> {
-    info!("Storing credentials for workspace: {workspace}");
-    token::store_credentials(workspace, xoxc, xoxd)
+    let key = default_ws::normalize(workspace);
+    info!("Storing credentials for workspace: {key}");
+    token::store_credentials(&key, xoxc, xoxd)
         .context("Failed to store credentials")?;
+    if let Ok(dir) = token::config_dir() {
+        if let Err(e) = default_ws::remember(&dir, &key, has_session) {
+            tracing::warn!("could not record the default workspace: {e}");
+        }
+    }
     Ok(())
 }
 
-/// Removes the stored session for a workspace: logout.
+/// Removes the stored session for a workspace: logout. Every key form it may
+/// sit under goes, and so does the default-workspace pointer if it named it.
 pub fn delete_credentials(workspace: &str) -> Result<()> {
     info!("Removing credentials for workspace: {workspace}");
-    token::delete_credentials(workspace)
+    for key in default_ws::lookup_keys(workspace) {
+        token::delete_credentials(&key)?;
+    }
+    if let Ok(dir) = token::config_dir() {
+        if let Err(e) = default_ws::forget(&dir, workspace) {
+            tracing::warn!("could not clear the default workspace: {e}");
+        }
+    }
+    Ok(())
 }
 
 /// Extract credentials from Slack Desktop's local storage and store them.
