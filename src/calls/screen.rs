@@ -12,73 +12,14 @@
 
 use anyhow::Result;
 
+mod frames;
+pub use frames::{Frames, MAX_FRAME_BYTES};
+
 /// A picture ready to be shown, in RGBA.
 pub struct Picture {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
-}
-
-/// Reassembles the RTP packets of a video stream into whole frames.
-///
-/// A frame travels in several packets and ends with the marker bit. A packet
-/// lost in the middle makes the frame unusable, and a half frame handed to
-/// the decoder does not only come out wrong — it corrupts what follows,
-/// because the frames after it are encoded as differences from this one. So a
-/// gap in the sequence numbers throws away what has been collected and waits
-/// for the next frame.
-#[derive(Default)]
-pub struct Frames {
-    buf: Vec<u8>,
-    /// The sequence number of the last packet taken, to see the gaps.
-    last_seq: Option<u16>,
-    /// A frame already lost: we keep dropping until the next one starts.
-    broken: bool,
-}
-
-impl Frames {
-    /// Adds a packet. Returns the frame when it is complete.
-    pub fn push(&mut self, seq: u16, marker: bool, payload: &[u8]) -> Option<Vec<u8>> {
-        // Sequence numbers wrap around at 16 bits: the difference has to be
-        // computed in that arithmetic, or every wrap would look like an
-        // enormous gap.
-        if let Some(prev) = self.last_seq {
-            if seq.wrapping_sub(prev) != 1 {
-                self.broken = true;
-                self.buf.clear();
-            }
-        }
-        self.last_seq = Some(seq);
-
-        if self.broken {
-            // The end of the broken frame: from the next packet we can start
-            // again.
-            if marker {
-                self.broken = false;
-                self.buf.clear();
-            }
-            return None;
-        }
-
-        self.buf.extend_from_slice(payload);
-        if !marker {
-            return None;
-        }
-        let frame = std::mem::take(&mut self.buf);
-        if frame.is_empty() { None } else { Some(frame) }
-    }
-
-    /// Whether we are waiting for a frame after losing something.
-    #[cfg(test)]
-    pub fn recovering(&self) -> bool {
-        self.broken
-    }
-
-    pub fn reset(&mut self) {
-        self.buf.clear();
-        self.last_seq = None;
-        self.broken = false;
-    }
 }
 
 /// Turns encoded frames into pictures.

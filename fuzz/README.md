@@ -19,6 +19,7 @@ cargo install cargo-fuzz
 ```bash
 cargo +nightly fuzz run mrkdwn      # Slack mrkdwn parsing
 cargo +nightly fuzz run signaling   # Chime signaling frame (protobuf) decode
+cargo +nightly fuzz run frames      # screen-share RTP reassembly into frames
 ```
 
 Fuzzing has no end: run it for a bounded time locally or on a schedule.
