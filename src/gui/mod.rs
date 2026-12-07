@@ -10052,10 +10052,17 @@ pub fn run(app: App) -> Result<()> {
         Some(cookie)
     };
     let rt = tokio::runtime::Handle::current();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_app_id("slaq")
+        .with_inner_size([1200.0, 820.0]);
+    // The window and taskbar icon: data/slaq.png, rendered from data/slaq.svg.
+    // Without it eframe shows its own egui logo.
+    match eframe::icon_data::from_png_bytes(include_bytes!("../../data/slaq.png")) {
+        Ok(icon) => viewport = viewport.with_icon(icon),
+        Err(e) => tracing::warn!("window icon: {e}"),
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_app_id("slaq")
-            .with_inner_size([1200.0, 820.0]),
+        viewport,
         ..Default::default()
     };
 

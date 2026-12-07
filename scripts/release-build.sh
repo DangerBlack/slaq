@@ -5,7 +5,8 @@
 #   scripts/release-build.sh [OUT_DIR]      (default: dist/)
 #
 # Produces, in OUT_DIR:
-#   slaq-X.Y.Z-linux-x86_64.zip         {slaq (stripped), README.md, LICENSE}
+#   slaq-X.Y.Z-linux-x86_64.zip         {slaq (stripped), README.md, LICENSE,
+#                                        slaq.desktop, slaq.svg}
 #   slaq-X.Y.Z-linux-x86_64.zip.sha256
 #   slaq-X.Y.Z-linux-x86_64/            the same files, unzipped (for butler)
 #   light-theme-M.N.P.zip (+ .sha256)   the light theme mod, installable with
@@ -47,7 +48,7 @@ rm -rf "$stage" "$out/$name.zip" "$out/$name.zip.sha256"
 mkdir -p "$stage"
 cp target/release/slaq "$stage/"
 strip "$stage/slaq"
-cp README.md LICENSE "$stage/"
+cp README.md LICENSE data/slaq.desktop data/slaq.svg "$stage/"
 
 reported=$("$stage/slaq" --version)
 [ "$reported" = "slaq $version" ] || { echo "release-build: binary says '$reported', expected 'slaq $version'" >&2; exit 1; }
