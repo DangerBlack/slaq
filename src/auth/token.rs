@@ -102,11 +102,13 @@ pub fn store_credentials(workspace: &str, xoxc: &str, xoxd: &str) -> Result<()> 
 /// if present, the file entry. A keychain that refuses the deletion does not
 /// stop the logout, which must work on a machine without a keyring too.
 pub fn delete_credentials(workspace: &str) -> Result<()> {
-    if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &format!("xoxc:{workspace}")) {
-        let _ = entry.delete_credential();
-    }
-    if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, "xoxd") {
-        let _ = entry.delete_credential();
+    // Only this workspace's entries. The shared legacy `xoxd` is left alone:
+    // another workspace not opened since the upgrade may still read it, and
+    // deleting it signed every workspace out at once (#20).
+    for key in [format!("xoxc:{workspace}"), xoxd_key(workspace)] {
+        if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &key) {
+            let _ = entry.delete_credential();
+        }
     }
 
     let path = creds_file()?;
@@ -136,11 +138,22 @@ fn load_from_keychain(workspace: &str) -> Result<Credentials> {
         .get_password()
         .context("xoxc token not found in keychain")?;
 
-    let entry = keyring::Entry::new(KEYRING_SERVICE, "xoxd")
-        .map_err(|e| anyhow::anyhow!("keyring error: {e}"))?;
-    let xoxd = entry
-        .get_password()
-        .context("xoxd cookie not found in keychain")?;
+    let xoxd = resolve_xoxd(
+        workspace,
+        |key| {
+            keyring::Entry::new(KEYRING_SERVICE, key)
+                .ok()
+                .and_then(|e| e.get_password().ok())
+        },
+        |key, value| {
+            if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, key) {
+                if let Err(err) = e.set_password(value) {
+                    tracing::warn!("could not migrate the xoxd cookie to its workspace entry: {err}");
+                }
+            }
+        },
+    )
+    .context("xoxd cookie not found in keychain")?;
 
     info!("Loaded credentials from OS keychain");
     Ok(Credentials {
@@ -160,13 +173,40 @@ fn store_in_keychain(workspace: &str, xoxc: &str, xoxd: &str) -> Result<()> {
         .set_password(xoxc)
         .context("Failed to store xoxc token in keychain")?;
 
-    let entry = keyring::Entry::new(KEYRING_SERVICE, "xoxd")
+    let entry = keyring::Entry::new(KEYRING_SERVICE, &xoxd_key(workspace))
         .map_err(|e| anyhow::anyhow!("keyring error: {e}"))?;
     entry
         .set_password(xoxd)
         .context("Failed to store xoxd cookie in keychain")?;
 
     Ok(())
+}
+
+/// The keyring entry of a workspace's `d` cookie. Before 0.11.8 a single
+/// `xoxd` entry served every workspace: each login overwrote it and each
+/// logout deleted it (#20).
+fn xoxd_key(workspace: &str) -> String {
+    format!("xoxd:{workspace}")
+}
+
+/// The shared entry used before 0.11.8.
+const LEGACY_XOXD_KEY: &str = "xoxd";
+
+/// A workspace's `d` cookie: its own entry, else the legacy shared one, which
+/// is then copied to the workspace's entry (a one-time migration; the legacy
+/// entry stays for the workspaces not opened yet).
+fn resolve_xoxd(
+    workspace: &str,
+    get: impl Fn(&str) -> Option<String>,
+    set: impl Fn(&str, &str),
+) -> Option<String> {
+    let own = xoxd_key(workspace);
+    if let Some(v) = get(&own) {
+        return Some(v);
+    }
+    let legacy = get(LEGACY_XOXD_KEY)?;
+    set(&own, &legacy);
+    Some(legacy)
 }
 
 /// Load credentials from file.
@@ -392,6 +432,45 @@ fn extract_teams_from_config(text: &str) -> Option<Vec<TeamEntry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_workspace_keeps_its_own_cookie() {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        let store = RefCell::new(HashMap::from([
+            ("xoxd:a.slack.com".to_string(), "dA".to_string()),
+            ("xoxd:b.slack.com".to_string(), "dB".to_string()),
+        ]));
+        let get = |k: &str| store.borrow().get(k).cloned();
+        let set = |k: &str, v: &str| {
+            store.borrow_mut().insert(k.to_string(), v.to_string());
+        };
+        assert_eq!(super::resolve_xoxd("a.slack.com", get, set).as_deref(), Some("dA"));
+        assert_eq!(super::resolve_xoxd("b.slack.com", get, set).as_deref(), Some("dB"));
+    }
+
+    #[test]
+    fn the_legacy_shared_cookie_is_migrated_once_and_kept() {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        let store = RefCell::new(HashMap::from([("xoxd".to_string(), "dOld".to_string())]));
+        let get = |k: &str| store.borrow().get(k).cloned();
+        let set = |k: &str, v: &str| {
+            store.borrow_mut().insert(k.to_string(), v.to_string());
+        };
+        assert_eq!(super::resolve_xoxd("a.slack.com", get, set).as_deref(), Some("dOld"));
+        assert_eq!(store.borrow().get("xoxd:a.slack.com").map(String::as_str), Some("dOld"));
+        // Still there for a workspace not opened yet.
+        assert_eq!(store.borrow().get("xoxd").map(String::as_str), Some("dOld"));
+        // Nothing at all: no cookie.
+        let empty = RefCell::new(HashMap::<String, String>::new());
+        assert!(super::resolve_xoxd(
+            "c.slack.com",
+            |k: &str| empty.borrow().get(k).cloned(),
+            |_: &str, _: &str| {}
+        )
+        .is_none());
+    }
 
     #[test]
     fn test_extract_teams_from_config() {
