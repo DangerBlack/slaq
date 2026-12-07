@@ -86,8 +86,8 @@ nav .wrap { display: flex; align-items: center; justify-content: space-between; 
   background: radial-gradient(ellipse 50% 45% at 70% 35%, rgba(110,139,255,0.16), transparent 70%),
               radial-gradient(ellipse 40% 40% at 15% 20%, rgba(229,83,75,0.08), transparent 70%);
 }
-.hero-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; }
-@media (max-width: 960px) { .hero-grid { grid-template-columns: 1fr; gap: 40px; } }
+.hero-grid { display: grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); gap: 56px; align-items: center; }
+@media (max-width: 960px) { .hero-grid { grid-template-columns: minmax(0,1fr); gap: 40px; } }
 .eyebrow {
   display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-2);
   border: 1px solid var(--line-2); border-radius: 999px; padding: 5px 12px 5px 8px; margin-bottom: 22px;
@@ -126,6 +126,7 @@ h1 .num { color: var(--accent); font-variant-numeric: tabular-nums; }
 
 /* ---------------- sections ---------------- */
 section { padding: 72px 0; position: relative; }
+@media (max-width: 600px) { section { padding: 44px 0; } .wrap { padding: 0 16px; } .hero { padding: 100px 0 40px; } }
 .kicker { font: 700 12.5px/1 "JetBrains Mono", monospace; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin-bottom: 14px; }
 h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.04em; margin: 0 0 16px; font-weight: 850; }
 .sec-lede { color: var(--text-2); font-size: 18px; max-width: 680px; margin: 0 0 40px; }
@@ -184,7 +185,17 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
 .callbar .chip.hang { background: var(--danger); border-color: var(--danger); color: #fff; }
 
 .app-body { display: grid; grid-template-columns: 210px 1fr; height: 520px; }
-@media (max-width: 760px) { .app-body { grid-template-columns: 1fr; } .side { display: none; } }
+@media (max-width: 760px) {
+  .app-body { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); height: 560px; }
+  .app .side { display: flex; gap: 4px; overflow-x: auto; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--a-line); scrollbar-width: none; }
+  .side::-webkit-scrollbar { display: none; }
+  .app .side .hd { display: none; }
+  .app .side .row { width: auto; flex: none; white-space: nowrap; }
+  .app .side .row .badge, .app .side .row .hud { margin-left: 4px; }
+  .callbar { flex-wrap: wrap; row-gap: 4px; }
+  .callbar canvas { width: 110px; }
+  .callbar .who { display: none; }
+}
 .side { background: var(--a-panel); border-right: 1px solid var(--a-line); padding: 10px 8px; overflow: auto; }
 .side .hd { font-size: 12px; color: var(--a-muted); margin: 12px 6px 4px; }
 .side .row {
@@ -288,8 +299,8 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
 .shot-cap { color: var(--muted); font-size: 13.5px; margin-top: 12px; text-align: center; }
 
 /* ---------------- mods sandbox ---------------- */
-.sandbox { display: grid; grid-template-columns: 330px 1fr; gap: 22px; align-items: stretch; }
-@media (max-width: 900px) { .sandbox { grid-template-columns: 1fr; } }
+.sandbox { display: grid; grid-template-columns: 330px minmax(0,1fr); gap: 22px; align-items: stretch; }
+@media (max-width: 900px) { .sandbox { grid-template-columns: minmax(0,1fr); } }
 .grants { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
 .grants h4 { margin: 0 0 2px; font-size: 16px; }
 .grants .sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
@@ -338,8 +349,8 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
 .term .c { color: var(--muted); }
 
 /* ---------------- tui ---------------- */
-.tui-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 40px; align-items: center; }
-@media (max-width: 900px) { .tui-grid { grid-template-columns: 1fr; } }
+.tui-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr); gap: 40px; align-items: center; }
+@media (max-width: 900px) { .tui-grid { grid-template-columns: minmax(0,1fr); gap: 24px; } }
 .tty {
   background: #05070A; border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px;
   font: 12.5px/1.25 "JetBrains Mono", monospace; color: #C9D1DE; white-space: pre; overflow: hidden;
@@ -352,9 +363,9 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
 /* ---------------- download ---------------- */
 .dl {
   background: linear-gradient(180deg, var(--elev), var(--panel)); border: 1px solid var(--line-2); border-radius: 18px;
-  padding: 40px; display: grid; grid-template-columns: 1fr 1fr; gap: 40px; position: relative; overflow: hidden;
+  padding: 40px; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 40px; position: relative; overflow: hidden;
 }
-@media (max-width: 860px) { .dl { grid-template-columns: 1fr; padding: 26px; } }
+@media (max-width: 860px) { .dl { grid-template-columns: minmax(0,1fr); padding: 24px 18px; gap: 28px; } }
 .dl::before {
   content: ""; position: absolute; inset: -50% -20% auto auto; width: 600px; height: 600px; border-radius: 50%;
   background: radial-gradient(circle, rgba(110,139,255,.14), transparent 65%); pointer-events: none;
@@ -362,7 +373,7 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
 .rel { font-size: 14px; color: var(--muted); margin: 10px 0 22px; min-height: 1.6em; }
 .rel b { color: var(--text); }
 .steps { counter-reset: s; margin: 0; padding: 0; list-style: none; }
-.steps li { counter-increment: s; position: relative; padding-left: 38px; margin-bottom: 16px; color: var(--text-2); font-size: 14.5px; }
+.steps li { min-width: 0; counter-increment: s; position: relative; padding-left: 38px; margin-bottom: 16px; color: var(--text-2); font-size: 14.5px; }
 .steps li::before {
   content: counter(s); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%;
   display: grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--hover); color: var(--text);
@@ -372,7 +383,7 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
   background: #06080C; border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px 7px 12px;
   font: 13px "JetBrains Mono", monospace; color: var(--text);
 }
-.copy code { overflow-x: auto; white-space: nowrap; }
+.copy code { overflow-x: auto; white-space: nowrap; min-width: 0; }
 .copy button { border: 1px solid var(--line-2); background: var(--elev); border-radius: 6px; padding: 2px 9px; font-size: 12px; cursor: pointer; color: var(--text-2); flex: none; }
 .copy button.ok { color: var(--ok); border-color: var(--ok); }
 
@@ -692,7 +703,9 @@ function setWho(w) {
   if (reduced) { level = target; drawMem(); } else requestAnimationFrame(stepMem);
 }
 document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => { autoplay = false; setWho(b.dataset.who); }));
-grid.addEventListener('mousemove', e => {
+const touch = matchMedia('(hover: none)').matches;
+if (touch) $('#memtip').textContent = 'tap a square';
+grid.addEventListener('pointermove', e => {
   const r = grid.getBoundingClientRect();
   const c = Math.floor((e.clientY - r.top) / r.height * N) * N + Math.floor((e.clientX - r.left) / r.width * N);
   hover = c; const k = rank[c] + 1;
@@ -701,7 +714,7 @@ grid.addEventListener('mousemove', e => {
     : `MiB #${k} · free`;
   drawMem();
 });
-grid.addEventListener('mouseleave', () => { hover = -1; $('#memtip').textContent = 'hover a square'; drawMem(); });
+grid.addEventListener('pointerleave', () => { if (touch) return; hover = -1; $('#memtip').textContent = 'hover a square'; drawMem(); });
 // Autoplay: fill as the official client, then drop to slaq, once.
 let autoplay = true;
 drawMem();
@@ -1071,7 +1084,7 @@ setInterval(() => { if (sbxVisible && packets.length < 5) fire(Math.floor(Math.r
 pickMod('notes');
 
 /* ---------------- terminal UI ---------------- */
-const W = 64;
+let W = 64;
 const pad = (s, n) => s + ' '.repeat(Math.max(0, n - s.length));
 const ttyMsgs = [
   ['maya', '09:20', 'RC 2.0-rc.3 is live on staging'],
@@ -1085,9 +1098,19 @@ const ttyMore = [
 let ttyN = 0, ttyInput = '';
 const vis = h => h.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot|#39);/g, 'x').length;
 const cell = (h, n) => h + ' '.repeat(Math.max(0, n - vis(h)));
+function fitTty() {
+  const el = $('#tty'), probe = document.createElement('span');
+  probe.textContent = 'x'.repeat(10); probe.style.visibility = 'hidden'; el.appendChild(probe);
+  const cw = probe.getBoundingClientRect().width / 10; probe.remove();
+  const cs = getComputedStyle(el), inner = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const w = Math.max(34, Math.min(64, Math.floor(inner / cw) - 1));
+  if (w !== W) { W = w; renderTty(); }
+}
 function renderTty() {
-  const SIDE = 15, bodyW = W - SIDE - 3;
-  const side = ['<a>▌</a><w># launch</w>', ' # engineering', ' # design', ' # random', '', '<g>●</g> Leo Park', '<g>●</g> Maya Chen'];
+  const SIDE = W < 50 ? 11 : 15, bodyW = W - SIDE - 3;
+  const side = SIDE < 15
+    ? ['<a>▌</a><w># launch</w>', ' # eng', ' # design', ' # random', '', '<g>●</g> Leo', '<g>●</g> Maya']
+    : ['<a>▌</a><w># launch</w>', ' # engineering', ' # design', ' # random', '', '<g>●</g> Leo Park', '<g>●</g> Maya Chen'];
   const body = ttyMsgs.slice(-7).map(([u, t, x]) => {
     const nm = people[u].n.split(' ')[0];
     const room = bodyW - (t.length + nm.length + 5);
@@ -1096,17 +1119,19 @@ function renderTty() {
   while (body.length < 7) body.unshift('');
   const hr = (l, m, r) => l + '─'.repeat(SIDE) + m + '─'.repeat(bodyW) + r;
   const lines = [hr('┌', '┬', '┐'),
-    '│' + cell(' <w>Northwind</w>', SIDE) + '│' + cell(' <w># launch</w>  <m>Shipping 2.0 on Thursday</m>', bodyW) + '│',
+    '│' + cell(SIDE < 15 ? ' <w>Nrthwnd</w>' : ' <w>Northwind</w>', SIDE) + '│' + cell(W < 50 ? ' <w># launch</w>' : ' <w># launch</w>  <m>Shipping 2.0 on Thursday</m>', bodyW) + '│',
     hr('├', '┼', '┤')];
   for (let i = 0; i < 7; i++) lines.push('│' + cell(side[i], SIDE) + '│' + cell(body[i], bodyW) + '│');
   lines.push(hr('├', '┼', '┤'));
   const inp = esc(('> ' + ttyInput).slice(-(bodyW - 3)));
   lines.push('│' + ' '.repeat(SIDE) + '│' + cell(' ' + inp + '<cur> </cur>', bodyW) + '│');
   lines.push(hr('└', '┴', '┘'));
-  lines.push('<m> tab: switch pane · enter: send · t: thread · q: quit</m>');
+  lines.push(W < 50 ? '<m> tab: pane · enter: send · q: quit</m>' : '<m> tab: switch pane · enter: send · t: thread · q: quit</m>');
   $('#tty').innerHTML = lines.join('\n').replace(/<(\/?)(w|m|a|g|cur)>/g, (_, sl, c) => sl ? '</span>' : `<span class="${c}">`);
 }
 renderTty();
+fitTty();
+addEventListener('resize', fitTty);
 let ttyVisible = false;
 new IntersectionObserver(es => es.forEach(e => ttyVisible = e.isIntersecting)).observe($('#tty'));
 // type a message, send it, get an answer
