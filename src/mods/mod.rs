@@ -7697,9 +7697,15 @@ mod tests {
         let warm = super::Msg::text_only("0.000000", "U0", "hi");
         let _ = host.dispatch_batch("C0T", &[warm]);
 
+        // At least 600 ms *and* 20 dispatches: on a loaded runner a dispatch
+        // can take long enough that 600 ms alone fits fewer than 10, and the
+        // test then failed on machine speed, not on starvation. The cap only
+        // keeps a broken host from hanging the suite.
         let start = std::time::Instant::now();
         let mut n = 0u64;
-        while start.elapsed() < std::time::Duration::from_millis(600) {
+        while (start.elapsed() < std::time::Duration::from_millis(600) || n < 20)
+            && start.elapsed() < std::time::Duration::from_secs(15)
+        {
             n += 1;
             let msg = super::Msg::text_only(&format!("{n}.000000"), "U0", "hi");
             let _ = host.dispatch_batch("C0T", &[msg]);

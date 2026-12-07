@@ -635,6 +635,9 @@ pub struct ModDialog {
 
 #[derive(Default)]
 pub struct AppState {
+    /// Bumped by every [`wake`]: the GUI rebuilds its snapshot only when it
+    /// moved (#23), instead of cloning every channel and message each frame.
+    pub rev: std::sync::atomic::AtomicU64,
     pub channels: Arc<Vec<ChannelEntry>>,
     pub selected_channel: usize,
     pub channel_scroll: usize,
@@ -2179,6 +2182,7 @@ pub fn mention_prefix(text: &str, cursor: usize, sigil: char) -> Option<(usize, 
 
 /// Wakes the front end, if one has registered.
 pub fn wake(state: &AppState) {
+    state.rev.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if let Some(w) = &state.waker {
         w();
     }

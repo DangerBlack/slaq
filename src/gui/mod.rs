@@ -1498,6 +1498,9 @@ fn search_hit_label(
 /// graphics thread and making the window flicker when the lock is held.
 #[derive(Default)]
 struct Snapshot {
+    /// The `AppState::rev` this copy was taken at, and when (#23).
+    taken_rev: Option<u64>,
+    taken_at: Option<std::time::Instant>,
     /// The mods consent dialog, when it should be on screen (cloned per frame).
     #[cfg(feature = "mods")]
     mods_consent: Option<crate::app::ModConsentDialog>,
@@ -1630,9 +1633,36 @@ impl HuddleRow {
     }
 }
 
+/// Rebuilt at least this often even without a `wake`: a safety net for a
+/// state change that forgot to call it, and for what is read from live
+/// objects (a call's status) rather than from the state itself.
+const SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Whether the snapshot must be rebuilt: never taken, the state's revision
+/// moved, or the safety-net age passed. A frame driven by a mouse move with
+/// nothing changed then costs no cloning.
+fn snapshot_stale(
+    taken_rev: Option<u64>,
+    taken_at: Option<std::time::Instant>,
+    rev: u64,
+    now: std::time::Instant,
+) -> bool {
+    match (taken_rev, taken_at) {
+        (Some(r), Some(at)) => r != rev || now.duration_since(at) >= SNAPSHOT_MAX_AGE,
+        _ => true,
+    }
+}
+
 impl Snapshot {
     fn refresh_from(&mut self, state: &Arc<RwLock<AppState>>) {
         let Ok(s) = state.try_read() else { return };
+        let rev = s.rev.load(std::sync::atomic::Ordering::Relaxed);
+        let now = std::time::Instant::now();
+        if !snapshot_stale(self.taken_rev, self.taken_at, rev, now) {
+            return;
+        }
+        self.taken_rev = Some(rev);
+        self.taken_at = Some(now);
         #[cfg(feature = "mods")]
         {
             self.mods_consent = s.mods_consent.clone();
@@ -10496,6 +10526,35 @@ fn open_external(ctx: &egui::Context, url: &str) {
 }
 
 #[cfg(test)]
+mod snapshot_rev_tests {
+    use super::{SNAPSHOT_MAX_AGE, snapshot_stale};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn rebuilt_only_when_the_state_moved_or_it_got_old() {
+        let t0 = Instant::now();
+        // Never taken.
+        assert!(snapshot_stale(None, None, 0, t0));
+        // Same revision, fresh: reuse.
+        assert!(!snapshot_stale(
+            Some(7),
+            Some(t0),
+            7,
+            t0 + Duration::from_millis(10)
+        ));
+        // A wake moved the revision.
+        assert!(snapshot_stale(
+            Some(7),
+            Some(t0),
+            8,
+            t0 + Duration::from_millis(10)
+        ));
+        // Safety net.
+        assert!(snapshot_stale(Some(7), Some(t0), 7, t0 + SNAPSHOT_MAX_AGE));
+    }
+}
+
+#[cfg(test)]
 mod people_search_tests {
     use super::{PEOPLE_SEARCH_DEBOUNCE, people_search_due};
     use std::time::{Duration, Instant};
@@ -11229,6 +11288,9 @@ mod snapshot_tests {
     fn with_state(gui: &Gui, f: impl FnOnce(&mut AppState)) {
         let mut s = gui.app.state().try_write().expect("state not locked");
         f(&mut s);
+        // As the app does after every change: the snapshot follows the
+        // state's revision (#23).
+        crate::app::wake(&s);
     }
 
     /// Fails if any column of the rendered window is left unpainted
@@ -12965,7 +13027,11 @@ mod snapshot_tests {
         }
         // Driving the runtime also ran the demo's own tasks (presence), which
         // fail without a session and overwrite the status line: restore it.
-        state.try_write().expect("state not locked").status = "Northwind · launch week".to_string();
+        {
+            let mut s = state.try_write().expect("state not locked");
+            s.status = "Northwind · launch week".to_string();
+            crate::app::wake(&s);
+        }
         h.run();
         let _rendering = render_lock();
         let image = egui_kittest::wgpu::TestRenderer::new().render(&h);
@@ -13430,6 +13496,7 @@ mod snapshot_tests {
                 3 => {
                     let mut s = gui.app.state().try_write().expect("state not locked");
                     s.notifications = notifs(3, true);
+                    crate::app::wake(&s);
                     drop(s);
                     gui.notif_open = true;
                 }
@@ -14090,9 +14157,8 @@ mod snapshot_tests {
 
     fn set_selected(h: &egui_kittest::Harness<'_, Gui>, index: usize) {
         let app_state = h.state().app.state().clone();
-        app_state
-            .try_write()
-            .expect("state not locked")
-            .selected_channel = index;
+        let mut s = app_state.try_write().expect("state not locked");
+        s.selected_channel = index;
+        crate::app::wake(&s);
     }
 }
