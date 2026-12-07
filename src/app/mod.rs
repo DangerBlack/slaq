@@ -778,6 +778,12 @@ pub struct AppState {
     /// a modal proposes to sign in again, so the client is not yanked away on
     /// one failed request.
     pub session_expired: bool,
+    /// Slack has refused the session at least once since start. Unlike
+    /// `session_expired` it survives the user putting off the re-login: the
+    /// automatic presence keepalive stops on it, instead of retrying a rejected
+    /// session every couple of minutes and reopening the dialog each time. A
+    /// new login restarts the process and clears it.
+    pub auth_rejected: bool,
     /// The in-app notification centre: the messages that deserve attention
     /// (DMs, explicit mentions, broadcasts), newest first.
     pub notifications: Vec<NotifEntry>,
@@ -2229,6 +2235,69 @@ fn is_auth_error(e: &anyhow::Error) -> bool {
     msg.contains("invalid_auth")
         || msg.contains("token_revoked")
         || msg.contains("account_inactive")
+}
+
+/// Slack refused the session: ask for a new login (the GUI's dialog) and
+/// stop the automatic presence keepalive. Nothing cached is dropped: the chat
+/// stays readable while the user decides.
+fn note_session_rejected(s: &mut AppState) {
+    s.session_expired = true;
+    s.auth_rejected = true;
+    s.status = t!("app.session_invalid").to_string();
+}
+
+#[cfg(test)]
+mod session_rejected_tests {
+    use super::{is_auth_error, note_session_rejected, AppState};
+
+    /// The shapes `Client::call` gives its errors: a Slack API refusal carries
+    /// Slack's code and the HTTP status (200), a transport failure carries
+    /// neither.
+    fn api_error(method: &str, code: &str) -> anyhow::Error {
+        anyhow::anyhow!("Slack API {method} error: {code} (HTTP 200)")
+    }
+
+    #[test]
+    fn a_refused_session_is_an_auth_error_whatever_the_method() {
+        for code in ["invalid_auth", "token_revoked", "account_inactive"] {
+            assert!(is_auth_error(&api_error("users.setPresence", code)), "{code}");
+            assert!(is_auth_error(&api_error("conversations.list", code)), "{code}");
+        }
+    }
+
+    #[test]
+    fn other_slack_errors_and_transport_failures_are_not() {
+        for e in [
+            api_error("users.setPresence", "ratelimited"),
+            api_error("users.setPresence", "invalid_presence"),
+            api_error("users.setPresence", "internal_error"),
+            anyhow::anyhow!("request to users.setPresence failed: connection refused"),
+            anyhow::anyhow!("unreadable response from users.setPresence: HTTP 401 Unauthorized"),
+            anyhow::anyhow!("unreadable response from users.setPresence: HTTP 503"),
+        ] {
+            assert!(!is_auth_error(&e), "{e:#}");
+        }
+    }
+
+    #[test]
+    fn a_context_wrapped_refusal_is_still_recognised() {
+        let e = api_error("users.setPresence", "invalid_auth").context("presence -> auto");
+        assert!(is_auth_error(&e));
+    }
+
+    #[test]
+    fn a_rejected_session_asks_for_login_and_keeps_the_cache() {
+        let mut s = AppState::default();
+        std::sync::Arc::make_mut(&mut s.user_names).insert("U1".into(), "Ann".into());
+        note_session_rejected(&mut s);
+        assert!(s.session_expired);
+        assert!(s.auth_rejected);
+        assert_eq!(s.user_names.get("U1").map(String::as_str), Some("Ann"));
+        // Putting off the login closes the dialog but not the rejection: the
+        // keepalive stays off.
+        s.session_expired = false;
+        assert!(s.auth_rejected);
+    }
 }
 
 /// Cloneable: every field is a shared handle, so the copies work on the
@@ -6700,8 +6769,7 @@ impl App {
                         Err(e) => {
                             if is_auth_error(&e) {
                                 let mut s = bg_state.write().await;
-                                s.session_expired = true;
-                                s.status = t!("app.session_invalid").to_string();
+                                note_session_rejected(&mut s);
                                 wake(&s);
                             }
                             None
@@ -6906,8 +6974,7 @@ impl App {
                 Err(e) => {
                     let mut s = bg_state.write().await;
                     if is_auth_error(&e) {
-                        s.session_expired = true;
-                        s.status = t!("app.session_invalid").to_string();
+                        note_session_rejected(&mut s);
                     } else {
                         // The cached channels stay navigable: we only report that
                         // the refresh did not succeed.
@@ -7667,7 +7734,16 @@ impl App {
         let api = self.api_client.clone();
         let state = self.state.clone();
         tokio::spawn(async move {
-            let me = state.read().await.my_user_id.clone();
+            let (me, rejected) = {
+                let s = state.read().await;
+                (s.my_user_id.clone(), s.auth_rejected)
+            };
+            // A rejected session stays rejected until a new login: the
+            // keepalive would only fail again and reopen the dialog. A change
+            // the user asked for still goes out, and still reports.
+            if quiet && rejected {
+                return;
+            }
             if !me.is_empty() {
                 let mut s = state.write().await;
                 Arc::make_mut(&mut s.presence).insert(me, present);
@@ -7695,7 +7771,13 @@ impl App {
                 Err(e) => {
                     tracing::warn!("presence -> {value} failed: {e}");
                     let mut s = state.write().await;
-                    s.fail(t!("app.presence_update_failed", e = e).to_string());
+                    if is_auth_error(&e) {
+                        // #7: the session itself is refused, not the presence
+                        // call: offer the re-login like every other path does.
+                        note_session_rejected(&mut s);
+                    } else {
+                        s.fail(t!("app.presence_update_failed", e = e).to_string());
+                    }
                     wake(&s);
                 }
             }
