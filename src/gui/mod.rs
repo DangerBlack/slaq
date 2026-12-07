@@ -1616,6 +1616,8 @@ struct Snapshot {
     sidebar_width: f32,
     /// Whether desktop notifications are on (the settings switch).
     desktop_notifications: bool,
+    update_available: Option<(String, String)>,
+    update_check: bool,
 }
 
 /// A huddle as the window needs it.
@@ -1765,6 +1767,8 @@ impl Snapshot {
         self.ui_scale = s.ui_scale;
         self.sidebar_width = s.sidebar_width;
         self.desktop_notifications = s.desktop_notifications;
+        self.update_available = s.update_available.clone();
+        self.update_check = s.update_check;
         self.decorations = s.decorations.clone();
         #[cfg(feature = "mods")]
         {
@@ -3071,6 +3075,7 @@ impl Gui {
 
         self.schedule_popup(ctx);
         self.ring_bar(ctx);
+        self.update_bar(ctx);
 
         // Resizable within sensible bounds, and the width is remembered across
         // restarts (`AppState::sidebar_width`). It used to be pinned with
@@ -9623,6 +9628,16 @@ impl Gui {
                     self.app.set_notifications(on);
                 }
 
+                ui.separator();
+                ui.label(egui::RichText::new(t!("gui.updates").to_string()).strong());
+                let mut check = self.snap.update_check;
+                if ui
+                    .checkbox(&mut check, t!("gui.update_check_toggle").to_string())
+                    .changed()
+                {
+                    self.app.set_update_check(check);
+                }
+
                 #[cfg(feature = "mods")]
                 {
                     ui.separator();
@@ -10496,6 +10511,27 @@ impl Gui {
     }
 }
 
+impl Gui {
+    /// A one-line notice that a newer release is out (#29): the version, a
+    /// link to its page, and a way to dismiss it for that release.
+    fn update_bar(&mut self, ctx: &egui::Context) {
+        let Some((tag, url)) = self.snap.update_available.clone() else {
+            return;
+        };
+        egui::TopBottomPanel::top("update_bar").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(t!("gui.update_available", version = tag).to_string());
+                if ui.link(t!("gui.update_download").to_string()).clicked() {
+                    open_external(ui.ctx(), &url);
+                }
+                if ui.link(t!("gui.update_dismiss").to_string()).clicked() {
+                    self.app.dismiss_update();
+                }
+            });
+        });
+    }
+}
+
 /// Whether a URL from Slack content may be handed to the system opener.
 ///
 /// Attachment links, block-action URLs and file permalinks are set by whoever
@@ -10656,6 +10692,7 @@ pub fn run(app: App) -> Result<()> {
         app.spawn_emoji();
         app.spawn_usergroups();
         app.spawn_ws_pump();
+        app.spawn_update_check();
     }
 
     let cookie = app.creds().xoxd.clone();
@@ -13623,6 +13660,20 @@ mod snapshot_tests {
     }
 
     /// The error toast, drawn in the bottom-right corner.
+    #[test]
+    fn update_notice() {
+        let (_rt, gui) = demo_gui();
+        with_state(&gui, |s| {
+            s.update_available = Some((
+                "v9.9.9".to_string(),
+                "https://github.com/DangerBlack/slaq/releases/tag/v9.9.9".to_string(),
+            ));
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        snapshot(&h, "update_notice");
+    }
+
     #[test]
     fn error_toast() {
         let (_rt, mut gui) = demo_gui();
