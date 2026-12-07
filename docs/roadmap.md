@@ -23,6 +23,9 @@ been overtaken, an inline note says so.
     and the huddle shows who is muted.
   - **H.264 screen shares** (#14) are decoded, so a share from an iPad or
     Safari shows up. VP9 is still not supported.
+  - **The light theme ships with the release** (`light-theme-0.1.1.zip`,
+    also on itch.io): `slaq mods install <its url> --grant`. The docs said it
+    was on the download page; it never was.
   - **"Open in browser" is gone** from the huddle: screen sharing and viewing
     are native.
   - **The sidebar follows** being added to, removed from or renaming a channel
@@ -152,7 +155,8 @@ then it is ignored in `deny.toml`, with the reasoning written there.
     library ran without a backend, held secrets in memory, and lost them at
     exit.
 - **Mods** have their own roadmap: [`docs/mods/roadmap.md`](mods/roadmap.md).
-  Published mods (Second Brain, Light theme) are on the download page.
+  The Light theme is attached to every GitHub release since 0.11.0 and is on
+  itch.io; Second Brain lives in its own repository.
 
 ## Update — 2026-10-13 — GUI design system · ✅ landed in 0.5.0
 

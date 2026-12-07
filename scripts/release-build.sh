@@ -8,6 +8,10 @@
 #   slaq-X.Y.Z-linux-x86_64.zip         {slaq (stripped), README.md, LICENSE}
 #   slaq-X.Y.Z-linux-x86_64.zip.sha256
 #   slaq-X.Y.Z-linux-x86_64/            the same files, unzipped (for butler)
+#   light-theme-M.N.P.zip (+ .sha256)   the light theme mod, installable with
+#                                       `slaq mods install <url> --grant`;
+#                                       M.N.P is the mod's own version
+#   light-theme/                        the same, unzipped (for butler)
 #
 # Rules it enforces, so a release can't quietly differ from the last one:
 #   - mods are always in (`--features mods`);
@@ -58,3 +62,24 @@ echo "release-build: $name needs ${glibc:-unknown glibc}"
 
 (cd "$out" && zip -qr "$name.zip" "$name" && sha256sum "$name.zip" > "$name.zip.sha256")
 cat "$out/$name.zip.sha256"
+
+# The light theme: manifest.json and mod.wasm at the root of the zip, the
+# layout `slaq mods install` takes. Checked by installing it with the binary
+# just built, into a throwaway mods dir and config.
+theme_src=docs/mods/examples/light-theme
+theme_ver=$(sed -n 's/^ *"version": *"\(.*\)".*/\1/p' "$theme_src/manifest.json" | head -1)
+[ -n "$theme_ver" ] || { echo "release-build: no version in the light theme manifest" >&2; exit 1; }
+theme="light-theme-$theme_ver"
+rm -rf "$out/light-theme" "$out/$theme.zip" "$out/$theme.zip.sha256"
+mkdir -p "$out/light-theme"
+cp "$theme_src/manifest.json" "$theme_src/mod.wasm" "$out/light-theme/"
+zip -qjX "$out/$theme.zip" "$out/light-theme/manifest.json" "$out/light-theme/mod.wasm"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+SLAQ_MODS_DIR="$scratch/mods" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" \
+    "$stage/slaq" mods install "$out/$theme.zip" >/dev/null \
+    || { echo "release-build: $theme.zip does not install" >&2; exit 1; }
+[ -f "$scratch/mods/light-theme/manifest.json" ] || ls "$scratch/mods"/*/manifest.json >/dev/null \
+    || { echo "release-build: $theme.zip installed nothing" >&2; exit 1; }
+(cd "$out" && sha256sum "$theme.zip" > "$theme.zip.sha256")
+cat "$out/$theme.zip.sha256"

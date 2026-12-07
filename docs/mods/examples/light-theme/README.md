@@ -19,6 +19,15 @@ so a change to the mod system that breaks it fails the build.
 
 ## Install
 
+From a release (every GitHub release since 0.11.0 carries it):
+
+```sh
+slaq mods install https://github.com/DangerBlack/slaq/releases/download/v0.11.0/light-theme-0.1.1.zip --grant
+slaq gui
+```
+
+By hand, from this folder:
+
 ```sh
 d="$HOME/.config/slaq/mods/light-theme"      # or "$SLAQ_MODS_DIR/light-theme"
 mkdir -p "$d"
@@ -37,8 +46,9 @@ cargo component build --release --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/slaq_mod_light_theme.wasm ../mod.wasm
 ```
 
-Release zip (what the download page serves):
-`zip -j -X light-theme-<version>.zip manifest.json mod.wasm`.
+Release zip: `scripts/release-build.sh` builds `light-theme-<version>.zip`
+(`manifest.json` and `mod.wasm` at the root, `<version>` from the manifest)
+and checks it installs. Bump the manifest's `version` when the theme changes.
 
 ## Notes
 

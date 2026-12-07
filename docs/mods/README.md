@@ -26,8 +26,8 @@ What exists today:
 
 Examples:
 - [`examples/light-theme/`](examples/light-theme/): a theme, as a complete
-  buildable mod. It is loaded by slaq's test suite and published on the
-  download page.
+  buildable mod. It is loaded by slaq's test suite and attached to every
+  GitHub release (`light-theme-<version>.zip`) and on itch.io.
 - [`examples/translate-mod.md`](examples/translate-mod.md): a worked
   translation mod, end to end.
 - `tests/data/hello-mod/`: the smallest mod that exercises the host pipeline.

@@ -3,8 +3,12 @@
 # built, and open a *draft* GitHub release with the zip and its checksum. The
 # notes start from the version's section of docs/roadmap.md: edit, then publish.
 #
-# itch.io stays manual for now: `butler push dist/slaq-X.Y.Z-linux-x86_64
-# dangerblack/slaq:linux --userversion X.Y.Z`.
+# The light theme mod ships alongside, as light-theme-M.N.P.zip (its own
+# version), installable with `slaq mods install <asset url> --grant`.
+#
+# itch.io stays manual for now:
+#   butler push dist/slaq-X.Y.Z-linux-x86_64 dangerblack/slaq:linux --userversion X.Y.Z
+#   butler push dist/light-theme dangerblack/slaq:light-theme --userversion M.N.P
 
 name: release
 
@@ -62,6 +66,7 @@ jobs:
           subject-path: |
             dist/slaq-${{ env.VERSION }}-linux-x86_64.zip
             dist/slaq-${{ env.VERSION }}-linux-x86_64/slaq
+            dist/light-theme-*.zip
 
       - name: Draft release
         if: github.ref_type == 'tag'
@@ -72,4 +77,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "slaq $VERSION" --notes-file notes.md \
             "dist/slaq-$VERSION-linux-x86_64.zip" \
-            "dist/slaq-$VERSION-linux-x86_64.zip.sha256"
+            "dist/slaq-$VERSION-linux-x86_64.zip.sha256" \
+            dist/light-theme-*.zip dist/light-theme-*.zip.sha256

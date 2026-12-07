@@ -137,7 +137,8 @@ reason Phases 1b/1c must be right:
   filesystem + network: cited notes from Slack, code and meeting notes; its own
   repository, published on the download page).
 - **light theme** (`ui.theme`: the example in
-  [`examples/light-theme/`](examples/light-theme/), loaded by the test suite).
+  [`examples/light-theme/`](examples/light-theme/), loaded by the test suite,
+  attached to every GitHub release since 0.11.0 and on itch.io).
 
 ## Out of scope for now
 
