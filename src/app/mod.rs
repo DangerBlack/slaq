@@ -2237,6 +2237,26 @@ fn is_auth_error(e: &anyhow::Error) -> bool {
         || msg.contains("account_inactive")
 }
 
+/// Applies a change to the state from the UI thread without blocking it and
+/// without losing it (#26): right away when the lock is free, otherwise in a
+/// task that waits for it. A plain `try_write` dropped the change when the lock
+/// was busy, so a click could do nothing, more likely exactly when the app was
+/// busy. Outside a runtime (some tests) a busy lock still drops it.
+pub(crate) fn update_state<F>(state: &Arc<RwLock<AppState>>, f: F)
+where
+    F: FnOnce(&mut AppState) + Send + 'static,
+{
+    if let Ok(mut s) = state.try_write() {
+        f(&mut s);
+        return;
+    }
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move { f(&mut *state.write().await) });
+}
+
 /// Slack refused the session: ask for a new login (the GUI's dialog) and
 /// stop the automatic presence keepalive. Nothing cached is dropped: the chat
 /// stays readable while the user decides.
@@ -2244,6 +2264,36 @@ fn note_session_rejected(s: &mut AppState) {
     s.session_expired = true;
     s.auth_rejected = true;
     s.status = t!("app.session_invalid").to_string();
+}
+
+#[cfg(test)]
+mod update_state_tests {
+    use super::{update_state, AppState};
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
+
+    #[tokio::test]
+    async fn a_change_made_while_the_lock_is_busy_is_not_lost() {
+        let state = Arc::new(RwLock::new(AppState::default()));
+        let held = state.clone().write_owned().await;
+        update_state(&state, |s| s.session_expired = true);
+        drop(held);
+        // The deferred change lands once the lock is free.
+        for _ in 0..50 {
+            if state.read().await.session_expired {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the change made under a busy lock was dropped");
+    }
+
+    #[tokio::test]
+    async fn a_free_lock_applies_the_change_at_once() {
+        let state = Arc::new(RwLock::new(AppState::default()));
+        update_state(&state, |s| s.auth_rejected = true);
+        assert!(state.try_read().unwrap().auth_rejected);
+    }
 }
 
 #[cfg(test)]
@@ -4408,10 +4458,10 @@ impl App {
     pub fn set_notifications(&self, on: bool) {
         // The notifier reads the flag synchronously; the state feeds the UI.
         crate::notify::set_enabled(on);
-        if let Ok(mut s) = self.state.try_write() {
+        update_state(&self.state, move |s| {
             s.desktop_notifications = on;
-            wake(&s);
-        }
+            wake(s);
+        });
         let store = self.store.clone();
         tokio::spawn(async move {
             store
@@ -4425,10 +4475,10 @@ impl App {
     /// The user put off re-login: close the dialog. It comes back if another
     /// request fails with an expired session.
     pub fn dismiss_session_expired(&self) {
-        if let Ok(mut s) = self.state.try_write() {
+        update_state(&self.state, |s| {
             s.session_expired = false;
-            wake(&s);
-        }
+            wake(s);
+        });
     }
 
     /// Opens the selected channel's huddle in the browser.
