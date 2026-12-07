@@ -1795,6 +1795,30 @@ struct PeoplePick {
     ring_into: Option<String>,
     search: String,
     selected: std::collections::HashSet<String>,
+    /// Debounce of the workspace search (#24): when the text last changed,
+    /// and the query last sent, so typing a name sends one request, not one
+    /// per key.
+    search_changed: Option<std::time::Instant>,
+    search_sent: String,
+}
+
+/// How long the people picker waits after the last key before asking the
+/// workspace.
+const PEOPLE_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Whether the people picker should send `search` now: it changed at
+/// `changed`, nothing was typed for the debounce, it has two characters or
+/// more, and it is not the query already sent.
+fn people_search_due(
+    search: &str,
+    sent: &str,
+    changed: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    let Some(at) = changed else { return false };
+    now.duration_since(at) >= PEOPLE_SEARCH_DEBOUNCE
+        && search.trim().chars().count() >= 2
+        && search.trim() != sent.trim()
 }
 
 /// The buffers of a channel's info panel while it is being edited: the name and
@@ -5613,9 +5637,18 @@ impl Gui {
                         .desired_width(320.0),
                 );
                 // Ask the workspace too: the local names only cover people
-                // already met in a conversation.
-                if typed.changed() && state.search.trim().chars().count() >= 2 {
-                    app.search_people(state.search.clone());
+                // already met in a conversation. Debounced: one request once
+                // the typing pauses, not one per key.
+                if typed.changed() {
+                    state.search_changed = Some(std::time::Instant::now());
+                }
+                let now = std::time::Instant::now();
+                if people_search_due(&state.search, &state.search_sent, state.search_changed, now) {
+                    state.search_sent = state.search.trim().to_string();
+                    state.search_changed = None;
+                    app.search_people(state.search_sent.clone());
+                } else if state.search_changed.is_some() {
+                    ui.ctx().request_repaint_after(PEOPLE_SEARCH_DEBOUNCE);
                 }
                 let q = state.search.to_lowercase();
                 egui::ScrollArea::vertical()
@@ -8179,9 +8212,7 @@ impl Gui {
                     if do_add {
                         self.people_pick = Some(PeoplePick {
                             invite_to: Some(info.id.clone()),
-                            search: String::new(),
-                            selected: std::collections::HashSet::new(),
-                            ring_into: None,
+                            ..Default::default()
                         });
                     }
                     if do_leave {
@@ -10374,6 +10405,35 @@ fn open_external(ctx: &egui::Context, url: &str) {
         ctx.open_url(egui::OpenUrl::new_tab(url));
     } else {
         tracing::warn!("not opening a link with an unsupported scheme");
+    }
+}
+
+#[cfg(test)]
+mod people_search_tests {
+    use super::{people_search_due, PEOPLE_SEARCH_DEBOUNCE};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn waits_for_a_pause_then_sends_once() {
+        let t0 = Instant::now();
+        let later = t0 + PEOPLE_SEARCH_DEBOUNCE;
+        // Still typing: not yet.
+        assert!(!people_search_due("dani", "", Some(t0), t0 + Duration::from_millis(100)));
+        // Paused: send.
+        assert!(people_search_due("dani", "", Some(t0), later));
+        // Already sent that query: no repeat.
+        assert!(!people_search_due("dani", "dani", Some(t0), later));
+        // Nothing changed: nothing to send.
+        assert!(!people_search_due("dani", "", None, later));
+    }
+
+    #[test]
+    fn needs_two_characters() {
+        let t0 = Instant::now();
+        let later = t0 + PEOPLE_SEARCH_DEBOUNCE;
+        assert!(!people_search_due("d", "", Some(t0), later));
+        assert!(!people_search_due("  ", "", Some(t0), later));
+        assert!(people_search_due("da", "", Some(t0), later));
     }
 }
 
