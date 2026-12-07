@@ -23,6 +23,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use tracing::{debug, info, warn};
 
 /// Types generated from `proto/SignalingProtocol.proto`.
+#[allow(dead_code)] // generated: the whole schema, not every message is used
 pub mod chime {
     include!(concat!(env!("OUT_DIR"), "/_.rs"));
 }
@@ -45,6 +46,7 @@ pub mod frame_type {
     pub const PAUSE: i32 = 7;
     pub const RESUME: i32 = 8;
     pub const LEAVE: i32 = 9;
+    #[allow(dead_code)] // part of the protocol table; we never wait for it
     pub const LEAVE_ACK: i32 = 10;
     pub const AUDIO_CONTROL: i32 = 16;
     pub const DATA_MESSAGE: i32 = 22;

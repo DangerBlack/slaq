@@ -237,7 +237,7 @@ async fn show_screen(
     let (mut packets, mut units, mut decoded) = (0u64, 0u64, 0u64);
     let mut refclock: Option<(std::time::Instant, u32)> = None;
     let mut stopped = false;
-    let mut last_drift = std::time::Duration::ZERO;
+    let mut last_drift: std::time::Duration;
     let mut last_seq: Option<u16> = None;
     let mut lost: u64 = 0;
     let mut window_packets: u64 = 0;

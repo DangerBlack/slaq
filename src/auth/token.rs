@@ -361,6 +361,8 @@ pub fn extract_from_leveldb(slack_dir: &std::path::Path) -> Result<Vec<TeamEntry
 }
 
 /// Parse team entries from a JSON config string containing localConfig_v2 data.
+// Called by the non-Linux LevelDB reader and the tests.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn extract_teams_from_config(text: &str) -> Option<Vec<TeamEntry>> {
     // Find the localConfig_v2 JSON blob
     let start = text.find(r#""localConfig_v2""#)?;

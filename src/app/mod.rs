@@ -1177,6 +1177,7 @@ pub struct ChannelEntry {
 
 /// A file shared in a conversation.
 #[derive(Debug, Clone, Default)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct FileEntry {
     /// Slack's opaque file id (`F…`), the handle a mod downloads by.
     pub id: String,
@@ -1272,6 +1273,7 @@ pub struct ScheduledMessage {
 /// something. `raw` is the element exactly as Slack sent it, because it is
 /// echoed back verbatim in the dispatch payload.
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct ActionButton {
     pub action_id: String,
     pub block_id: String,
@@ -2419,8 +2421,6 @@ pub fn in_quiet_hours(now: i64, dnd: &crate::api::client::DndInfo) -> bool {
 /// How many messages to keep on screen per channel.
 const WINDOW: u32 = 50;
 
-pub const CHANNEL_ROWS: usize = 18;
-
 /// Bounds for the GUI interface scale (`AppState::ui_scale`). The floor keeps
 /// the window usable; the ceiling is generous for a very high-DPI screen.
 pub const UI_SCALE_MIN: f32 = 0.8;
@@ -2691,7 +2691,7 @@ impl App {
     }
 
     fn build(creds: Credentials, initial_channel: Option<String>, authenticated: bool) -> Self {
-        let mut app = Self::build_with_store(
+        let app = Self::build_with_store(
             creds,
             initial_channel,
             authenticated,

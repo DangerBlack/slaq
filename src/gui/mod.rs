@@ -896,7 +896,7 @@ fn day_divider(ui: &mut egui::Ui, ts: &str) {
     // overflow, so the column width stays put.
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), sz.y), egui::Sense::hover());
-    let stroke = egui::Stroke::new(1.0, pal().border_subtle);
+    let stroke = egui::Stroke::new(1.0_f32, pal().border_subtle);
     let cy = rect.center().y;
     let gap = 8.0;
     let tx = rect.left() + ((rect.width() - sz.x) / 2.0).max(0.0);
@@ -1086,9 +1086,9 @@ fn paint_muted_badge(painter: &egui::Painter, avatar: egui::Rect) {
         c,
         r,
         pal().danger_fill,
-        egui::Stroke::new(1.5, pal().bg_panel),
+        egui::Stroke::new(1.5_f32, pal().bg_panel),
     );
-    let ink = egui::Stroke::new(1.4, pal().on_danger);
+    let ink = egui::Stroke::new(1.4_f32, pal().on_danger);
     // The microphone: a capsule, the cradle under it, the stand.
     let cap =
         egui::Rect::from_center_size(c - egui::vec2(0.0, r * 0.18), egui::vec2(r * 0.5, r * 0.8));
@@ -1913,7 +1913,6 @@ fn display_name(names: &HashMap<String, String>, user: &str) -> String {
 
 /// Tomorrow at 09:00 local, as a Unix timestamp.
 fn tomorrow_morning() -> i64 {
-    use chrono::TimeZone;
     let now = chrono::Local::now();
     (now.date_naive() + chrono::Days::new(1))
         .and_hms_opt(9, 0, 0)
@@ -8748,13 +8747,13 @@ impl Gui {
         let c = rect.center();
         let p = ui.painter();
         // A ring, eight teeth around it and a dot in the middle.
-        p.circle_stroke(c, 6.0, egui::Stroke::new(2.0, col));
+        p.circle_stroke(c, 6.0, egui::Stroke::new(2.0_f32, col));
         for i in 0..8 {
             let a = std::f32::consts::TAU * (i as f32) / 8.0;
             let (s, co) = a.sin_cos();
             let inner = c + egui::vec2(co, s) * 5.0;
             let outer = c + egui::vec2(co, s) * 9.0;
-            p.line_segment([inner, outer], egui::Stroke::new(2.0, col));
+            p.line_segment([inner, outer], egui::Stroke::new(2.0_f32, col));
         }
         p.circle_filled(c, 1.6, col);
         resp.on_hover_text(t!("gui.settings").to_string())

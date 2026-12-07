@@ -53,11 +53,6 @@ pub mod wav;
 // Local media capture: microphone and screen.
 #[allow(unused_imports)]
 pub use audio::AudioManager;
-#[cfg(feature = "vp8")]
-#[allow(unused_imports)]
-pub use video::ScreenShareManager;
-#[allow(unused_imports)]
-pub use video::VideoManager;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CallState {
@@ -82,10 +77,6 @@ impl CallSystem {
             channel_id,
             state: CallState::Idle,
         }
-    }
-
-    pub fn state(&self) -> &CallState {
-        &self.state
     }
 
     /// Calls `rooms.join` and reports the shape of the response, then leaves
@@ -625,29 +616,6 @@ fn frame_name(t: i32) -> String {
         ft::INDEX => "INDEX".into(),
         ft::LEAVE => "LEAVE".into(),
         other => format!("tipo {other}"),
-    }
-}
-
-/// Leaves the room over REST, which does not depend on the signaling
-/// socket.
-///
-/// The errors are benign by definition: if the room is gone, having left is
-/// exactly the intended result.
-async fn leave_room(api: &crate::api::Client, channel: &str, call_id: &str, attendee_id: &str) {
-    if call_id.is_empty() {
-        return;
-    }
-    match api.rooms_leave(channel, call_id, attendee_id, "left").await {
-        Ok(v) if v.get("ok").and_then(|o| o.as_bool()) == Some(true) => {
-            println!("✓ left the room");
-        }
-        Ok(v) => println!(
-            "  room: {}",
-            v.get("error")
-                .and_then(|e| e.as_str())
-                .unwrap_or("risposta inattesa")
-        ),
-        Err(e) => println!("  ⚠ rooms.leave failed: {e:#}"),
     }
 }
 

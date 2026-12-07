@@ -69,6 +69,7 @@ impl Frames {
     }
 
     /// Whether we are waiting for a frame after losing something.
+    #[cfg(test)]
     pub fn recovering(&self) -> bool {
         self.broken
     }
@@ -93,6 +94,7 @@ pub enum Decoder {
     #[cfg(feature = "video")]
     H264(H264Decoder),
     /// Built without the codecs: the window says who is sharing and no more.
+    #[cfg_attr(all(feature = "video", feature = "vp8"), allow(dead_code))]
     None,
 }
 

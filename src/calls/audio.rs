@@ -181,10 +181,6 @@ pub struct AudioManager {
 }
 
 impl AudioManager {
-    pub fn new() -> Self {
-        Self::with_processing(true)
-    }
-
     /// `processing` false turns off echo and noise suppression.
     pub fn with_processing(processing: bool) -> Self {
         AudioManager {
@@ -246,23 +242,6 @@ impl AudioManager {
             host.default_input_device().context("no microphone")
         } else {
             host.default_output_device().context("no speaker")
-        }
-    }
-
-    /// Lists the available devices, so they can be named.
-    pub fn list_devices() {
-        let host = cpal::default_host();
-        println!("{}", t!("cli.audio_mics"));
-        if let Ok(ds) = host.input_devices() {
-            for d in ds {
-                println!("  {}", d.name().unwrap_or_else(|_| "?".into()));
-            }
-        }
-        println!("{}", t!("cli.audio_speakers"));
-        if let Ok(ds) = host.output_devices() {
-            for d in ds {
-                println!("  {}", d.name().unwrap_or_else(|_| "?".into()));
-            }
         }
     }
 
@@ -619,10 +598,6 @@ impl AudioManager {
         stream.play().context("starting the speakers failed")?;
         self._output = Some(stream);
         Ok(tx)
-    }
-
-    pub fn track(&self) -> Option<Arc<TrackLocalStaticSample>> {
-        self.audio_track.clone()
     }
 
     pub async fn toggle_mute(&self) -> bool {

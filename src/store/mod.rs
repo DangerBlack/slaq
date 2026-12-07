@@ -22,6 +22,7 @@ pub struct Store {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct CachedChannel {
     pub id: String,
     pub name: String,
@@ -38,6 +39,7 @@ pub struct CachedChannel {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct CachedMessage {
     pub ts: String,
     pub user: String,
@@ -562,6 +564,7 @@ impl Store {
     }
 
     /// A thread's replies, root included, oldest first.
+    #[cfg(test)]
     pub fn thread_messages(&self, channel_id: &str, thread_ts: &str) -> Result<Vec<CachedMessage>> {
         let mut stmt = self.conn.prepare(
             "SELECT ts, user, text, subtype, thread_ts, reply_count, raw

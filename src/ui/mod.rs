@@ -337,7 +337,6 @@ pub async fn run(app: &mut App) -> Result<()> {
                                 state.view = ViewMode::Thread;
                                 drop(state);
                                 app.open_thread(ch, ts);
-                                state = app.state().write().await;
                             }
                         }
                         KeyCode::Char(c) => state.input.push(c),

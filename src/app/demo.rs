@@ -455,6 +455,7 @@ fn seed_notifications(s: &mut AppState) {
 /// `readme_screenshot` generator in `gui`): a fictional team in launch week,
 /// with emoji, reactions, a thread, a running huddle and a Second Brain note.
 /// [`seed`] stays the review fixture the snapshot tests compare against.
+#[cfg(test)]
 pub fn seed_showcase(s: &mut AppState) {
     // Replace what [`seed`] put in (it runs first, through `App::demo`).
     s.channels = Arc::new(Vec::new());

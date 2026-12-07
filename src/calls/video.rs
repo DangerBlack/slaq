@@ -2,11 +2,9 @@ use anyhow::Result;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::info;
-use webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability;
 use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
 
 #[cfg(feature = "vp8")]
-use anyhow::Context;
 #[cfg(feature = "vp8")]
 use std::time::SystemTime;
 #[cfg(feature = "vp8")]
@@ -25,121 +23,6 @@ pub(crate) const SCREEN_SEND_FPS: u32 = 30;
 /// The bitrate the send descriptor promises (`maxBitrateKbps`), in bits.
 #[cfg(feature = "vp8")]
 const SCREEN_SEND_BITRATE_BPS: u32 = 3_000_000;
-
-pub struct VideoManager {
-    _video_track: Option<Arc<TrackLocalStaticSample>>,
-    _capturing: AtomicBool,
-}
-
-impl VideoManager {
-    pub fn new() -> Self {
-        VideoManager {
-            _video_track: None,
-            _capturing: AtomicBool::new(false),
-        }
-    }
-
-    pub async fn init(&mut self) -> Result<Arc<TrackLocalStaticSample>> {
-        let track = Arc::new(TrackLocalStaticSample::new(
-            RTCRtpCodecCapability {
-                mime_type: "video/VP8".to_string(),
-                ..Default::default()
-            },
-            "slack-video".to_string(),
-            "slack-video-id".to_string(),
-        ));
-        self._video_track = Some(track.clone());
-        self._capturing.store(true, Ordering::SeqCst);
-        info!("Video manager initialized (camera capture not yet implemented)");
-        Ok(track)
-    }
-
-    pub fn track(&self) -> Option<Arc<TrackLocalStaticSample>> {
-        self._video_track.clone()
-    }
-
-    pub fn is_capturing(&self) -> bool {
-        self._capturing.load(Ordering::SeqCst)
-    }
-}
-
-/// Captures the primary monitor, encodes each frame to VP8 and writes the
-/// encoded samples to a WebRTC track.
-///
-/// The encoder is created on the first frame, when the real capture size is
-/// known, and recreated if that size changes. Encoding is mandatory: a VP8
-/// track expects whole VP8 frames, not raw pixels, and writing I420 to it
-/// produces packets the far side cannot decode.
-#[cfg(feature = "vp8")]
-pub struct ScreenShareManager {
-    screen_track: Option<Arc<TrackLocalStaticSample>>,
-    sharing: Arc<AtomicBool>,
-    stop_signal: Option<tokio::sync::oneshot::Sender<()>>,
-}
-
-#[cfg(feature = "vp8")]
-impl ScreenShareManager {
-    pub fn new() -> Self {
-        ScreenShareManager {
-            screen_track: None,
-            sharing: Arc::new(AtomicBool::new(false)),
-            stop_signal: None,
-        }
-    }
-
-    pub async fn init(&mut self) -> Result<Arc<TrackLocalStaticSample>> {
-        let track = Arc::new(TrackLocalStaticSample::new(
-            RTCRtpCodecCapability {
-                mime_type: "video/VP8".to_string(),
-                ..Default::default()
-            },
-            "slack-screen".to_string(),
-            "slack-screen-id".to_string(),
-        ));
-        self.screen_track = Some(track.clone());
-        self.sharing.store(false, Ordering::SeqCst);
-
-        Ok(track)
-    }
-
-    pub fn start_capture(&mut self) -> Result<()> {
-        let track = self
-            .screen_track
-            .clone()
-            .context("init() must be called before start_capture()")?;
-        let sharing = self.sharing.clone();
-        sharing.store(true, Ordering::SeqCst);
-
-        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-        self.stop_signal = Some(stop_tx);
-        // This track lives on the main session, whose transport is already
-        // connected when the share starts: there is nothing to wait for.
-        spawn_capture(
-            track,
-            sharing,
-            Arc::new(AtomicBool::new(true)),
-            None,
-            stop_rx,
-        );
-
-        Ok(())
-    }
-
-    pub fn stop_capture(&mut self) {
-        self.sharing.store(false, Ordering::SeqCst);
-        if let Some(tx) = self.stop_signal.take() {
-            let _ = tx.send(());
-        }
-    }
-
-    pub fn track(&self) -> Option<Arc<TrackLocalStaticSample>> {
-        self.screen_track.clone()
-    }
-
-    pub fn is_sharing(&self) -> bool {
-        self.sharing.load(Ordering::SeqCst)
-    }
-}
 
 /// The capture-and-encode loop, shared by screen sharing and content publish.
 ///

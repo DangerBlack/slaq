@@ -4,6 +4,7 @@ use serde::Deserialize;
 ///
 /// All events have at minimum a `type` field. Many have a `subtype`.
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct WsEvent {
     #[serde(rename = "type")]
     pub event_type: String,
@@ -59,27 +60,10 @@ pub struct WsEvent {
 
 /// WebSocket error structure.
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct WsError {
     pub code: Option<i64>,
     pub msg: Option<String>,
-}
-
-impl WsEvent {
-    pub fn is_message(&self) -> bool {
-        self.event_type == "message"
-    }
-
-    pub fn is_call(&self) -> bool {
-        self.event_type.starts_with("call_") || self.event_type == "channel_calls"
-    }
-
-    pub fn is_presence(&self) -> bool {
-        self.event_type == "presence_change"
-    }
-
-    pub fn is_hello(&self) -> bool {
-        self.event_type == "hello"
-    }
 }
 
 /// An event alongside its original JSON.

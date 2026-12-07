@@ -19,6 +19,7 @@ static ENABLED: AtomicBool = AtomicBool::new(true);
 /// Every field is optional on purpose: it is an undocumented internal event,
 /// and a missing field must not stop the notification from being shown.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct DesktopNotification {
     /// Usually the name of the workspace.
     #[serde(default)]
