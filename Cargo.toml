@@ -1,6 +1,6 @@
 [package]
 name = "slaq"
-version = "0.11.12"
+version = "0.11.13"
 edition = "2024"
 description = "A lightweight native client for Slack, with huddles"
 authors = ["Daniele Baschieri"]
@@ -21,7 +21,7 @@ gui = ["dep:eframe", "dep:egui", "dep:rfd", "dep:arboard", "video"]
 video = ["dep:rav1d", "dep:openh264"]
 # VP8, through libvpx: the codec our screen-share send uses, so it is on by
 # default. Building libvpx from source costs ~15 minutes the first time.
-vp8 = ["dep:shiguredo_libvpx"]
+vp8 = ["dep:shiguredo_libvpx", "dep:xcap"]
 # The mod host: loads and runs WASM components (see docs/mods/). Optional, so
 # the default build is unaffected until the host is ready.
 mods = ["dep:wasmtime", "dep:zip"]
@@ -73,10 +73,14 @@ rav1d = { version = "1.1", optional = true }
 # is half of every technical conversation.
 arboard = { version = "3", default-features = false, features = ["image-data"], optional = true }
 opus = "0.3"
-screenshots = "0.6"
+# Listing and capturing monitors (the share picker and the capture fallback),
+# on X11 and, through the desktop portal and PipeWire, on Wayland. On Linux it
+# needs libpipewire-0.3 (and libclang to build). Behind `vp8`, the only
+# feature that shares a screen.
+xcap = { version = "0.9", optional = true }
 image = "0.25"
 # MIT-SHM screen capture prototype. `xcb` is already pulled in by
-# `screenshots`; here it is a direct dependency with the `shm` extension
+# `xcap`; here it is a direct dependency with the `shm` extension
 # enabled, so the capture can write pixels straight into a shared segment
 # instead of shipping them over the X socket. `libc` is only used for
 # `shmget`/`shmat`/`shmdt`. Both are behind the same `vp8` gate as the
@@ -146,9 +150,3 @@ opt-level = 0
 # rebuilding every dependency.
 [profile.dev.package.slaq]
 opt-level = 2
-
-# screenshots 0.6 stopped compiling on Rust 1.100: two `method_call` sites
-# left the reply type to the never-type fallback, which changed. The vendored
-# copy only annotates them as `()`; drop it when moving to a fixed release.
-[patch.crates-io]
-screenshots = { path = "vendor/screenshots" }

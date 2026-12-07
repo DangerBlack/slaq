@@ -22,7 +22,7 @@ Built into `ffmpeg`-less: no extra multimedia package.
 sudo apt update
 sudo apt install -y \
   libxcb1 libxau6 libxdmcp6 libbsd0 libmd0 \
-  libgl1 libegl1 \
+  libgl1 libegl1 libgbm1 \
   libssl3t64 libasound2t64
 ```
 On older versions the names are `libssl3` and `libasound2`.
@@ -31,7 +31,7 @@ On older versions the names are `libssl3` and `libasound2`.
 ```bash
 sudo dnf install -y \
   libxcb libXau libXdmcp libbsd libmd \
-  mesa-libGL mesa-libEGL \
+  mesa-libGL mesa-libEGL mesa-libgbm \
   openssl-libs alsa-lib
 ```
 
@@ -71,10 +71,12 @@ sudo pacman -S chromium
 # Rust
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
-# C compiler and pkg-config (libvpx is built from source)
-sudo apt install -y build-essential pkg-config   # Debian/Ubuntu/Mint
-# Fedora: sudo dnf groupinstall -y "Development Tools"
-# Arch:   sudo pacman -S --needed base-devel
+# C compiler and pkg-config (libvpx is built from source), plus the headers
+# screen capture builds against (xcap: PipeWire for Wayland, GBM, libclang)
+sudo apt install -y build-essential pkg-config \
+  libpipewire-0.3-dev libspa-0.2-dev libclang-dev libgbm-dev   # Debian/Ubuntu/Mint
+# Fedora: sudo dnf groupinstall -y "Development Tools" && sudo dnf install -y pipewire-devel clang-devel mesa-libgbm-devel
+# Arch:   sudo pacman -S --needed base-devel pipewire clang mesa
 ```
 
 ### Build

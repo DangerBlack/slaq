@@ -48,6 +48,7 @@ jobs:
           sudo apt-get install -y \
             libxcb1-dev libx11-dev libgl1-mesa-dev libegl1-mesa-dev \
             libssl-dev libasound2-dev libopus-dev nasm cmake pkg-config build-essential \
+            libpipewire-0.3-dev libspa-0.2-dev libclang-dev libgbm-dev \
             mesa-vulkan-drivers libvulkan1
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked --all-targets
@@ -76,7 +77,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libxcb1-dev libx11-dev libgl1-mesa-dev libegl1-mesa-dev \
-            libssl-dev libasound2-dev libopus-dev nasm cmake pkg-config build-essential
+            libssl-dev libasound2-dev libopus-dev nasm cmake pkg-config build-essential \
+            libpipewire-0.3-dev libspa-0.2-dev libclang-dev libgbm-dev
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       # Deny lints that signal a bug; style/pedantic lints stay warnings. An
