@@ -9,6 +9,8 @@ besides Google Fonts.
 | `favicon.svg` | The mark, in the design system's colours. |
 | `screenshot.webp` | `docs/screenshot.png` at 1440 px, as WebP. Regenerate it when that changes. |
 
+The 89% in the headline is (1000 − 113) / 1000 from the README figures; change both together.
+
 Colours come from `design-system/slaq/MASTER.md`. The demo in the page is HTML
 with made-up people, not the app: keep its names in step with the demo data
 used for `docs/screenshot.png`.
