@@ -8,6 +8,12 @@ besides Google Fonts.
 | `index.html` | The whole page: markup, styles and scripts. |
 | `favicon.svg` | The mark, in the design system's colours. |
 | `screenshot.webp` | `docs/screenshot.png` at 1440 px, as WebP. Regenerate it when that changes. |
+| `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` | `favicon.svg` rendered at those sizes, for phones and `site.webmanifest`. |
+| `og.png` | The 1200×630 link preview (Slack, X, Telegram…). It repeats the headline: redo it when that changes. |
+| `site.webmanifest` | Name, colours and icons for "add to home screen". |
+
+The absolute URLs in the `<head>` (`canonical`, `og:url`, `og:image`) assume
+`https://slaq.512b.it/`: change them if the page moves.
 
 The 89% in the headline is (1000 − 113) / 1000 from the README figures; change both together.
 
