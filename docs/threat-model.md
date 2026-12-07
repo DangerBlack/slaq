@@ -141,8 +141,10 @@ A mod is a WebAssembly component. What constrains it, and where:
   a `.zip` from a URL or a file: entry paths are resolved so nothing can be
   written outside the package folder, the downloaded and unpacked sizes are
   capped, and the package is validated with the same loader the app uses. The
-  transport is the only trust in a URL install — there is no signature or
-  checksum — and `--grant` is the user's explicit consent (without it the
+  transport is the main trust in a URL install, so it must be `https`, redirects
+  included (plain `http://` is refused). `--sha256 <hex>` pins the exact archive,
+  e.g. against the `.sha256` published next to a release asset. Packages are not
+  signed. `--grant` is the user's explicit consent (without it the
   capabilities, including the egress hosts, are only printed). Secrets stay
   bound to the exact package fingerprint, so a replacement under the same id
   does not receive an older version's secrets.

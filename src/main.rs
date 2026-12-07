@@ -465,7 +465,7 @@ enum ModsAction {
     /// Install a mod from a `.zip` (a path or an http(s) URL); with `--grant`
     /// it also grants what the manifest asks for, in one command
     Install {
-        /// The mod archive: a local `.zip`, or an http(s) URL to one
+        /// The mod archive: a local `.zip`, or an https URL to one
         source: String,
         /// Also grant every capability the manifest asks for (the consent)
         #[arg(long)]
@@ -473,6 +473,10 @@ enum ModsAction {
         /// Replace an already installed mod with the same id
         #[arg(long)]
         force: bool,
+        /// Refuse the archive unless its SHA-256 is this (hex), e.g. the
+        /// `.sha256` published next to a release asset
+        #[arg(long, value_name = "HEX")]
+        sha256: Option<String>,
     },
     /// List installed mods with their requested and granted capabilities
     List,
@@ -765,17 +769,24 @@ fn grant_capabilities(id: &str, caps: &[mods::capability::Capability]) -> anyhow
     Ok(())
 }
 
-/// The bytes of a mod archive: a local `.zip`, or an http(s) URL to one.
+/// The bytes of a mod archive: a local `.zip`, or an https URL to one.
+///
+/// Plain `http://` is refused, redirects included (#19): with no signature on
+/// packages, the transport is a URL install's only trust (threat model, T8).
 #[cfg(feature = "mods")]
 async fn fetch_package(source: &str) -> anyhow::Result<Vec<u8>> {
     let lower = source.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
+    if lower.starts_with("http://") {
+        anyhow::bail!("refusing plain http: use an https URL (or download the .zip and install the file)");
+    }
+    if lower.starts_with("https://") {
         let max = mods::install::MAX_DOWNLOAD;
         // `no_gzip`: a decoded body arrives without a `Content-Length`, and the
         // cap has to see the bytes that actually come in. The timeout bounds a
         // server that drips.
         let client = reqwest::Client::builder()
             .no_gzip()
+            .https_only(true)
             .timeout(std::time::Duration::from_secs(120))
             .user_agent(USER_AGENT)
             .build()
@@ -819,6 +830,29 @@ async fn fetch_package(source: &str) -> anyhow::Result<Vec<u8>> {
         )
         .with_context(|| format!("cannot read {source}"))
     }
+}
+
+/// Checks an archive against the SHA-256 the user gave (`--sha256`). The hex
+/// may be upper or lower case, and may be a whole `sha256sum` line.
+#[cfg(feature = "mods")]
+fn check_sha256(bytes: &[u8], expected: &str) -> anyhow::Result<()> {
+    use sha2::Digest as _;
+    let want = expected
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if want.len() != 64 || !want.bytes().all(|b| b.is_ascii_hexdigit()) {
+        anyhow::bail!("--sha256 expects 64 hex digits");
+    }
+    let got: String = sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if got != want {
+        anyhow::bail!("the archive's SHA-256 is {got}, not {want}: refusing to install it");
+    }
+    Ok(())
 }
 
 /// `slaq mods keep-secrets|forget-secrets`: the secrets saved for an earlier
@@ -1739,8 +1773,12 @@ async fn main() -> Result<()> {
                 source,
                 grant,
                 force,
+                sha256,
             } => {
                 let bytes = fetch_package(&source).await?;
+                if let Some(expected) = sha256.as_deref() {
+                    check_sha256(&bytes, expected)?;
+                }
                 let installed = mods::install::from_zip(&bytes, &mods::default_dir()?, force)?;
                 println!(
                     "installed {} {} ({})",
@@ -2149,6 +2187,29 @@ fn humanize_age(secs: i64) -> String {
 /// input — they do not pin down what the output should be.
 #[cfg(test)]
 mod robustness {
+
+    #[cfg(feature = "mods")]
+    #[test]
+    fn sha256_check_accepts_the_right_digest_only() {
+        // sha256("abc")
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(super::check_sha256(b"abc", abc).is_ok());
+        assert!(super::check_sha256(b"abc", &abc.to_uppercase()).is_ok());
+        assert!(super::check_sha256(b"abc", &format!("{abc}  mod.zip")).is_ok());
+        assert!(super::check_sha256(b"abd", abc).is_err());
+        assert!(super::check_sha256(b"abc", "abc").is_err());
+        assert!(super::check_sha256(b"abc", "").is_err());
+    }
+
+    #[cfg(feature = "mods")]
+    #[tokio::test]
+    async fn plain_http_installs_are_refused() {
+        let e = super::fetch_package("http://example.com/mod.zip").await.unwrap_err();
+        assert!(format!("{e:#}").contains("https"), "{e:#}");
+        let e = super::fetch_package("HTTP://example.com/mod.zip").await.unwrap_err();
+        assert!(format!("{e:#}").contains("https"), "{e:#}");
+    }
+
     use super::*;
     use proptest::prelude::*;
 
