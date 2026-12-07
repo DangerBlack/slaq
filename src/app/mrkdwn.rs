@@ -408,8 +408,7 @@ fn parse_angle(inner: &str) -> Span {
         if let Some(id) = body.strip_prefix("subteam^") {
             return Span::Group {
                 id: id.to_string(),
-                label: (!label.is_empty())
-                    .then(|| label.trim_start_matches('@').to_string()),
+                label: (!label.is_empty()).then(|| label.trim_start_matches('@').to_string()),
             };
         }
         if !label.is_empty() {

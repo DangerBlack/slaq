@@ -148,7 +148,9 @@ fn load_from_keychain(workspace: &str) -> Result<Credentials> {
         |key, value| {
             if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, key) {
                 if let Err(err) = e.set_password(value) {
-                    tracing::warn!("could not migrate the xoxd cookie to its workspace entry: {err}");
+                    tracing::warn!(
+                        "could not migrate the xoxd cookie to its workspace entry: {err}"
+                    );
                 }
             }
         },
@@ -445,8 +447,14 @@ mod tests {
         let set = |k: &str, v: &str| {
             store.borrow_mut().insert(k.to_string(), v.to_string());
         };
-        assert_eq!(super::resolve_xoxd("a.slack.com", get, set).as_deref(), Some("dA"));
-        assert_eq!(super::resolve_xoxd("b.slack.com", get, set).as_deref(), Some("dB"));
+        assert_eq!(
+            super::resolve_xoxd("a.slack.com", get, set).as_deref(),
+            Some("dA")
+        );
+        assert_eq!(
+            super::resolve_xoxd("b.slack.com", get, set).as_deref(),
+            Some("dB")
+        );
     }
 
     #[test]
@@ -458,18 +466,26 @@ mod tests {
         let set = |k: &str, v: &str| {
             store.borrow_mut().insert(k.to_string(), v.to_string());
         };
-        assert_eq!(super::resolve_xoxd("a.slack.com", get, set).as_deref(), Some("dOld"));
-        assert_eq!(store.borrow().get("xoxd:a.slack.com").map(String::as_str), Some("dOld"));
+        assert_eq!(
+            super::resolve_xoxd("a.slack.com", get, set).as_deref(),
+            Some("dOld")
+        );
+        assert_eq!(
+            store.borrow().get("xoxd:a.slack.com").map(String::as_str),
+            Some("dOld")
+        );
         // Still there for a workspace not opened yet.
         assert_eq!(store.borrow().get("xoxd").map(String::as_str), Some("dOld"));
         // Nothing at all: no cookie.
         let empty = RefCell::new(HashMap::<String, String>::new());
-        assert!(super::resolve_xoxd(
-            "c.slack.com",
-            |k: &str| empty.borrow().get(k).cloned(),
-            |_: &str, _: &str| {}
-        )
-        .is_none());
+        assert!(
+            super::resolve_xoxd(
+                "c.slack.com",
+                |k: &str| empty.borrow().get(k).cloned(),
+                |_: &str, _: &str| {}
+            )
+            .is_none()
+        );
     }
 
     #[test]

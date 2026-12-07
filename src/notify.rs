@@ -117,7 +117,10 @@ pub fn from_message(raw: &serde_json::Value, ctx: &Context) -> Option<DesktopNot
         title: Some(t!("notify.app_name").to_string()),
         subtitle: Some(ctx.channel_name.to_string()),
         content: Some(body),
-        channel: raw.get("channel").and_then(|v| v.as_str()).map(str::to_string),
+        channel: raw
+            .get("channel")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
         msg: raw.get("ts").and_then(|v| v.as_str()).map(str::to_string),
         ssb_filename: None,
     })
@@ -203,7 +206,9 @@ mod tests {
         use std::sync::OnceLock;
         static N: OnceLock<std::collections::HashMap<String, String>> = OnceLock::new();
         N.get_or_init(|| {
-            [("U_ME".to_string(), "Daniele".to_string())].into_iter().collect()
+            [("U_ME".to_string(), "Daniele".to_string())]
+                .into_iter()
+                .collect()
         })
     }
 
@@ -250,14 +255,21 @@ mod tests {
 
     #[test]
     fn a_dm_always_notifies() {
-        let c = Context { is_dm: true, channel_name: "giulio", ..ctx() };
+        let c = Context {
+            is_dm: true,
+            channel_name: "giulio",
+            ..ctx()
+        };
         assert!(from_message(&msg("ci sei?"), &c).is_some());
     }
 
     #[test]
     fn broadcasts_notify() {
         for b in ["<!here>", "<!channel>", "<!everyone>"] {
-            assert!(from_message(&msg(&format!("{b} riunione")), &ctx()).is_some(), "{b}");
+            assert!(
+                from_message(&msg(&format!("{b} riunione")), &ctx()).is_some(),
+                "{b}"
+            );
         }
     }
 
@@ -288,13 +300,20 @@ mod tests {
     fn bot_messages_in_a_dm_still_notify() {
         let mut m = msg("build failed");
         m["subtype"] = json!("bot_message");
-        let c = Context { is_dm: true, ..ctx() };
+        let c = Context {
+            is_dm: true,
+            ..ctx()
+        };
         assert!(from_message(&m, &c).is_some());
     }
 
     #[test]
     fn the_markup_is_stripped_from_the_body() {
-        let n = from_message(&msg("<@U_ME> guarda *questo* <https://x.test|link>"), &ctx()).unwrap();
+        let n = from_message(
+            &msg("<@U_ME> guarda *questo* <https://x.test|link>"),
+            &ctx(),
+        )
+        .unwrap();
         assert!(n.body().contains("guarda questo link"), "{}", n.body());
     }
 

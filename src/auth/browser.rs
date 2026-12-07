@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use crate::auth::store_credentials;
 
@@ -325,7 +325,10 @@ async fn eval_string(cdp: &mut CdpClient, expression: &str) -> Result<String> {
             json!({ "expression": expression, "returnByValue": true, "awaitPromise": false }),
         )
         .await?;
-    Ok(result["result"]["value"].as_str().unwrap_or_default().to_string())
+    Ok(result["result"]["value"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string())
 }
 
 async fn wait_for_port(profile: &Path) -> Result<(u16, String)> {
@@ -334,7 +337,10 @@ async fn wait_for_port(profile: &Path) -> Result<(u16, String)> {
     while Instant::now() < deadline {
         if let Ok(contents) = std::fs::read_to_string(&file) {
             let mut lines = contents.lines();
-            if let Some(port) = lines.next().and_then(|line| line.trim().parse::<u16>().ok()) {
+            if let Some(port) = lines
+                .next()
+                .and_then(|line| line.trim().parse::<u16>().ok())
+            {
                 let ws_path = lines.next().map(str::trim).unwrap_or("").to_string();
                 return Ok((port, ws_path));
             }
@@ -351,11 +357,8 @@ async fn graceful_close(port: u16, browser_path: &str) {
         format!("ws://127.0.0.1:{port}{browser_path}")
     };
     if let Ok(mut cdp) = CdpClient::connect(&url, false).await {
-        let _ = tokio::time::timeout(
-            Duration::from_secs(3),
-            cdp.call("Browser.close", json!({})),
-        )
-        .await;
+        let _ = tokio::time::timeout(Duration::from_secs(3), cdp.call("Browser.close", json!({})))
+            .await;
     }
 }
 
@@ -522,8 +525,7 @@ fn profile_dir() -> Result<PathBuf> {
     let base = match std::env::var_os("XDG_DATA_HOME") {
         Some(value) if !value.is_empty() => PathBuf::from(value),
         _ => {
-            let home =
-                std::env::var_os("HOME").context("neither XDG_DATA_HOME nor HOME is set")?;
+            let home = std::env::var_os("HOME").context("neither XDG_DATA_HOME nor HOME is set")?;
             PathBuf::from(home).join(".local").join("share")
         }
     };
@@ -694,12 +696,18 @@ fn find_browser() -> Result<PathBuf> {
         if selected.is_some() {
             anyhow!("SLAQ_BROWSER does not name an available browser executable")
         } else {
-            anyhow!("no supported browser found in PATH (tried {})", BROWSER_CANDIDATES.join(", "))
+            anyhow!(
+                "no supported browser found in PATH (tried {})",
+                BROWSER_CANDIDATES.join(", ")
+            )
         }
     })
 }
 
-fn find_browser_in(selected: Option<&std::ffi::OsStr>, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+fn find_browser_in(
+    selected: Option<&std::ffi::OsStr>,
+    path: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let executable = |p: &Path| {
         std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -709,12 +717,16 @@ fn find_browser_in(selected: Option<&std::ffi::OsStr>, path: Option<&std::ffi::O
         if name.is_absolute() || name.components().count() > 1 {
             return executable(name).then(|| name.to_path_buf());
         }
-        return std::env::split_paths(path?).map(|dir| dir.join(name)).find(|p| executable(p));
+        return std::env::split_paths(path?)
+            .map(|dir| dir.join(name))
+            .find(|p| executable(p));
     }
     for dir in std::env::split_paths(path?) {
         for name in BROWSER_CANDIDATES {
             let candidate = dir.join(name);
-            if executable(&candidate) { return Some(candidate); }
+            if executable(&candidate) {
+                return Some(candidate);
+            }
         }
     }
     None
@@ -761,20 +773,27 @@ mod tests {
 
     #[test]
     fn page_choice_follows_the_login_into_the_app() {
-        let t = |url: &str, ws: &str| json!({"type": "page", "url": url, "webSocketDebuggerUrl": ws});
+        let t =
+            |url: &str, ws: &str| json!({"type": "page", "url": url, "webSocketDebuggerUrl": ws});
         // The `get-started` window is still open, but the login went on in
         // another one: the page inside the app wins.
         let targets = json!([
             t("https://slack.com/get-started", "ws://old"),
             t("https://app.slack.com/client/T1/C1", "ws://app"),
         ]);
-        assert_eq!(pick_page_ws(&targets, Some("acme-1.slack.com")).as_deref(), Some("ws://app"));
+        assert_eq!(
+            pick_page_ws(&targets, Some("acme-1.slack.com")).as_deref(),
+            Some("ws://app")
+        );
         // Before the app: the workspace's own address beats Slack's marketing pages.
         let targets = json!([
             t("https://slack.com/intl/it-it/", "ws://home"),
             t("https://acme-1.slack.com/sign_in_with_password", "ws://ws"),
         ]);
-        assert_eq!(pick_page_ws(&targets, Some("acme-1.slack.com")).as_deref(), Some("ws://ws"));
+        assert_eq!(
+            pick_page_ws(&targets, Some("acme-1.slack.com")).as_deref(),
+            Some("ws://ws")
+        );
         // Nothing better: any Slack page, as before.
         assert_eq!(pick_page_ws(&targets, None).as_deref(), Some("ws://home"));
     }
@@ -791,9 +810,15 @@ mod tests {
         std::fs::set_permissions(&edge, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = dir.path().as_os_str();
         assert_eq!(find_browser_in(None, Some(path)), Some(chrome));
-        assert_eq!(find_browser_in(Some(std::ffi::OsStr::new("microsoft-edge")), Some(path)), Some(edge.clone()));
+        assert_eq!(
+            find_browser_in(Some(std::ffi::OsStr::new("microsoft-edge")), Some(path)),
+            Some(edge.clone())
+        );
         assert_eq!(find_browser_in(Some(edge.as_os_str()), None), Some(edge));
-        assert_eq!(find_browser_in(Some(std::ffi::OsStr::new("missing")), Some(path)), None);
+        assert_eq!(
+            find_browser_in(Some(std::ffi::OsStr::new("missing")), Some(path)),
+            None
+        );
     }
 
     #[test]

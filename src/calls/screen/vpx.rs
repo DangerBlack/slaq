@@ -82,7 +82,11 @@ fn i420_to_rgba(img: &vpx::DecodedFrame<'_>) -> Picture {
         }
     }
 
-    Picture { width: w as u32, height: h as u32, rgba }
+    Picture {
+        width: w as u32,
+        height: h as u32,
+        rgba,
+    }
 }
 
 fn clamp(v: f32) -> u8 {
@@ -110,8 +114,14 @@ mod drain {
         let mut frames = Vec::new();
         for i in 0..count {
             enc.encode(
-                &vpx::ImageData::I420 { y: &y, u: &uv, v: &uv },
-                &vpx::EncodeOptions { force_keyframe: i == 0 },
+                &vpx::ImageData::I420 {
+                    y: &y,
+                    u: &uv,
+                    v: &uv,
+                },
+                &vpx::EncodeOptions {
+                    force_keyframe: i == 0,
+                },
             )
             .expect("encode");
             while let Some(f) = enc.next_frame() {

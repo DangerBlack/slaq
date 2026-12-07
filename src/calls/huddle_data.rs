@@ -99,13 +99,17 @@ pub fn parse(topic: &str, data: &[u8], sender_external: Option<&str>) -> Option<
             if let Some(set) = msg.set {
                 let user = set.user.filter(|u| !u.is_empty())?;
                 let raised = set.entries.iter().any(|e| {
-                    e.key.as_deref() == Some(STICKY_EMOJI) && e.value.as_deref() == Some(RAISED_HAND)
+                    e.key.as_deref() == Some(STICKY_EMOJI)
+                        && e.value.as_deref() == Some(RAISED_HAND)
                 });
                 return Some(Incoming::Hand { user, raised });
             }
             // Gone from the room: whatever they had up comes down.
             let user = msg.gone?.user.filter(|u| !u.is_empty())?;
-            Some(Incoming::Hand { user, raised: false })
+            Some(Incoming::Hand {
+                user,
+                raised: false,
+            })
         }
         _ => None,
     }
@@ -114,7 +118,10 @@ pub fn parse(topic: &str, data: &[u8], sender_external: Option<&str>) -> Option<
 /// The payload of our own reaction.
 pub fn reaction(emoji: &str, attendee: &str) -> Vec<u8> {
     ReactionMsg {
-        emoji: Some(EmojiName { name: Some(emoji.to_string()), kind: Some(KIND_REACTION) }),
+        emoji: Some(EmojiName {
+            name: Some(emoji.to_string()),
+            kind: Some(KIND_REACTION),
+        }),
         attendee: Some(attendee.to_string()),
     }
     .encode_to_vec()
@@ -148,7 +155,10 @@ mod tests {
     use super::*;
 
     fn hex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     const SENDER: &str = "T0CPT6RJJUB-R0CQU1B3DB2-U0CQTQCGJGY";
@@ -156,15 +166,25 @@ mod tests {
     /// The exact bytes the official client sent (capture of 2026-12-06).
     #[test]
     fn reads_captured_reactions() {
-        let thumbs = hex("0a060a022b311002222430393662653734342d633137632d343430302d653632322d343861323238366166643532");
+        let thumbs = hex(
+            "0a060a022b311002222430393662653734342d633137632d343430302d653632322d343861323238366166643532",
+        );
         assert_eq!(
             parse(TOPIC_REACTION, &thumbs, Some(SENDER)),
-            Some(Incoming::Reaction { user: "U0CQTQCGJGY".into(), emoji: "+1".into() })
+            Some(Incoming::Reaction {
+                user: "U0CQTQCGJGY".into(),
+                emoji: "+1".into()
+            })
         );
-        let heart = hex("0a090a0568656172741002222430393662653734342d633137632d343430302d653632322d343861323238366166643532");
+        let heart = hex(
+            "0a090a0568656172741002222430393662653734342d633137632d343430302d653632322d343861323238366166643532",
+        );
         assert_eq!(
             parse(TOPIC_REACTION, &heart, Some(SENDER)),
-            Some(Incoming::Reaction { user: "U0CQTQCGJGY".into(), emoji: "heart".into() })
+            Some(Incoming::Reaction {
+                user: "U0CQTQCGJGY".into(),
+                emoji: "heart".into()
+            })
         );
         // Without a readable sender we cannot say whose it is: dropped.
         assert_eq!(parse(TOPIC_REACTION, &heart, None), None);
@@ -172,20 +192,31 @@ mod tests {
 
     #[test]
     fn reads_captured_hand_up_down_and_leave() {
-        let up = hex("5a3d0a0b5230435155314233444232120b55304351545143474a47591a210a0b737469636b79456d6f6a69120b7261697365645f68616e6418effa85e8a434");
+        let up = hex(
+            "5a3d0a0b5230435155314233444232120b55304351545143474a47591a210a0b737469636b79456d6f6a69120b7261697365645f68616e6418effa85e8a434",
+        );
         assert_eq!(
             parse(TOPIC_AWARENESS, &up, Some(SENDER)),
-            Some(Incoming::Hand { user: "U0CQTQCGJGY".into(), raised: true })
+            Some(Incoming::Hand {
+                user: "U0CQTQCGJGY".into(),
+                raised: true
+            })
         );
         let down = hex("5a1a0a0b5230435155314233444232120b55304351545143474a4759");
         assert_eq!(
             parse(TOPIC_AWARENESS, &down, Some(SENDER)),
-            Some(Incoming::Hand { user: "U0CQTQCGJGY".into(), raised: false })
+            Some(Incoming::Hand {
+                user: "U0CQTQCGJGY".into(),
+                raised: false
+            })
         );
         let gone = hex("6a1a0a0b5230435155314233444232120b55304351545143474a4759");
         assert_eq!(
             parse(TOPIC_AWARENESS, &gone, Some(SENDER)),
-            Some(Incoming::Hand { user: "U0CQTQCGJGY".into(), raised: false })
+            Some(Incoming::Hand {
+                user: "U0CQTQCGJGY".into(),
+                raised: false
+            })
         );
     }
 
@@ -195,11 +226,15 @@ mod tests {
     fn our_payloads_match_the_official_client() {
         assert_eq!(
             reaction("+1", "096be744-c17c-4400-e622-48a2286afd52"),
-            hex("0a060a022b311002222430393662653734342d633137632d343430302d653632322d343861323238366166643532")
+            hex(
+                "0a060a022b311002222430393662653734342d633137632d343430302d653632322d343861323238366166643532"
+            )
         );
         assert_eq!(
             hand("R0CQU1B3DB2", "U0CQTQCGJGY", true, 1_796_588_273_007),
-            hex("5a3d0a0b5230435155314233444232120b55304351545143474a47591a210a0b737469636b79456d6f6a69120b7261697365645f68616e6418effa85e8a434")
+            hex(
+                "5a3d0a0b5230435155314233444232120b55304351545143474a47591a210a0b737469636b79456d6f6a69120b7261697365645f68616e6418effa85e8a434"
+            )
         );
         assert_eq!(
             hand("R0CQU1B3DB2", "U0CQTQCGJGY", false, 0),

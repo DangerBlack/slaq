@@ -114,7 +114,13 @@ impl ScreenShareManager {
         self.stop_signal = Some(stop_tx);
         // This track lives on the main session, whose transport is already
         // connected when the share starts: there is nothing to wait for.
-        spawn_capture(track, sharing, Arc::new(AtomicBool::new(true)), None, stop_rx);
+        spawn_capture(
+            track,
+            sharing,
+            Arc::new(AtomicBool::new(true)),
+            None,
+            stop_rx,
+        );
 
         Ok(())
     }
@@ -268,7 +274,9 @@ pub(crate) fn spawn_capture(
                     }
                 }
             }
-            let Some(enc) = encoder.as_mut() else { continue };
+            let Some(enc) = encoder.as_mut() else {
+                continue;
+            };
 
             let (y, u, v) = split_planes(&i420, w as usize, h as usize);
             let options = shiguredo_libvpx::EncodeOptions { force_keyframe };
@@ -509,15 +517,21 @@ mod encoder_roundtrip {
         let y = vec![16u8; (w * h) as usize];
         let uv = vec![128u8; ((w / 2) * (h / 2)) as usize];
         enc.encode(
-            &shiguredo_libvpx::ImageData::I420 { y: &y, u: &uv, v: &uv },
-            &shiguredo_libvpx::EncodeOptions { force_keyframe: true },
+            &shiguredo_libvpx::ImageData::I420 {
+                y: &y,
+                u: &uv,
+                v: &uv,
+            },
+            &shiguredo_libvpx::EncodeOptions {
+                force_keyframe: true,
+            },
         )
         .expect("encode");
         let frame = enc.next_frame().expect("frame").data().to_vec();
         assert!(!frame.is_empty(), "empty frame");
-        let mut dec = shiguredo_libvpx::Decoder::new(
-            shiguredo_libvpx::DecoderConfig::new(shiguredo_libvpx::DecoderCodec::Vp8),
-        )
+        let mut dec = shiguredo_libvpx::Decoder::new(shiguredo_libvpx::DecoderConfig::new(
+            shiguredo_libvpx::DecoderCodec::Vp8,
+        ))
         .expect("decoder");
         dec.decode(&frame).expect("decode");
     }
@@ -767,16 +781,27 @@ mod i420_conversion {
         let uv: Vec<u8> = (0..((w / 2) * (h / 2)) as usize)
             .map(|i| (i.wrapping_mul(40_503) >> 7) as u8)
             .collect();
-        let frame = shiguredo_libvpx::ImageData::I420 { y: &y, u: &uv, v: &uv };
-        enc.encode(&frame, &shiguredo_libvpx::EncodeOptions { force_keyframe: true })
-            .expect("encode");
+        let frame = shiguredo_libvpx::ImageData::I420 {
+            y: &y,
+            u: &uv,
+            v: &uv,
+        };
+        enc.encode(
+            &frame,
+            &shiguredo_libvpx::EncodeOptions {
+                force_keyframe: true,
+            },
+        )
+        .expect("encode");
         while enc.next_frame().is_some() {}
         let n = 60u32;
         let start = std::time::Instant::now();
         for i in 1..=n {
             enc.encode(
                 &frame,
-                &shiguredo_libvpx::EncodeOptions { force_keyframe: i % 30 == 0 },
+                &shiguredo_libvpx::EncodeOptions {
+                    force_keyframe: i % 30 == 0,
+                },
             )
             .expect("encode");
             while enc.next_frame().is_some() {}

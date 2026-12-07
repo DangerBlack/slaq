@@ -24,27 +24,30 @@ use anyhow::{Context, Result};
 /// Honest on purpose: an unofficial client shows up in the workspace audit log
 /// anyway, and passing ourselves off as Slack Desktop would turn an explainable
 /// line into a compromised-credentials alert.
-pub const USER_AGENT: &str =
-    concat!("slaq/", env!("CARGO_PKG_VERSION"), " (personal TUI/GUI client)");
+pub const USER_AGENT: &str = concat!(
+    "slaq/",
+    env!("CARGO_PKG_VERSION"),
+    " (personal TUI/GUI client)"
+);
 use clap::{Parser, Subcommand};
 
-mod auth;
 mod api;
 mod app;
+mod auth;
 mod calls;
 #[cfg(feature = "gui")]
 mod gui;
 // The GUI design system: colour roles, by name. GUI-only (it speaks egui).
-#[cfg(feature = "gui")]
-mod theme;
 mod huddle;
+#[cfg(feature = "mods")]
+mod mods;
 mod net;
 mod notify;
 mod store;
+#[cfg(feature = "gui")]
+mod theme;
 mod ui;
 mod ws;
-#[cfg(feature = "mods")]
-mod mods;
 
 #[macro_use]
 extern crate rust_i18n;
@@ -97,7 +100,11 @@ fn redact_secrets(text: &str) -> String {
 
 /// Lightweight native Slack client
 #[derive(Parser)]
-#[command(name = "slaq", version, about = "Lightweight native Slack client with call support")]
+#[command(
+    name = "slaq",
+    version,
+    about = "Lightweight native Slack client with call support"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -629,7 +636,10 @@ fn parse_fs_slots(
         };
         let name = name.trim();
         if name.is_empty() {
-            anyhow::bail!("--fs-slot has an empty slot name: {}", mods::sanitize_log(entry));
+            anyhow::bail!(
+                "--fs-slot has an empty slot name: {}",
+                mods::sanitize_log(entry)
+            );
         }
         let Some(slot) = declared.iter().find(|s| s.name == name) else {
             anyhow::bail!(
@@ -642,7 +652,10 @@ fn parse_fs_slots(
         // The directory must exist; canonicalize so the mapping is absolute and
         // symlink-free (the host resolves against it anyway).
         let canon = std::fs::canonicalize(&raw).map_err(|e| {
-            anyhow::anyhow!("cannot use {}: {e}", mods::sanitize_log(&raw.display().to_string()))
+            anyhow::anyhow!(
+                "cannot use {}: {e}",
+                mods::sanitize_log(&raw.display().to_string())
+            )
         })?;
         if !canon.is_dir() {
             anyhow::bail!(
@@ -680,8 +693,8 @@ fn grant_details(
         return Ok((None, None));
     }
     let dir = mods::default_dir()?;
-    let entries =
-        std::fs::read_dir(&dir).map_err(|e| anyhow::anyhow!("cannot read {}: {e}", dir.display()))?;
+    let entries = std::fs::read_dir(&dir)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", dir.display()))?;
     let mut dirs: Vec<std::path::PathBuf> = entries
         .flatten()
         .map(|e| e.path())
@@ -777,7 +790,9 @@ fn grant_capabilities(id: &str, caps: &[mods::capability::Capability]) -> anyhow
 async fn fetch_package(source: &str) -> anyhow::Result<Vec<u8>> {
     let lower = source.to_ascii_lowercase();
     if lower.starts_with("http://") {
-        anyhow::bail!("refusing plain http: use an https URL (or download the .zip and install the file)");
+        anyhow::bail!(
+            "refusing plain http: use an https URL (or download the .zip and install the file)"
+        );
     }
     if lower.starts_with("https://") {
         let max = mods::install::MAX_DOWNLOAD;
@@ -875,10 +890,17 @@ fn mod_secrets(id: &str, keep: bool) -> anyhow::Result<()> {
         );
         return Ok(());
     }
-    let names = keys.iter().map(|k| mods::sanitize_log(k)).collect::<Vec<_>>().join(", ");
+    let names = keys
+        .iter()
+        .map(|k| mods::sanitize_log(k))
+        .collect::<Vec<_>>()
+        .join(", ");
     if keep {
         mods::settings::rebind_secrets(id, &keys, &fp)?;
-        println!("kept for this version of {}: {names}", mods::sanitize_log(id));
+        println!(
+            "kept for this version of {}: {names}",
+            mods::sanitize_log(id)
+        );
     } else {
         mods::settings::forget_secrets(id, &keys)?;
         println!("forgot for {}: {names}", mods::sanitize_log(id));
@@ -892,8 +914,8 @@ fn mod_secrets(id: &str, keep: bool) -> anyhow::Result<()> {
 #[cfg(feature = "mods")]
 fn installed_package(id: &str, what: &str) -> anyhow::Result<mods::Loaded> {
     let dir = mods::default_dir()?;
-    let entries =
-        std::fs::read_dir(&dir).map_err(|e| anyhow::anyhow!("cannot read {}: {e}", dir.display()))?;
+    let entries = std::fs::read_dir(&dir)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", dir.display()))?;
     let mut dirs: Vec<std::path::PathBuf> = entries
         .flatten()
         .map(|e| e.path())
@@ -918,8 +940,8 @@ fn installed_package(id: &str, what: &str) -> anyhow::Result<mods::Loaded> {
 #[cfg(feature = "mods")]
 fn declared_fs_slots(id: &str) -> anyhow::Result<Vec<mods::fs::FsSlot>> {
     let dir = mods::default_dir()?;
-    let entries =
-        std::fs::read_dir(&dir).map_err(|e| anyhow::anyhow!("cannot read {}: {e}", dir.display()))?;
+    let entries = std::fs::read_dir(&dir)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", dir.display()))?;
     let mut dirs: Vec<std::path::PathBuf> = entries
         .flatten()
         .map(|e| e.path())
@@ -955,7 +977,10 @@ fn list_mods() -> anyhow::Result<()> {
             mods::consent::Consent::default()
         }
     };
-    println!("mods dir: {}", mods::sanitize_log(&dir.display().to_string()));
+    println!(
+        "mods dir: {}",
+        mods::sanitize_log(&dir.display().to_string())
+    );
     let entries = match std::fs::read_dir(&dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1003,11 +1028,17 @@ fn list_mods() -> anyhow::Result<()> {
                     };
                     println!("  read scope: {}{mark}", describe_scope(&scope));
                 }
-                if loaded.requested.caps().contains(&mods::capability::Capability::NetEgress) {
+                if loaded
+                    .requested
+                    .caps()
+                    .contains(&mods::capability::Capability::NetEgress)
+                {
                     let added = entry.egress_added();
                     // What the user configured, shown even before the grant
                     // (the runtime reaches it only once net.egress is granted).
-                    let granted_egress = entry.caps().contains(&mods::capability::Capability::NetEgress);
+                    let granted_egress = entry
+                        .caps()
+                        .contains(&mods::capability::Capability::NetEgress);
                     let configured: Vec<String> = if granted_egress {
                         mods::consent::Grants::effective_egress(&loaded.requested, &entry)
                     } else {
@@ -1020,15 +1051,15 @@ fn list_mods() -> anyhow::Result<()> {
                             .collect()
                     };
                     let reach: Vec<String> = configured
-                            .iter()
-                            .map(|h| {
-                                if added.contains(h) {
-                                    format!("{} (added)", mods::sanitize_log(h))
-                                } else {
-                                    mods::sanitize_log(h)
-                                }
-                            })
-                            .collect();
+                        .iter()
+                        .map(|h| {
+                            if added.contains(h) {
+                                format!("{} (added)", mods::sanitize_log(h))
+                            } else {
+                                mods::sanitize_log(h)
+                            }
+                        })
+                        .collect();
                     let not_yet = if granted_egress || reach.is_empty() {
                         ""
                     } else {
@@ -1042,7 +1073,12 @@ fn list_mods() -> anyhow::Result<()> {
                     if !stale.is_empty() {
                         println!(
                             "  secrets:   {} saved for an earlier version (slaq mods keep-secrets {})",
-                            join_or_dash(&stale.iter().map(|k| mods::sanitize_log(k)).collect::<Vec<_>>()),
+                            join_or_dash(
+                                &stale
+                                    .iter()
+                                    .map(|k| mods::sanitize_log(k))
+                                    .collect::<Vec<_>>()
+                            ),
                             mods::sanitize_log(id)
                         );
                     }
@@ -1123,7 +1159,9 @@ async fn main() -> Result<()> {
     // argv sentinel (plus the env paths), so a stray environment variable cannot
     // turn a normal invocation into a compiler.
     #[cfg(feature = "mods")]
-    if std::env::args_os().nth(1).is_some_and(|a| a == mods::WORKER_ARG)
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == mods::WORKER_ARG)
         && std::env::var_os(mods::COMPILE_IN_ENV).is_some()
     {
         return mods::compile_worker();
@@ -1184,9 +1222,7 @@ async fn main() -> Result<()> {
                 auth::extract_from_desktop().await?;
                 println!("{}", t!("cli.login_tokens_desktop"));
             } else if let (Some(token), Some(cookie)) = (xoxc, xoxd) {
-                let ws = workspace
-                    .clone()
-                    .unwrap_or_else(|| "app.slack.com".into());
+                let ws = workspace.clone().unwrap_or_else(|| "app.slack.com".into());
                 auth::store_credentials(&ws, &token, &cookie)?;
                 println!("{}", t!("cli.login_tokens_stored", workspace = ws));
             } else {
@@ -1213,17 +1249,14 @@ async fn main() -> Result<()> {
         } => {
             let creds = auth::load_credentials(workspace.as_deref())?;
             let client = api::Client::new(creds);
-            let (command, args) = app::split_slash_command(&text)
-                .context("a slash command must start with `/`")?;
+            let (command, args) =
+                app::split_slash_command(&text).context("a slash command must start with `/`")?;
             match client.chat_command(&channel, command, args).await? {
                 Some(response) => println!("{response}"),
                 None => println!("{}", t!("cli.slash_sent")),
             }
         }
-        Command::Pins {
-            channel,
-            workspace,
-        } => {
+        Command::Pins { channel, workspace } => {
             let creds = auth::load_credentials(workspace.as_deref())?;
             let client = api::Client::new(creds);
             let items = client.pins_list(&channel).await?;
@@ -1252,9 +1285,8 @@ async fn main() -> Result<()> {
                     .await
                     .ok()
                     .and_then(|msgs| {
-                        msgs.into_iter().find(|m| {
-                            m.get("ts").and_then(|v| v.as_str()) == Some(it.ts.as_str())
-                        })
+                        msgs.into_iter()
+                            .find(|m| m.get("ts").and_then(|v| v.as_str()) == Some(it.ts.as_str()))
                     })
                     .and_then(|v| app::parse_message(&v))
                     .map(|m| m.text)
@@ -1286,7 +1318,11 @@ async fn main() -> Result<()> {
                     .get("reply_count")
                     .and_then(|v| v.as_i64())
                     .unwrap_or(0);
-                let ts = t.root.get("ts").and_then(|v| v.as_str()).unwrap_or_default();
+                let ts = t
+                    .root
+                    .get("ts")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
                 println!("[{}] {} replies={}", t.channel, ts, rc);
             }
             println!(
@@ -1305,10 +1341,7 @@ async fn main() -> Result<()> {
                 .create_channel(&name, private)
                 .await
                 .context("Could not create the channel")?;
-            println!(
-                "{}",
-                t!("cli.channel_created", id = id, name = normalised)
-            );
+            println!("{}", t!("cli.channel_created", id = id, name = normalised));
         }
         Command::GroupDm { users, workspace } => {
             let store = store::Store::open()?;
@@ -1387,10 +1420,7 @@ async fn main() -> Result<()> {
                 .context("Could not archive the channel")?;
             println!("{}", t!("cli.channel_archived"));
         }
-        Command::Listen {
-            workspace,
-            filter,
-        } => {
+        Command::Listen { workspace, filter } => {
             let creds = auth::load_credentials(workspace.as_deref())?;
             let client = api::Client::new(creds.clone());
             let ws_url = client.get_websocket_url().await?;
@@ -1443,7 +1473,11 @@ async fn main() -> Result<()> {
                 let topic = ch.topic.chars().take(80).collect::<String>();
                 println!(
                     "  {:>20}  {:25}  {:3} {}  {}",
-                    ch.id, ch.name, ch.num_members, t!("cli.channel_row_members"), topic
+                    ch.id,
+                    ch.name,
+                    ch.num_members,
+                    t!("cli.channel_row_members"),
+                    topic
                 );
             }
             println!("{}", t!("cli.channels_total", count = channels.len()));
@@ -1466,8 +1500,18 @@ async fn main() -> Result<()> {
             let mut call_system = calls::CallSystem::new(creds, channel);
             call_system
                 .probe(
-                    show_secrets, connect, audio, hold, dump_sdp, unmuted, interactive,
-                    &calls::session::Devices { mic, speaker, raw_audio },
+                    show_secrets,
+                    connect,
+                    audio,
+                    hold,
+                    dump_sdp,
+                    unmuted,
+                    interactive,
+                    &calls::session::Devices {
+                        mic,
+                        speaker,
+                        raw_audio,
+                    },
                 )
                 .await?;
         }
@@ -1499,12 +1543,7 @@ async fn main() -> Result<()> {
                     // ordinary fetch.
                     let latest = store.oldest_ts(&channel)?;
                     let msgs = client
-                        .conversations_history_range(
-                            &channel,
-                            Some(count),
-                            None,
-                            latest.as_deref(),
-                        )
+                        .conversations_history_range(&channel, Some(count), None, latest.as_deref())
                         .await?;
                     let n = store.upsert_messages(&channel, &msgs)?;
                     eprintln!("{}", t!("cli.history_backfilled", count = n));
@@ -1611,8 +1650,7 @@ async fn main() -> Result<()> {
                         // library starts a runtime of its own and from a tokio
                         // thread it aborts the process. Here we wait for the
                         // outcome, because it is a diagnostic command.
-                        let out = std::thread::spawn(move || notify::show(&n))
-                            .join();
+                        let out = std::thread::spawn(move || notify::show(&n)).join();
                         match out {
                             Ok(Ok(())) => println!("{}", t!("cli.notify_desktop_sent")),
                             Ok(Err(e)) => println!(
@@ -1648,7 +1686,12 @@ async fn main() -> Result<()> {
                 .await?;
             println!(
                 "{}",
-                t!("cli.upload_sent", name = name, channel = channel, size = size)
+                t!(
+                    "cli.upload_sent",
+                    name = name,
+                    channel = channel,
+                    size = size
+                )
             );
         }
         Command::Download {
@@ -1705,7 +1748,10 @@ async fn main() -> Result<()> {
                     Some(age) => println!("{}", t!("cli.cache_sync_age", age = humanize_age(age))),
                     None => println!("{}", t!("cli.cache_sync_never")),
                 }
-                println!("{}", t!("cli.cache_users", count = store.user_names()?.len()));
+                println!(
+                    "{}",
+                    t!("cli.cache_users", count = store.user_names()?.len())
+                );
                 let mut total = 0i64;
                 let mut with_msgs: Vec<_> = Vec::new();
                 for ch in &channels {
@@ -1728,16 +1774,23 @@ async fn main() -> Result<()> {
             }
         },
         #[cfg(feature = "mods")]
-        Command::Mod { dir, channel, ts, author, text, grant, grant_all, fs_slot } => {
+        Command::Mod {
+            dir,
+            channel,
+            ts,
+            author,
+            text,
+            grant,
+            grant_all,
+            fs_slot,
+        } => {
             let granted = mod_grant_set(&grant, grant_all)?;
             let fs_slots = parse_fs_slots(&dir, &fs_slot)?;
             // Guest dispatch (and any `http.fetch`) is synchronous and can block;
             // run it off the async workers, as the app path does, so a request
             // that bridges to the runtime cannot stall an executor thread.
             let outcome = tokio::task::spawn_blocking(move || {
-                mods::run_message_with_fs(
-                    &dir, &channel, &ts, &author, &text, &granted, &fs_slots,
-                )
+                mods::run_message_with_fs(&dir, &channel, &ts, &author, &text, &granted, &fs_slots)
             })
             .await
             .map_err(|e| anyhow::anyhow!("mod run task failed: {e}"))?;
@@ -1868,7 +1921,10 @@ async fn main() -> Result<()> {
                 // The directory must exist; canonicalize so the stored path is
                 // absolute and symlink-free (the host resolves against it anyway).
                 let canon = std::fs::canonicalize(&dir).map_err(|e| {
-                    anyhow::anyhow!("cannot use {}: {e}", mods::sanitize_log(&dir.display().to_string()))
+                    anyhow::anyhow!(
+                        "cannot use {}: {e}",
+                        mods::sanitize_log(&dir.display().to_string())
+                    )
                 })?;
                 if !canon.is_dir() {
                     anyhow::bail!(
@@ -2004,7 +2060,12 @@ async fn main() -> Result<()> {
                     println!(
                         "{} may reach: {}",
                         mods::sanitize_log(&id),
-                        join_or_dash(&reach.iter().map(|h| mods::sanitize_log(h)).collect::<Vec<_>>())
+                        join_or_dash(
+                            &reach
+                                .iter()
+                                .map(|h| mods::sanitize_log(h))
+                                .collect::<Vec<_>>()
+                        )
                     );
                 } else {
                     println!(
@@ -2109,7 +2170,11 @@ async fn run_aec_probe(
     println!();
     println!(
         "{}",
-        t!("cli.aec_dump_counts", mic = mic_pcm.len(), tx = tx_pcm.len())
+        t!(
+            "cli.aec_dump_counts",
+            mic = mic_pcm.len(),
+            tx = tx_pcm.len()
+        )
     );
     report_erle(&mic_pcm, &tx_pcm);
     Ok(())
@@ -2165,8 +2230,14 @@ fn report_erle(mic: &[i16], tx: &[i16]) {
         )
     );
     println!("{}", t!("cli.aec_erle", value = format!("{erle:.1}")));
-    println!("{}", t!("cli.aec_rms_mic", value = format!("{:.1}", dbfs(p_mic))));
-    println!("{}", t!("cli.aec_rms_tx", value = format!("{:.1}", dbfs(p_tx))));
+    println!(
+        "{}",
+        t!("cli.aec_rms_mic", value = format!("{:.1}", dbfs(p_mic)))
+    );
+    println!(
+        "{}",
+        t!("cli.aec_rms_tx", value = format!("{:.1}", dbfs(p_tx)))
+    );
 }
 
 /// Renders an age in seconds readably ("3h", "2d").
@@ -2204,9 +2275,13 @@ mod robustness {
     #[cfg(feature = "mods")]
     #[tokio::test]
     async fn plain_http_installs_are_refused() {
-        let e = super::fetch_package("http://example.com/mod.zip").await.unwrap_err();
+        let e = super::fetch_package("http://example.com/mod.zip")
+            .await
+            .unwrap_err();
         assert!(format!("{e:#}").contains("https"), "{e:#}");
-        let e = super::fetch_package("HTTP://example.com/mod.zip").await.unwrap_err();
+        let e = super::fetch_package("HTTP://example.com/mod.zip")
+            .await
+            .unwrap_err();
         assert!(format!("{e:#}").contains("https"), "{e:#}");
     }
 

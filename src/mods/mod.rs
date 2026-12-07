@@ -1783,7 +1783,9 @@ impl host::Host for HostState {
             return Err(denied(Capability::StoreVector));
         }
         if keys.len() > MAX_VEC_UPSERT_ITEMS {
-            return Err(format!("vec-delete: too many keys (>{MAX_VEC_UPSERT_ITEMS})"));
+            return Err(format!(
+                "vec-delete: too many keys (>{MAX_VEC_UPSERT_ITEMS})"
+            ));
         }
         let store = self
             .store
@@ -2343,7 +2345,11 @@ fn history_messages(raw: &[serde_json::Value], limit: usize) -> Vec<Message> {
         let Some(ts) = v.get("ts").and_then(|t| t.as_str()) else {
             continue;
         };
-        let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+        let text = v
+            .get("text")
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .to_string();
         bytes += text.len();
         if bytes > MAX_HISTORY_BYTES {
             break;
@@ -2358,7 +2364,10 @@ fn history_messages(raw: &[serde_json::Value], limit: usize) -> Vec<Message> {
             author,
             ts: ts.to_string(),
             text,
-            thread_ts: v.get("thread_ts").and_then(|t| t.as_str()).map(str::to_string),
+            thread_ts: v
+                .get("thread_ts")
+                .and_then(|t| t.as_str())
+                .map(str::to_string),
             reply_count: v
                 .get("reply_count")
                 .and_then(|n| n.as_u64())
@@ -3159,7 +3168,10 @@ impl ModHandle {
     /// The worker's channel closed without a `Shutdown` (only `Drop` sends one),
     /// i.e. the thread died: quarantine the mod so the front ends stop offering it.
     fn mark_dead(&self) {
-        if !self.trapped.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        if !self
+            .trapped
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
             tracing::warn!(
                 "mod {} worker stopped unexpectedly (quarantined)",
                 sanitize_log(&self.id)
@@ -3467,7 +3479,12 @@ impl ModWorker {
         }
     }
 
-    fn on_composer_action(&mut self, action_id: &str, channel: &str, draft: &str) -> Option<String> {
+    fn on_composer_action(
+        &mut self,
+        action_id: &str,
+        channel: &str,
+        draft: &str,
+    ) -> Option<String> {
         self.reset_gesture(None);
         {
             let d = self.store.data_mut();
@@ -3518,8 +3535,7 @@ impl ModWorker {
         }
         self.arm();
         let guest = self.plugin.slaq_api_guest();
-        let call =
-            guest.call_on_event(&mut self.store, events::Event::BackgroundTick.name(), "");
+        let call = guest.call_on_event(&mut self.store, events::Event::BackgroundTick.name(), "");
         let (notify, api) = {
             let d = self.store.data();
             (d.notify_count, d.api_writes)
@@ -3604,9 +3620,10 @@ fn run_worker(mut worker: ModWorker, rx: std::sync::mpsc::Receiver<Job>) {
     let mut next_tick = arm(worker.tick);
     let stats = worker.stats.clone();
     let busy = |on: bool| {
-        stats
-            .busy_since
-            .store(if on { now_ms() } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+        stats.busy_since.store(
+            if on { now_ms() } else { 0 },
+            std::sync::atomic::Ordering::Relaxed,
+        );
     };
     loop {
         let job = match next_tick {
@@ -3621,9 +3638,13 @@ fn run_worker(mut worker: ModWorker, rx: std::sync::mpsc::Receiver<Job>) {
                     let ran = worker.on_background_tick();
                     busy(false);
                     if let Some(accepted) = ran {
-                        stats.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        stats
+                            .calls
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if accepted {
-                            stats.ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            stats
+                                .ticks
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
                     }
                     next_tick = arm(worker.tick);
@@ -3733,7 +3754,9 @@ fn run_worker(mut worker: ModWorker, rx: std::sync::mpsc::Receiver<Job>) {
         }
         if guest_call {
             busy(false);
-            stats.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            stats
+                .calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
 }
@@ -4105,9 +4128,8 @@ impl Host {
                     } else {
                         ModState::Running
                     },
-                    busy_for: (since != 0).then(|| {
-                        std::time::Duration::from_millis(now_ms().saturating_sub(since))
-                    }),
+                    busy_for: (since != 0)
+                        .then(|| std::time::Duration::from_millis(now_ms().saturating_sub(since))),
                     calls: m.stats.calls.load(Relaxed),
                     ticks: m.stats.ticks.load(Relaxed),
                     background: m.tick,
@@ -4146,7 +4168,10 @@ impl Host {
     /// Test-only: background ticks the mod's guest accepted so far.
     #[cfg(test)]
     fn mod_ticks(&self, idx: usize) -> u64 {
-        self.mods[idx].stats.ticks.load(std::sync::atomic::Ordering::Relaxed)
+        self.mods[idx]
+            .stats
+            .ticks
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Which directory parts any loaded mod is granted, so the app only builds
@@ -4730,13 +4755,7 @@ impl Host {
     /// work in parallel (each in message order on its own thread) and a slow mod
     /// blocks only itself; replies are collected in a fixed order (message, then
     /// load order) so the output stays deterministic.
-    fn run_pass(
-        &self,
-        channel: &str,
-        msgs: &[Msg],
-        directory: &Arc<Directory>,
-        dispatch: u64,
-    ) {
+    fn run_pass(&self, channel: &str, msgs: &[Msg], directory: &Arc<Directory>, dispatch: u64) {
         // Messages to (re)run: new ones, or whose text changed (an edit).
         struct Pending<'a> {
             msg: &'a Msg,
@@ -5895,7 +5914,10 @@ mod tests {
         fs::write(d.join("mod.wasm"), b"\0asm").unwrap();
         let mut theme = serde_json::Map::new();
         for i in 0..super::MAX_THEME_ENTRIES + 5 {
-            theme.insert(format!("r{i:02}"), serde_json::Value::String("112233".into()));
+            theme.insert(
+                format!("r{i:02}"),
+                serde_json::Value::String("112233".into()),
+            );
         }
         theme.insert(
             "x".repeat(super::MAX_ROLE_NAME + 1),
@@ -5918,11 +5940,13 @@ mod tests {
         .unwrap();
         let loaded = load(&d).unwrap();
         assert_eq!(loaded.theme.entries.len(), super::MAX_THEME_ENTRIES);
-        assert!(loaded
-            .theme
-            .entries
-            .iter()
-            .all(|(n, _)| n.len() <= super::MAX_ROLE_NAME));
+        assert!(
+            loaded
+                .theme
+                .entries
+                .iter()
+                .all(|(n, _)| n.len() <= super::MAX_ROLE_NAME)
+        );
     }
 
     /// `Host::theme()` yields a mod's overrides only when `ui.theme` is granted:
@@ -5942,7 +5966,11 @@ mod tests {
         .unwrap();
         let load = |caps: &[Capability]| {
             let mut c = super::Consent::default();
-            c.grant("dev.slaq.theme", caps, Some(super::capability::ReadScope::All));
+            c.grant(
+                "dev.slaq.theme",
+                caps,
+                Some(super::capability::ReadScope::All),
+            );
             super::Host::load_root(
                 &root,
                 super::engine().unwrap(),
@@ -5953,12 +5981,19 @@ mod tests {
         };
         // Everything the package needs EXCEPT `ui.theme`: no colours.
         assert!(
-            load(&[Capability::MessagesRead, Capability::UiView]).theme().is_empty(),
+            load(&[Capability::MessagesRead, Capability::UiView])
+                .theme()
+                .is_empty(),
             "a declared ui.theme without the grant must not apply"
         );
         // `ui.theme` granted too: the overrides come through.
         assert_eq!(
-            load(&[Capability::MessagesRead, Capability::UiView, Capability::UiTheme]).theme(),
+            load(&[
+                Capability::MessagesRead,
+                Capability::UiView,
+                Capability::UiTheme
+            ])
+            .theme(),
             vec![("accent".to_string(), "112233".to_string())]
         );
     }
@@ -5971,8 +6006,8 @@ mod tests {
     #[test]
     fn the_light_theme_example_loads_and_applies() {
         use super::Capability;
-        let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs/mods/examples/light-theme");
+        let example =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/mods/examples/light-theme");
         let loaded = super::load(&example).expect("the example manifest is valid");
         assert_eq!(
             loaded.requested.caps().iter().copied().collect::<Vec<_>>(),
@@ -6003,7 +6038,11 @@ mod tests {
         let raw: serde_json::Value =
             serde_json::from_slice(&fs::read(example.join("manifest.json")).unwrap()).unwrap();
         let declared = raw["ui"]["theme"].as_object().unwrap().len();
-        assert_eq!(theme.len(), declared, "every declared colour is well-formed and applies");
+        assert_eq!(
+            theme.len(),
+            declared,
+            "every declared colour is well-formed and applies"
+        );
         assert_eq!(theme, loaded.theme.entries);
         assert!(theme.contains(&("bg_base".to_string(), "f4f5f7".to_string())));
     }
@@ -6410,7 +6449,11 @@ mod tests {
     fn history_is_gated_scoped_bounded_and_paced() {
         use super::slaq::api::host::Host as _;
         let mut st = super::HostState::new(super::Grants::default(), Vec::new());
-        assert!(st.history("C1".into(), None, 10).unwrap_err().contains("permission-denied"));
+        assert!(
+            st.history("C1".into(), None, 10)
+                .unwrap_err()
+                .contains("permission-denied")
+        );
         let mut consent = super::Consent::default();
         consent.grant(
             "m",
@@ -6423,18 +6466,38 @@ mod tests {
             super::Requested::parse(&serde_json::json!({ "messages.read": { "scope": "all" } }))
                 .unwrap();
         st.grants = super::Grants::from_consent(&req, &consent.entry("m"));
-        assert!(st.history("C2".into(), None, 10).unwrap_err().contains("permission-denied"));
+        assert!(
+            st.history("C2".into(), None, 10)
+                .unwrap_err()
+                .contains("permission-denied")
+        );
         assert!(
             st.thread_replies("C2".into(), "1.0".into(), 10)
                 .unwrap_err()
                 .contains("permission-denied")
         );
-        assert!(st.history("C1".into(), None, 0).unwrap_err().contains("limit"));
-        assert!(st.history("C1".into(), None, 201).unwrap_err().contains("limit"));
+        assert!(
+            st.history("C1".into(), None, 0)
+                .unwrap_err()
+                .contains("limit")
+        );
+        assert!(
+            st.history("C1".into(), None, 201)
+                .unwrap_err()
+                .contains("limit")
+        );
         let long = "9".repeat(super::MAX_REF_BYTES + 1);
-        assert!(st.history("C1".into(), Some(long), 10).unwrap_err().contains("too long"));
+        assert!(
+            st.history("C1".into(), Some(long), 10)
+                .unwrap_err()
+                .contains("too long")
+        );
         for _ in 0..super::HISTORY_READS_PER_MINUTE {
-            assert!(st.history("C1".into(), None, 10).unwrap_err().contains("no API client"));
+            assert!(
+                st.history("C1".into(), None, 10)
+                    .unwrap_err()
+                    .contains("no API client")
+            );
         }
         assert!(
             st.thread_replies("C1".into(), "1.0".into(), 10)
@@ -6456,10 +6519,19 @@ mod tests {
         ];
         let out = super::history_messages(&raw, 3);
         assert_eq!(out.len(), 2);
-        assert_eq!((out[0].author.as_str(), out[0].thread_ts.as_deref(), out[0].reply_count), ("U1", Some("1.0"), 3));
+        assert_eq!(
+            (
+                out[0].author.as_str(),
+                out[0].thread_ts.as_deref(),
+                out[0].reply_count
+            ),
+            ("U1", Some("1.0"), 3)
+        );
         assert_eq!(out[1].author, "B1");
         assert!(out.iter().all(|m| m.files.is_empty()));
-        let big = vec![serde_json::json!({ "ts": "1.0", "text": "x".repeat(super::MAX_HISTORY_BYTES + 1) })];
+        let big = vec![
+            serde_json::json!({ "ts": "1.0", "text": "x".repeat(super::MAX_HISTORY_BYTES + 1) }),
+        ];
         assert!(super::history_messages(&big, 10).is_empty());
         assert!(super::history_error("slack error: ratelimited").starts_with("rate-limited"));
     }
@@ -6473,7 +6545,11 @@ mod tests {
             super::sanitize_multiline("a\r\nb\tc\u{202E}evil\u{200B}\u{0007}"),
             "a\nb\tcevil"
         );
-        assert_eq!(super::sanitize("a\nb"), "ab", "single-line text stays single-line");
+        assert_eq!(
+            super::sanitize("a\nb"),
+            "ab",
+            "single-line text stays single-line"
+        );
     }
 
     /// `minSlaq` is enforced: a package needing a newer slaq is refused with a
@@ -6511,9 +6587,17 @@ mod tests {
     fn vec_delete_is_gated() {
         use super::slaq::api::host::Host as _;
         let mut st = super::HostState::new(super::Grants::default(), Vec::new());
-        assert!(st.vec_delete(vec!["a".into()]).unwrap_err().contains("permission-denied"));
+        assert!(
+            st.vec_delete(vec!["a".into()])
+                .unwrap_err()
+                .contains("permission-denied")
+        );
         st.grants = super::Grants::of(&[super::Capability::StoreVector]);
-        assert!(st.vec_delete(vec!["a".into()]).unwrap_err().contains("not configured"));
+        assert!(
+            st.vec_delete(vec!["a".into()])
+                .unwrap_err()
+                .contains("not configured")
+        );
         let many = vec![String::new(); super::MAX_VEC_UPSERT_ITEMS + 1];
         assert!(st.vec_delete(many).unwrap_err().contains("too many"));
     }
@@ -7188,7 +7272,11 @@ mod tests {
         ];
         let _ = host.dispatch_batch("C0T", &both);
         let cache = host.cache.lock().unwrap();
-        assert!(cache.seen.len() <= 1, "seen not evicted: {}", cache.seen.len());
+        assert!(
+            cache.seen.len() <= 1,
+            "seen not evicted: {}",
+            cache.seen.len()
+        );
         assert!(
             cache.decorated.len() <= 1,
             "decorated not evicted: {}",
@@ -7253,7 +7341,12 @@ mod tests {
             let texts = out
                 .get(&("C0T".to_string(), m.ts.clone()))
                 .unwrap_or_else(|| panic!("message {} was not decorated", m.ts));
-            assert_eq!(texts.len(), 1, "duplicated decoration on {}: {texts:?}", m.ts);
+            assert_eq!(
+                texts.len(),
+                1,
+                "duplicated decoration on {}: {texts:?}",
+                m.ts
+            );
             let n: usize = texts[0]
                 .split('#')
                 .nth(1)
@@ -7277,24 +7370,26 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hello-mod");
         let host = super::Host::load_one_with(&dir, super::engine().unwrap(), &all_caps()).unwrap();
         let id = host.mods[0].id.clone();
-        let index: std::sync::Arc<std::collections::HashMap<(String, String), super::Msg>> = std::sync::Arc::new(
-            [(
-                ("C0T".to_string(), "1.000000".to_string()),
-                super::Msg::text_only("1.000000", "U0", "hi"),
-            )]
-            .into_iter()
-            .collect(),
-        );
-        let job = |index: std::sync::Arc<std::collections::HashMap<(String, String), super::Msg>>| {
-            move |reply| super::Job::Message {
-                channel: "C0T".into(),
-                ts: "1.000000".into(),
-                index,
-                directory: std::sync::Arc::new(super::Directory::empty()),
-                dispatch: 1,
-                reply,
-            }
-        };
+        let index: std::sync::Arc<std::collections::HashMap<(String, String), super::Msg>> =
+            std::sync::Arc::new(
+                [(
+                    ("C0T".to_string(), "1.000000".to_string()),
+                    super::Msg::text_only("1.000000", "U0", "hi"),
+                )]
+                .into_iter()
+                .collect(),
+            );
+        let job =
+            |index: std::sync::Arc<std::collections::HashMap<(String, String), super::Msg>>| {
+                move |reply| super::Job::Message {
+                    channel: "C0T".into(),
+                    ts: "1.000000".into(),
+                    index,
+                    directory: std::sync::Arc::new(super::Directory::empty()),
+                    dispatch: 1,
+                    reply,
+                }
+            };
         // A live mod runs it (the fixture decorates with its counter).
         let out = host.mods[0].request(job(index.clone())).unwrap();
         assert_eq!(out.len(), 1, "a live mod runs the job: {out:?}");
@@ -7316,8 +7411,15 @@ mod tests {
         assert!(host.stop(&id));
         // Queued straight to the worker, past the coordinator's own trapped check.
         let out = host.mods[0].request(job(index)).unwrap();
-        assert!(out.is_empty(), "a stopped mod must not run queued jobs: {out:?}");
-        assert_eq!(host.statuses()[0].calls, calls, "a refused job is not a call");
+        assert!(
+            out.is_empty(),
+            "a stopped mod must not run queued jobs: {out:?}"
+        );
+        assert_eq!(
+            host.statuses()[0].calls,
+            calls,
+            "a refused job is not a call"
+        );
     }
 
     /// Regression (second review): two passes racing an *edit* of the same
@@ -7365,7 +7467,11 @@ mod tests {
                 .cached_for("C0T", &[super::Msg::text_only(&ts, "U0", "")])
                 .remove(&("C0T".to_string(), ts.clone()))
                 .unwrap_or_default();
-            assert_eq!(texts.len(), 1, "round {i}: stale/duplicate output: {texts:?}");
+            assert_eq!(
+                texts.len(),
+                1,
+                "round {i}: stale/duplicate output: {texts:?}"
+            );
         }
     }
 
@@ -7374,7 +7480,11 @@ mod tests {
     #[test]
     fn dispatch_budgets_are_kept_per_dispatch() {
         let mut b = super::DispatchBudgets::default();
-        assert_eq!(b.load(1), (0, 0), "a new dispatch starts with a fresh budget");
+        assert_eq!(
+            b.load(1),
+            (0, 0),
+            "a new dispatch starts with a fresh budget"
+        );
         b.save(1, 3, 2);
         b.save(2, 1, 0);
         // Dispatch 2 interleaving does not reset dispatch 1's tally.
@@ -7398,8 +7508,15 @@ mod tests {
         assert!(!host.mods[0].is_trapped());
         let _ = host.mods[0].tx.send(super::Job::Crash);
         // The next request finds the channel closed (or its reply dropped).
-        assert!(host.mods[0].request(|reply| super::Job::TakeDialogEffects { reply }).is_none());
-        assert!(host.mods[0].is_trapped(), "a dead worker must be quarantined");
+        assert!(
+            host.mods[0]
+                .request(|reply| super::Job::TakeDialogEffects { reply })
+                .is_none()
+        );
+        assert!(
+            host.mods[0].is_trapped(),
+            "a dead worker must be quarantined"
+        );
         // And the dispatch path skips it without hanging.
         let (out, _) = host.dispatch_batch("C0T", &[super::Msg::text_only("9.000000", "U0", "x")]);
         assert!(out.is_empty());
@@ -7461,10 +7578,16 @@ mod tests {
         assert_eq!(st.state, super::ModState::Running);
         assert_eq!(st.background, Some(std::time::Duration::from_millis(100)));
         assert!(st.ticks >= 1, "the lane ran: {st:?}");
-        assert!(st.calls > st.ticks, "the message call is counted too: {st:?}");
+        assert!(
+            st.calls > st.ticks,
+            "the message call is counted too: {st:?}"
+        );
 
         assert!(host.stop(&id), "a live mod stops");
-        assert!(!host.stop(&id), "stopping twice reports it was already stopped");
+        assert!(
+            !host.stop(&id),
+            "stopping twice reports it was already stopped"
+        );
         assert!(!host.stop("dev.slaq.nope"), "unknown id");
         assert_eq!(host.statuses()[0].state, super::ModState::Stopped);
         // Let a tick in flight finish, then the lane must stay silent — and a
@@ -7472,10 +7595,17 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(250));
         let (ticks, calls) = (host.statuses()[0].ticks, host.statuses()[0].calls);
         std::thread::sleep(std::time::Duration::from_millis(400));
-        assert_eq!(host.statuses()[0].ticks, ticks, "a stopped mod is not ticked");
-        assert_eq!(host.statuses()[0].calls, calls, "skipped ticks are not calls");
-        let (out, _) =
-            host.dispatch_batch("C0T", &[super::Msg::text_only("2.000000", "U0", "hi")]);
+        assert_eq!(
+            host.statuses()[0].ticks,
+            ticks,
+            "a stopped mod is not ticked"
+        );
+        assert_eq!(
+            host.statuses()[0].calls,
+            calls,
+            "skipped ticks are not calls"
+        );
+        let (out, _) = host.dispatch_batch("C0T", &[super::Msg::text_only("2.000000", "U0", "hi")]);
         assert!(
             !out.contains_key(&("C0T".to_string(), "2.000000".to_string())),
             "a stopped mod receives no new messages"
@@ -7574,8 +7704,15 @@ mod tests {
             let msg = super::Msg::text_only(&format!("{n}.000000"), "U0", "hi");
             let _ = host.dispatch_batch("C0T", &[msg]);
         }
-        assert!(n > 10, "the loop must have kept the worker busy: {n} dispatches");
-        assert!(host.mod_ticks(0) >= 2, "ticks starved: {}", host.mod_ticks(0));
+        assert!(
+            n > 10,
+            "the loop must have kept the worker busy: {n} dispatches"
+        );
+        assert!(
+            host.mod_ticks(0) >= 2,
+            "ticks starved: {}",
+            host.mod_ticks(0)
+        );
     }
 
     /// `background.tick` is only subscribable alongside the `background` request.

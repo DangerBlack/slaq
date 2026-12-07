@@ -14,8 +14,8 @@ use std::path::Path;
 /// The resampling is linear: it is a test signal, nothing more is needed. The
 /// result is the sequence of 48 kHz i16 samples that the audio path expects.
 pub fn read_pcm16_mono_48k(path: &Path) -> Result<Vec<i16>> {
-    let bytes = std::fs::read(path)
-        .with_context(|| format!("reading {} failed", path.display()))?;
+    let bytes =
+        std::fs::read(path).with_context(|| format!("reading {} failed", path.display()))?;
 
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         anyhow::bail!("{} is not a RIFF/WAVE file", path.display());
@@ -30,8 +30,7 @@ pub fn read_pcm16_mono_48k(path: &Path) -> Result<Vec<i16>> {
 
     while pos + 8 <= bytes.len() {
         let id = &bytes[pos..pos + 4];
-        let size =
-            u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
         let body_start = pos + 8;
         let body_end = body_start.saturating_add(size).min(bytes.len());
 
@@ -100,7 +99,11 @@ fn resample_linear(input: &[i16], from: u32, to: u32) -> Vec<i16> {
         let frac = pos - idx as f64;
         let a = input.get(idx).copied().unwrap_or(0) as f64;
         let b = input.get(idx + 1).copied().unwrap_or(a as i16) as f64;
-        out.push((a + (b - a) * frac).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16);
+        out.push(
+            (a + (b - a) * frac)
+                .round()
+                .clamp(i16::MIN as f64, i16::MAX as f64) as i16,
+        );
     }
     out
 }

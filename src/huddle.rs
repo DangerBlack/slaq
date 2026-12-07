@@ -90,9 +90,14 @@ impl Browser {
 }
 
 fn find_chromium() -> Option<String> {
-    ["chromium", "chromium-browser", "google-chrome", "brave-browser"]
-        .iter()
-        .find_map(|b| which(b))
+    [
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "brave-browser",
+    ]
+    .iter()
+    .find_map(|b| which(b))
 }
 
 fn which(bin: &str) -> Option<String> {
@@ -164,7 +169,10 @@ mod tests {
     fn custom_command_substitutes_the_url_placeholder() {
         let b = Browser::Custom("firefox --new-window {url}".into());
         let c = b.command("https://example.test");
-        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<_> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert_eq!(c.get_program(), "firefox");
         assert_eq!(args, ["--new-window", "https://example.test"]);
     }
@@ -173,7 +181,10 @@ mod tests {
     fn custom_command_without_placeholder_appends_the_url() {
         let b = Browser::Custom("firefox".into());
         let c = b.command("https://example.test");
-        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<_> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert_eq!(args, ["https://example.test"]);
     }
 }

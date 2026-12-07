@@ -471,7 +471,11 @@ fn apply_consent_entries(
             };
             let entry = consent.entry(&e.id);
             let allowed = merge(entry.egress(), &a.egress_allowed_initial, &a.egress_allowed);
-            let added = merge(entry.egress_added(), &a.egress_added_initial, &a.egress_added);
+            let added = merge(
+                entry.egress_added(),
+                &a.egress_added_initial,
+                &a.egress_added,
+            );
             consent.set_egress(&e.id, &e.egress, &allowed, &added)?;
         }
         if e.access.scope_dirty {
@@ -2268,7 +2272,7 @@ fn note_session_rejected(s: &mut AppState) {
 
 #[cfg(test)]
 mod update_state_tests {
-    use super::{update_state, AppState};
+    use super::{AppState, update_state};
     use std::sync::Arc;
     use tokio::sync::RwLock;
 
@@ -2298,7 +2302,7 @@ mod update_state_tests {
 
 #[cfg(test)]
 mod session_rejected_tests {
-    use super::{is_auth_error, note_session_rejected, AppState};
+    use super::{AppState, is_auth_error, note_session_rejected};
 
     /// The shapes `Client::call` gives its errors: a Slack API refusal carries
     /// Slack's code and the HTTP status (200), a transport failure carries
@@ -2310,8 +2314,14 @@ mod session_rejected_tests {
     #[test]
     fn a_refused_session_is_an_auth_error_whatever_the_method() {
         for code in ["invalid_auth", "token_revoked", "account_inactive"] {
-            assert!(is_auth_error(&api_error("users.setPresence", code)), "{code}");
-            assert!(is_auth_error(&api_error("conversations.list", code)), "{code}");
+            assert!(
+                is_auth_error(&api_error("users.setPresence", code)),
+                "{code}"
+            );
+            assert!(
+                is_auth_error(&api_error("conversations.list", code)),
+                "{code}"
+            );
         }
     }
 
@@ -2462,7 +2472,10 @@ enum Membership {
     /// We are no longer in it, or it is gone from the sidebar (left, kicked,
     /// archived, deleted).
     Left(String),
-    Renamed { id: String, name: String },
+    Renamed {
+        id: String,
+        name: String,
+    },
 }
 
 /// Reads a membership change out of a raw event, or `None`.
@@ -2483,8 +2496,8 @@ fn membership_change(raw: &serde_json::Value, me: &str) -> Option<Membership> {
     match kind {
         "channel_joined" | "group_joined" => Some(Membership::Joined(id)),
         "member_joined_channel" if about_me() => Some(Membership::Joined(id)),
-        "channel_left" | "group_left" | "channel_archive" | "group_archive"
-        | "channel_deleted" | "group_deleted" => Some(Membership::Left(id)),
+        "channel_left" | "group_left" | "channel_archive" | "group_archive" | "channel_deleted"
+        | "group_deleted" => Some(Membership::Left(id)),
         "member_left_channel" if about_me() => Some(Membership::Left(id)),
         "channel_rename" | "group_rename" => {
             let name = channel.get("name").and_then(|v| v.as_str())?;
@@ -2783,7 +2796,9 @@ impl App {
                     // list never recorded at all (not stored, nothing allowed).
                     // A host the user reviewed and unticked stays unticked.
                     let fresh = m.egress_allowed.is_empty()
-                        && !m.stored.contains(&crate::mods::capability::Capability::NetEgress);
+                        && !m
+                            .stored
+                            .contains(&crate::mods::capability::Capability::NetEgress);
                     let egress_allowed: Vec<String> = m
                         .egress
                         .iter()
@@ -2794,12 +2809,14 @@ impl App {
                         .collect();
                     // Pending only for a live grant (unreviewed hosts to record
                     // as allowed); otherwise the list seeds a future grant.
-                    let granted =
-                        m.granted.contains(&crate::mods::capability::Capability::NetEgress);
+                    let granted = m
+                        .granted
+                        .contains(&crate::mods::capability::Capability::NetEgress);
                     let as_set =
                         |v: &[String]| v.iter().cloned().collect::<std::collections::BTreeSet<_>>();
                     ModConsentAccess {
-                        egress_dirty: granted && as_set(&egress_allowed) != as_set(&m.egress_allowed),
+                        egress_dirty: granted
+                            && as_set(&egress_allowed) != as_set(&m.egress_allowed),
                         egress_allowed_initial: m.egress_allowed.clone(),
                         egress_added_initial: m.egress_added.clone(),
                         egress_allowed,
@@ -3091,7 +3108,10 @@ impl App {
             s.mods = Some(mods.clone());
             s.mods_secrets = stale
                 .into_iter()
-                .filter(|x| !s.mods_secrets_later.contains(&(x.id.clone(), x.package.clone())))
+                .filter(|x| {
+                    !s.mods_secrets_later
+                        .contains(&(x.id.clone(), x.package.clone()))
+                })
                 .collect();
             s.mods_queue = Some(tx);
             // A (re)load invalidates any open settings form's handles.
@@ -4043,10 +4063,7 @@ impl App {
     /// the modal. A no-op when the host changed under us (a reload already reset
     /// the UI). Runs after the guest call (the shared `Host` is free then).
     #[cfg(feature = "mods")]
-    async fn apply_mod_dialogs(
-        state: &Arc<RwLock<AppState>>,
-        mods: &Arc<crate::mods::Host>,
-    ) {
+    async fn apply_mod_dialogs(state: &Arc<RwLock<AppState>>, mods: &Arc<crate::mods::Host>) {
         let mods_for_effects = mods.clone();
         // Guest code is synchronous and CPU-bound: keep it off the workers.
         let effects = tokio::task::spawn_blocking(move || {
@@ -4734,7 +4751,11 @@ impl App {
                 if info.is_archived {
                     return;
                 }
-                if let Err(e) = store.lock().await.upsert_channels(std::slice::from_ref(&info)) {
+                if let Err(e) = store
+                    .lock()
+                    .await
+                    .upsert_channels(std::slice::from_ref(&info))
+                {
                     tracing::warn!("could not cache the joined channel: {e}");
                 }
                 let mut s = state.write().await;
@@ -9178,11 +9199,16 @@ mod consent_prompt_tests {
         e.edit_access(AccessEdit::ToggleHost("cdn.example.com".into()));
         e.edit_access(AccessEdit::AddHost(" LocalHost:11434 ".into()));
         e.edit_access(AccessEdit::AddHost("http://nope".into()));
-        assert!(e.access.error.is_some(), "a bad host is refused with a reason");
+        assert!(
+            e.access.error.is_some(),
+            "a bad host is refused with a reason"
+        );
         e.edit_access(AccessEdit::AddHost("cdn.example.com".into()));
         assert!(e.access.error.is_none());
         assert!(
-            !e.access.egress_added.contains(&"cdn.example.com".to_string()),
+            !e.access
+                .egress_added
+                .contains(&"cdn.example.com".to_string()),
             "a manifest host is re-allowed, not added"
         );
         e.edit_access(AccessEdit::ToggleHost("cdn.example.com".into()));
@@ -9218,7 +9244,10 @@ mod consent_prompt_tests {
         // An untouched Apply keeps the unticked manifest host unticked (the old
         // dialog re-granted the whole manifest list here).
         apply_consent_entries(&mut consent, &review.entries).unwrap();
-        assert_eq!(effective(&root, &consent).1, vec!["api.example.com", "localhost:11434"]);
+        assert_eq!(
+            effective(&root, &consent).1,
+            vec!["api.example.com", "localhost:11434"]
+        );
 
         // Back to the manifest's scope.
         let (mut review, _) = App::build_mods_consent(&root, &consent, false);
@@ -9234,7 +9263,10 @@ mod consent_prompt_tests {
     }
 
     fn shown(dialog: &ModConsentDialog, cap: crate::mods::capability::Capability) -> bool {
-        dialog.entries[0].caps.iter().any(|c| c.cap == cap && c.selected)
+        dialog.entries[0]
+            .caps
+            .iter()
+            .any(|c| c.cap == cap && c.selected)
     }
 
     /// Regression (adversarial review): with `net.egress` stored but reaching
@@ -9248,7 +9280,9 @@ mod consent_prompt_tests {
         let manifest = vec!["api.example.com".to_string(), "cdn.example.com".to_string()];
         let mut consent = crate::mods::consent::Consent::default();
         granted_net(&mut consent, &["api.example.com", "cdn.example.com"]);
-        consent.set_egress("dev.slaq.hello", &manifest, &[], &[]).unwrap();
+        consent
+            .set_egress("dev.slaq.hello", &manifest, &[], &[])
+            .unwrap();
         let (mut dialog, _) = App::build_mods_consent(&root, &consent, false);
         assert!(!shown(&dialog, Capability::NetEgress));
         assert!(
@@ -9323,17 +9357,29 @@ mod consent_prompt_tests {
             let mut consent = crate::mods::consent::Consent::default();
             granted_net(&mut consent, &["a.example.com", "b.example.com"]);
             // Store order now differs from the manifest's.
-            consent.remove_host("dev.slaq.hello", &manifest, "a.example.com").unwrap();
-            consent.add_host("dev.slaq.hello", &manifest, "a.example.com").unwrap();
+            consent
+                .remove_host("dev.slaq.hello", &manifest, "a.example.com")
+                .unwrap();
+            consent
+                .add_host("dev.slaq.hello", &manifest, "a.example.com")
+                .unwrap();
             let (mut dialog, _) = App::build_mods_consent(&root, &consent, false);
-            assert!(!dialog.entries[0].access.egress_dirty, "no edit, nothing pending");
+            assert!(
+                !dialog.entries[0].access.egress_dirty,
+                "no edit, nothing pending"
+            );
             if edit {
                 dialog.entries[0].edit_access(AccessEdit::ToggleHost("b.example.com".into()));
             }
-            consent.add_host("dev.slaq.hello", &manifest, "localhost:1").unwrap();
+            consent
+                .add_host("dev.slaq.hello", &manifest, "localhost:1")
+                .unwrap();
             apply_consent_entries(&mut consent, &dialog.entries).unwrap();
             let eff = effective(&root, &consent).1;
-            assert!(eff.contains(&"localhost:1".to_string()), "edit={edit}: {eff:?}");
+            assert!(
+                eff.contains(&"localhost:1".to_string()),
+                "edit={edit}: {eff:?}"
+            );
             assert_eq!(eff.contains(&"b.example.com".to_string()), !edit);
             let _ = fs::remove_dir_all(&root);
         }
@@ -9436,38 +9482,72 @@ mod membership_tests {
     fn joined_events_in_both_shapes() {
         // `channel_joined`/`group_joined`: the channel is an object.
         let ev = json!({"type": "channel_joined", "channel": {"id": "C1", "name": "dev"}});
-        assert_eq!(membership_change(&ev, "U_ME"), Some(Membership::Joined("C1".into())));
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Joined("C1".into()))
+        );
         let ev = json!({"type": "group_joined", "channel": {"id": "G1", "name": "secret"}});
-        assert_eq!(membership_change(&ev, "U_ME"), Some(Membership::Joined("G1".into())));
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Joined("G1".into()))
+        );
         // `member_joined_channel`: a bare id, and only when it is about us.
         let ev = json!({"type": "member_joined_channel", "user": "U_ME", "channel": "C2"});
-        assert_eq!(membership_change(&ev, "U_ME"), Some(Membership::Joined("C2".into())));
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Joined("C2".into()))
+        );
         let ev = json!({"type": "member_joined_channel", "user": "U_OTHER", "channel": "C2"});
         assert_eq!(membership_change(&ev, "U_ME"), None);
     }
 
     #[test]
     fn left_archived_kicked_and_renamed() {
-        for kind in ["channel_left", "group_left", "channel_archive", "group_archive", "channel_deleted"] {
+        for kind in [
+            "channel_left",
+            "group_left",
+            "channel_archive",
+            "group_archive",
+            "channel_deleted",
+        ] {
             let ev = json!({"type": kind, "channel": "C1"});
-            assert_eq!(membership_change(&ev, "U_ME"), Some(Membership::Left("C1".into())), "{kind}");
+            assert_eq!(
+                membership_change(&ev, "U_ME"),
+                Some(Membership::Left("C1".into())),
+                "{kind}"
+            );
         }
         let kicked = json!({"type": "member_left_channel", "user": "U_ME", "channel": "C3"});
-        assert_eq!(membership_change(&kicked, "U_ME"), Some(Membership::Left("C3".into())));
+        assert_eq!(
+            membership_change(&kicked, "U_ME"),
+            Some(Membership::Left("C3".into()))
+        );
         let other = json!({"type": "member_left_channel", "user": "U_OTHER", "channel": "C3"});
         assert_eq!(membership_change(&other, "U_ME"), None);
         let ev = json!({"type": "channel_rename", "channel": {"id": "C1", "name": "new-name"}});
         assert_eq!(
             membership_change(&ev, "U_ME"),
-            Some(Membership::Renamed { id: "C1".into(), name: "new-name".into() })
+            Some(Membership::Renamed {
+                id: "C1".into(),
+                name: "new-name".into()
+            })
         );
     }
 
     #[test]
     fn ignores_unrelated_and_malformed_events() {
-        assert_eq!(membership_change(&json!({"type": "message", "channel": "C1"}), "U_ME"), None);
-        assert_eq!(membership_change(&json!({"type": "channel_left"}), "U_ME"), None);
-        assert_eq!(membership_change(&json!({"type": "channel_left", "channel": ""}), "U_ME"), None);
+        assert_eq!(
+            membership_change(&json!({"type": "message", "channel": "C1"}), "U_ME"),
+            None
+        );
+        assert_eq!(
+            membership_change(&json!({"type": "channel_left"}), "U_ME"),
+            None
+        );
+        assert_eq!(
+            membership_change(&json!({"type": "channel_left", "channel": ""}), "U_ME"),
+            None
+        );
         // An empty own id (not logged in yet) never matches an empty `user`.
         let ev = json!({"type": "member_joined_channel", "user": "", "channel": "C2"});
         assert_eq!(membership_change(&ev, ""), None);
@@ -9479,7 +9559,10 @@ mod membership_tests {
         s.channels = Arc::new(vec![entry("C1"), entry("C2"), entry("C3")]);
         s.selected_channel = 2; // C3 is open
         assert!(remove_channel(&mut s, "C1"));
-        assert_eq!(s.channels[s.selected_channel].id, "C3", "still C3, not its neighbour");
+        assert_eq!(
+            s.channels[s.selected_channel].id, "C3",
+            "still C3, not its neighbour"
+        );
         assert!(!remove_channel(&mut s, "C9"), "unknown id: nothing to do");
         // Removing the open one falls back to a neighbour, within bounds.
         assert!(remove_channel(&mut s, "C3"));
@@ -9494,6 +9577,9 @@ mod membership_tests {
         }))
         .unwrap();
         let e = entry_from_info(&info, &HashMap::new());
-        assert_eq!((e.id.as_str(), e.name.as_str(), e.is_dm, e.external), ("C7", "partners", false, true));
+        assert_eq!(
+            (e.id.as_str(), e.name.as_str(), e.is_dm, e.external),
+            ("C7", "partners", false, true)
+        );
     }
 }

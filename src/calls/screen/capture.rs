@@ -6,7 +6,7 @@
 //! returns it as a boxed trait object. The capturer is created on the capture
 //! thread, so it never has to cross a thread boundary.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use tracing::warn;
 
 /// Byte order of the four bytes of a source pixel.

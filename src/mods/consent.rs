@@ -687,7 +687,12 @@ impl Consent {
         }
         let e = self.entry(id);
         let allowed: Vec<String> = e.egress().iter().filter(|x| **x != h).cloned().collect();
-        let added: Vec<String> = e.egress_added().iter().filter(|x| **x != h).cloned().collect();
+        let added: Vec<String> = e
+            .egress_added()
+            .iter()
+            .filter(|x| **x != h)
+            .cloned()
+            .collect();
         let found = allowed.len() != e.egress().len() || added.len() != e.egress_added().len();
         self.set_egress(id, manifest, &allowed, &added)?;
         Ok(found)
@@ -871,7 +876,11 @@ mod tests {
         assert_eq!(c.entry("x").user_scope(), Some(&ReadScope::All));
 
         // Back to the manifest's scope.
-        c.grant("x", &[Capability::MessagesRead], Some(req.read_scope().clone()));
+        c.grant(
+            "x",
+            &[Capability::MessagesRead],
+            Some(req.read_scope().clone()),
+        );
         c.set_user_scope("x", None).unwrap();
         let g = Grants::from_consent(&req, &c.entry("x"));
         assert!(g.can_read("C1") && !g.can_read("C2"));
@@ -951,9 +960,15 @@ mod tests {
 
         // CLI-style edits.
         c.add_host("x", &manifest, "cdn.example.com").unwrap();
-        assert!(c.entry("x").egress().contains(&"cdn.example.com".to_string()));
         assert!(
-            !c.entry("x").egress_added().contains(&"cdn.example.com".to_string()),
+            c.entry("x")
+                .egress()
+                .contains(&"cdn.example.com".to_string())
+        );
+        assert!(
+            !c.entry("x")
+                .egress_added()
+                .contains(&"cdn.example.com".to_string()),
             "a manifest host is re-allowed, not added"
         );
         assert!(c.remove_host("x", &manifest, "localhost:11434").unwrap());
@@ -964,7 +979,8 @@ mod tests {
         );
 
         // Nothing is reachable without the grant, added hosts included.
-        c.set_egress("x", &manifest, &[], &hosts(&["localhost:1"])).unwrap();
+        c.set_egress("x", &manifest, &[], &hosts(&["localhost:1"]))
+            .unwrap();
         c.revoke("x", &[Capability::NetEgress]);
         assert!(Grants::effective_egress(&req, &c.entry("x")).is_empty());
         assert_eq!(c.entry("x").egress_added(), &hosts(&["localhost:1"])[..]);
@@ -994,7 +1010,14 @@ mod tests {
     #[test]
     fn user_egress_is_validated() {
         let mut c = Consent::default();
-        for bad in ["http://x.com", "*.x.com", "x.com/path", "x.com:0", "", "a b"] {
+        for bad in [
+            "http://x.com",
+            "*.x.com",
+            "x.com/path",
+            "x.com:0",
+            "",
+            "a b",
+        ] {
             assert!(c.add_host("x", &[], bad).is_err(), "{bad:?} accepted");
         }
         let many: Vec<String> = (0..=crate::mods::capability::MAX_EGRESS_HOSTS)

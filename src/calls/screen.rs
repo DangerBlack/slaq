@@ -149,10 +149,10 @@ mod h264;
 #[cfg(feature = "vp8")]
 mod vpx;
 
-#[cfg(all(target_os = "linux", feature = "vp8"))]
-pub mod shm;
 #[cfg(feature = "vp8")]
 pub mod capture;
+#[cfg(all(target_os = "linux", feature = "vp8"))]
+pub mod shm;
 
 pub mod av1_rtp;
 
@@ -243,7 +243,11 @@ mod h264_tests {
             .payload(1200, &bytes::Bytes::copy_from_slice(frame))
             .unwrap();
         let n = payloads.len();
-        payloads.into_iter().enumerate().map(|(i, p)| (i + 1 == n, p)).collect()
+        payloads
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| (i + 1 == n, p))
+            .collect()
     }
 
     #[test]

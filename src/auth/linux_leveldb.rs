@@ -135,8 +135,9 @@ pub(super) fn extract(slack_dir: &Path) -> Result<Vec<TeamEntry>> {
         .tempdir_in("/dev/shm")
         .context("Failed to create private RAM snapshot")?;
     for name in before.keys() {
-        std::fs::copy(source.join(name), snapshot.path().join(name))
-            .context("Failed to copy Slack local storage snapshot (Slack may be compacting it; retry)")?;
+        std::fs::copy(source.join(name), snapshot.path().join(name)).context(
+            "Failed to copy Slack local storage snapshot (Slack may be compacting it; retry)",
+        )?;
     }
     if before != files(&source).context("Failed to recheck Slack local storage")? {
         bail!("Slack local storage changed during snapshot; retry");
@@ -172,7 +173,10 @@ mod tests {
         let bad = json.replace("example.slack.com", "example.invalid");
         let mut bytes = vec![1];
         bytes.extend_from_slice(bad.as_bytes());
-        assert!(parse(&bytes).unwrap().is_empty(), "a non-Slack host is skipped");
+        assert!(
+            parse(&bytes).unwrap().is_empty(),
+            "a non-Slack host is skipped"
+        );
         // One bad team must not cost the others their import.
         let mixed = r#"{"teams":{"T01":{"token":"xoxc-a","url":"https://a.slack.com/"},"T02":{"token":"xoxc-b","url":"https://evil.example/"},"T03":{"token":"xoxc-c","url":"not a url"}}}"#;
         let mut bytes = vec![1];
