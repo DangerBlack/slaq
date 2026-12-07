@@ -55,8 +55,8 @@ each on its own thread, that can do only what you allow.
   - run in the background.
 - **Published mods:** *Second Brain* (cited answers from your Slack, code and
   notes through an LLM) and a *Light theme*.
-- **Installing one:** `slaq mods install <url-or-.zip> --grant` — downloads,
-  unpacks into `~/.config/slaq/mods/<id>/` and, with `--grant`, grants what the
+- **Installing one:** `slaq mods install <https-url-or-.zip> --grant` — downloads
+  (https only; `--sha256 <hex>` pins the exact archive), unpacks into `~/.config/slaq/mods/<id>/` and, with `--grant`, grants what the
   manifest asks for: one command, no unzip by hand.
 - **Writing one:** [`docs/mods/`](docs/mods/), starting with
   [`HOW_TO_WRITE_MODS.md`](docs/mods/HOW_TO_WRITE_MODS.md).
