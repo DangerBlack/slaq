@@ -98,6 +98,18 @@ deliberate decision from an oversight.
   DTLS handshake uses `webrtc-dtls`; the SRTP profile negotiation is documented
   in `docs/huddle-protocol.md` (including the GCM profile mistake that cost
   weeks — left in on purpose).
+- **Shared screens reach native decoders.** A participant's screen share is
+  RTP that slaq reassembles into frames (`src/calls/screen.rs`, our code) and
+  hands to a decoder: OpenH264 and libvpx (C), or rav1d (Rust). A crafted
+  stream is therefore a memory-safety exposure in the C decoders.
+  - The reassembly is ours (`src/calls/screen/frames.rs`) and is fuzzed
+    (`fuzz/fuzz_targets/frames.rs`); a
+    frame is capped at `MAX_FRAME_BYTES` (8 MiB), so a stream that never ends
+    a frame cannot grow memory without bound.
+  - OpenH264 and libvpx are fuzzed upstream (OSS-Fuzz). They are outside
+    `cargo audit`: their advisories are tracked by hand, and the vendored
+    versions move with `openh264` / `shiguredo_libvpx` updates.
+  - Only a participant of the huddle can send a stream, through the SFU.
 
 ### T8 — Mods
 A mod is a WebAssembly component. What constrains it, and where:
