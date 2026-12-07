@@ -43,11 +43,8 @@ cd site && python3 -m http.server 8787
 
 ## Deploy
 
-Same setup as the other `512b.it` pages: copy the files to the VPS and let
-Caddy serve them.
-
-```bash
-rsync -a --delete --exclude README.md site/ <user>@<vps>:slaq-site/www/
-```
-
-No restart is needed once the site block exists in Caddy.
+GitHub Pages, from this repository: `.github/workflows/pages.yml` uploads
+`site/` on every push to `main` that touches it (or by hand, from the Actions
+tab). The domain is `slaq.512b.it`, a DNS CNAME to `dangerblack.github.io`;
+`site/CNAME` and the repository's Pages settings name it. Everything in
+`site/` is published, this README included.
