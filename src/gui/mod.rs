@@ -896,7 +896,7 @@ fn day_divider(ui: &mut egui::Ui, ts: &str) {
     // overflow, so the column width stays put.
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), sz.y), egui::Sense::hover());
-    let stroke = egui::Stroke::new(1.0, pal().border_subtle);
+    let stroke = egui::Stroke::new(1.0_f32, pal().border_subtle);
     let cy = rect.center().y;
     let gap = 8.0;
     let tx = rect.left() + ((rect.width() - sz.x) / 2.0).max(0.0);
@@ -1082,15 +1082,36 @@ const HUDDLE_REACTIONS: [&str; 5] = ["+1", "heart", "joy", "tada", "clap"];
 fn paint_muted_badge(painter: &egui::Painter, avatar: egui::Rect) {
     let r = HUDDLE_AVATAR * 0.16;
     let c = avatar.right_bottom() - egui::vec2(r * 0.9, r * 0.9);
-    painter.circle(c, r, pal().danger_fill, egui::Stroke::new(1.5, pal().bg_panel));
-    let ink = egui::Stroke::new(1.4, pal().on_danger);
+    painter.circle(
+        c,
+        r,
+        pal().danger_fill,
+        egui::Stroke::new(1.5_f32, pal().bg_panel),
+    );
+    let ink = egui::Stroke::new(1.4_f32, pal().on_danger);
     // The microphone: a capsule, the cradle under it, the stand.
-    let cap = egui::Rect::from_center_size(c - egui::vec2(0.0, r * 0.18), egui::vec2(r * 0.5, r * 0.8));
+    let cap =
+        egui::Rect::from_center_size(c - egui::vec2(0.0, r * 0.18), egui::vec2(r * 0.5, r * 0.8));
     painter.rect_stroke(cap, r * 0.25, ink);
-    painter.line_segment([c + egui::vec2(0.0, r * 0.38), c + egui::vec2(0.0, r * 0.58)], ink);
-    painter.line_segment([c + egui::vec2(-r * 0.25, r * 0.58), c + egui::vec2(r * 0.25, r * 0.58)], ink);
+    painter.line_segment(
+        [c + egui::vec2(0.0, r * 0.38), c + egui::vec2(0.0, r * 0.58)],
+        ink,
+    );
+    painter.line_segment(
+        [
+            c + egui::vec2(-r * 0.25, r * 0.58),
+            c + egui::vec2(r * 0.25, r * 0.58),
+        ],
+        ink,
+    );
     // The slash across it.
-    painter.line_segment([c + egui::vec2(-r * 0.55, -r * 0.55), c + egui::vec2(r * 0.55, r * 0.55)], ink);
+    painter.line_segment(
+        [
+            c + egui::vec2(-r * 0.55, -r * 0.55),
+            c + egui::vec2(r * 0.55, r * 0.55),
+        ],
+        ink,
+    );
 }
 
 /// A stable, muted colour for a person's initials plate, derived from their id.
@@ -1892,7 +1913,6 @@ fn display_name(names: &HashMap<String, String>, user: &str) -> String {
 
 /// Tomorrow at 09:00 local, as a Unix timestamp.
 fn tomorrow_morning() -> i64 {
-    use chrono::TimeZone;
     let now = chrono::Local::now();
     (now.date_naive() + chrono::Days::new(1))
         .and_hms_opt(9, 0, 0)
@@ -2348,8 +2368,11 @@ fn scope_summary(scope: &crate::mods::capability::ReadScope, channels: &[Channel
             t!("gui.mods_access_none").to_string()
         }
         ReadScope::Channels { channels: ids } => {
-            let mut head: Vec<String> =
-                ids.iter().take(3).map(|c| channel_display(c, channels)).collect();
+            let mut head: Vec<String> = ids
+                .iter()
+                .take(3)
+                .map(|c| channel_display(c, channels))
+                .collect();
             let rest = ids.len().saturating_sub(head.len());
             if rest > 0 {
                 head.push(format!("+{rest}"));
@@ -2407,7 +2430,11 @@ fn access_channels_ui(
             Some(ReadScope::Channels { .. }) => 2,
         };
         for (m, label, edit) in [
-            (0, t!("gui.mods_access_as_manifest"), AccessEdit::ScopeManifest),
+            (
+                0,
+                t!("gui.mods_access_as_manifest"),
+                AccessEdit::ScopeManifest,
+            ),
             (1, t!("gui.mods_access_all"), AccessEdit::ScopeAll),
             (2, t!("gui.mods_access_some"), AccessEdit::ScopeSome),
         ] {
@@ -2435,7 +2462,11 @@ fn access_channels_ui(
             .filter(|id| !channels.iter().any(|c| &c.id == *id))
             .map(|id| (id.clone(), crate::mods::sanitize(id)))
             .collect();
-        rows.extend(channels.iter().map(|c| (c.id.clone(), channel_display(&c.id, channels))));
+        rows.extend(
+            channels
+                .iter()
+                .map(|c| (c.id.clone(), channel_display(&c.id, channels))),
+        );
         rows.retain(|(id, label)| {
             needle.is_empty()
                 || label.to_lowercase().contains(&needle)
@@ -2528,7 +2559,10 @@ fn access_hosts_ui(
                     t!("gui.mods_access_added"),
                     local(h)
                 ));
-                if ui.small_button(t!("gui.mods_access_remove").to_string()).clicked() {
+                if ui
+                    .small_button(t!("gui.mods_access_remove").to_string())
+                    .clicked()
+                {
                     edits.push((e.id.clone(), AccessEdit::RemoveHost(h.clone())));
                 }
             });
@@ -3601,13 +3635,11 @@ impl Gui {
                                 let continuation = is_continuation(prev, m);
                                 // A date header before the first message and at
                                 // every local-day change, like the official client.
-                                let new_day = match prev
-                                    .and_then(|p| ts_secs(&p.ts))
-                                    .zip(ts_secs(&m.ts))
-                                {
-                                    Some((a, b)) => !same_day_in(&chrono::Local, a, b),
-                                    None => true,
-                                };
+                                let new_day =
+                                    match prev.and_then(|p| ts_secs(&p.ts)).zip(ts_secs(&m.ts)) {
+                                        Some((a, b)) => !same_day_in(&chrono::Local, a, b),
+                                        None => true,
+                                    };
                                 if new_day {
                                     day_divider(ui, &m.ts);
                                 }
@@ -3774,7 +3806,11 @@ impl Gui {
         if self.new_channel.is_some() {
             self.new_channel_dialog(ctx);
         }
-        if self.people_pick.as_ref().is_some_and(|p| p.ring_into.is_none()) {
+        if self
+            .people_pick
+            .as_ref()
+            .is_some_and(|p| p.ring_into.is_none())
+        {
             self.people_pick_dialog(ctx);
         }
         if self.kick_pending.is_some() {
@@ -6680,7 +6716,7 @@ impl Gui {
                                         egui::Label::new(
                                             egui::RichText::new(code.clone()).monospace(),
                                         )
-                                            .extend(),
+                                        .extend(),
                                     );
                                 });
                         });
@@ -8013,13 +8049,11 @@ impl Gui {
                             let mut prev: Option<&MessageEntry> = None;
                             for m in &msgs {
                                 let continuation = is_continuation(prev, m);
-                                let new_day = match prev
-                                    .and_then(|p| ts_secs(&p.ts))
-                                    .zip(ts_secs(&m.ts))
-                                {
-                                    Some((a, b)) => !same_day_in(&chrono::Local, a, b),
-                                    None => true,
-                                };
+                                let new_day =
+                                    match prev.and_then(|p| ts_secs(&p.ts)).zip(ts_secs(&m.ts)) {
+                                        Some((a, b)) => !same_day_in(&chrono::Local, a, b),
+                                        None => true,
+                                    };
                                 if new_day {
                                     day_divider(ui, &m.ts);
                                 }
@@ -8713,13 +8747,13 @@ impl Gui {
         let c = rect.center();
         let p = ui.painter();
         // A ring, eight teeth around it and a dot in the middle.
-        p.circle_stroke(c, 6.0, egui::Stroke::new(2.0, col));
+        p.circle_stroke(c, 6.0, egui::Stroke::new(2.0_f32, col));
         for i in 0..8 {
             let a = std::f32::consts::TAU * (i as f32) / 8.0;
             let (s, co) = a.sin_cos();
             let inner = c + egui::vec2(co, s) * 5.0;
             let outer = c + egui::vec2(co, s) * 9.0;
-            p.line_segment([inner, outer], egui::Stroke::new(2.0, col));
+            p.line_segment([inner, outer], egui::Stroke::new(2.0_f32, col));
         }
         p.circle_filled(c, 1.6, col);
         resp.on_hover_text(t!("gui.settings").to_string())
@@ -8808,7 +8842,12 @@ impl Gui {
                                         );
                                     }
                                     crate::mods::capability::Capability::NetEgress => {
-                                        access_hosts_ui(ui, e, &mut self.access_ui, &mut access_edits);
+                                        access_hosts_ui(
+                                            ui,
+                                            e,
+                                            &mut self.access_ui,
+                                            &mut access_edits,
+                                        );
                                     }
                                     _ => {}
                                 }
@@ -9163,21 +9202,29 @@ impl Gui {
                                 hosts_text(&e.egress)
                             };
                             ui.label(
-                                egui::RichText::new(t!("gui.mods_secrets_reach", hosts = reach).to_string())
-                                    .weak(),
+                                egui::RichText::new(
+                                    t!("gui.mods_secrets_reach", hosts = reach).to_string(),
+                                )
+                                .weak(),
                             );
                             ui.horizontal(|ui| {
                                 if ui.button(t!("gui.mods_secrets_keep").to_string()).clicked() {
                                     keep = Some(e.id.clone());
                                 }
-                                if ui.button(t!("gui.mods_secrets_forget").to_string()).clicked() {
+                                if ui
+                                    .button(t!("gui.mods_secrets_forget").to_string())
+                                    .clicked()
+                                {
                                     forget = Some(e.id.clone());
                                 }
                             });
                         }
                     });
                 ui.separator();
-                if ui.button(t!("gui.mods_secrets_later").to_string()).clicked() {
+                if ui
+                    .button(t!("gui.mods_secrets_later").to_string())
+                    .clicked()
+                {
                     later = true;
                 }
             });
@@ -9266,23 +9313,34 @@ impl Gui {
                         }
                         ui.label(egui::RichText::new(line).weak().small());
                         if st.state == ModState::Running {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.button(t!("gui.mods_running_stop").to_string()).clicked() {
-                                    stop = Some(st.id.clone());
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button(t!("gui.mods_running_stop").to_string()).clicked()
+                                    {
+                                        stop = Some(st.id.clone());
+                                    }
+                                },
+                            );
                         }
                     });
                     ui.separator();
                 }
-                ui.label(egui::RichText::new(t!("gui.mods_running_hint").to_string()).weak().small());
+                ui.label(
+                    egui::RichText::new(t!("gui.mods_running_hint").to_string())
+                        .weak()
+                        .small(),
+                );
                 // One row, right-aligned (a bare right-to-left layout would claim
                 // all the remaining height and push the button to the bottom).
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 0.0),
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
-                        if ui.button(t!("gui.mods_running_reload").to_string()).clicked() {
+                        if ui
+                            .button(t!("gui.mods_running_reload").to_string())
+                            .clicked()
+                        {
                             reload = true;
                         }
                     },
@@ -10012,13 +10070,13 @@ impl Gui {
                     // Reactions and the raised hand, as in the official
                     // client: they travel on the call, everyone sees them.
                     let hand_up = call.raised_hands.contains(&self.snap.me);
-                    let hand = self
-                        .emoji_icon_button(ui, "raised_hand")
-                        .on_hover_text(if hand_up {
-                            t!("gui.lower_hand").to_string()
-                        } else {
-                            t!("gui.raise_hand").to_string()
-                        });
+                    let hand =
+                        self.emoji_icon_button(ui, "raised_hand")
+                            .on_hover_text(if hand_up {
+                                t!("gui.lower_hand").to_string()
+                            } else {
+                                t!("gui.raise_hand").to_string()
+                            });
                     if hand_up {
                         ui.painter().rect_stroke(
                             hand.rect.expand(1.0),
@@ -10079,7 +10137,11 @@ impl Gui {
 
             // The huddle invite picker belongs to this window: drawn on the
             // main one it would open behind the call.
-            if self.people_pick.as_ref().is_some_and(|p| p.ring_into.is_some()) {
+            if self
+                .people_pick
+                .as_ref()
+                .is_some_and(|p| p.ring_into.is_some())
+            {
                 self.people_pick_dialog(ctx);
             }
 
@@ -10269,7 +10331,8 @@ impl Gui {
             .unwrap_or_default();
         if !reactions.is_empty() {
             // They rise and fade: keep drawing until they are gone.
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
         }
         let mut row_h = 0.0;
         ui.horizontal_wrapped(|ui| {
@@ -10301,7 +10364,13 @@ impl Gui {
                                 None => {
                                     let (rect, resp) =
                                         ui.allocate_exact_size(avatar, egui::Sense::hover());
-                                    paint_initials(ui.painter(), rect, u, &name, HUDDLE_AVATAR / 2.0);
+                                    paint_initials(
+                                        ui.painter(),
+                                        rect,
+                                        u,
+                                        &name,
+                                        HUDDLE_AVATAR / 2.0,
+                                    );
                                     resp
                                 }
                             };
@@ -10316,7 +10385,14 @@ impl Gui {
                                 paint_muted_badge(ui.painter(), avatar_resp.rect);
                             }
                             if hands.contains(u) {
-                                self.paint_tile_emoji(ui, "raised_hand", avatar_resp.rect, 0.0, 1.0, false);
+                                self.paint_tile_emoji(
+                                    ui,
+                                    "raised_hand",
+                                    avatar_resp.rect,
+                                    0.0,
+                                    1.0,
+                                    false,
+                                );
                             }
                             // The latest reaction of theirs, rising and fading
                             // over its few seconds.
@@ -10325,7 +10401,14 @@ impl Gui {
                                     / crate::calls::live::REACTION_TTL.as_secs_f32())
                                 .clamp(0.0, 1.0);
                                 let emoji = r.emoji.clone();
-                                self.paint_tile_emoji(ui, &emoji, avatar_resp.rect, t, 1.0 - t * t, true);
+                                self.paint_tile_emoji(
+                                    ui,
+                                    &emoji,
+                                    avatar_resp.rect,
+                                    t,
+                                    1.0 - t * t,
+                                    true,
+                                );
                             }
                             ui.add_space(HUDDLE_GAP);
                             // One line, ellipsized: it bounds the row's height,
@@ -10354,7 +10437,11 @@ impl Gui {
         right: bool,
     ) {
         let size = HUDDLE_AVATAR * 0.38;
-        let corner = if right { avatar.right_top() } else { avatar.left_top() };
+        let corner = if right {
+            avatar.right_top()
+        } else {
+            avatar.left_top()
+        };
         let center = corner + egui::vec2(0.0, size * 0.3 - rise * HUDDLE_AVATAR * 0.5);
         let rect = egui::Rect::from_center_size(center, egui::vec2(size, size));
         let tex = self.emoji_texture(ui.ctx(), name);
@@ -10410,7 +10497,7 @@ fn open_external(ctx: &egui::Context, url: &str) {
 
 #[cfg(test)]
 mod people_search_tests {
-    use super::{people_search_due, PEOPLE_SEARCH_DEBOUNCE};
+    use super::{PEOPLE_SEARCH_DEBOUNCE, people_search_due};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -10418,7 +10505,12 @@ mod people_search_tests {
         let t0 = Instant::now();
         let later = t0 + PEOPLE_SEARCH_DEBOUNCE;
         // Still typing: not yet.
-        assert!(!people_search_due("dani", "", Some(t0), t0 + Duration::from_millis(100)));
+        assert!(!people_search_due(
+            "dani",
+            "",
+            Some(t0),
+            t0 + Duration::from_millis(100)
+        ));
         // Paused: send.
         assert!(people_search_due("dani", "", Some(t0), later));
         // Already sent that query: no repeat.
@@ -10942,7 +11034,10 @@ mod channel_mention_tests {
     #[test]
     fn the_workspace_name_wins_over_the_one_in_the_message() {
         let channels = vec![row("C1", "generale")];
-        assert_eq!(channel_mention_label("C1", "vecchio-nome", &channels), "generale");
+        assert_eq!(
+            channel_mention_label("C1", "vecchio-nome", &channels),
+            "generale"
+        );
     }
 
     /// An id in no list: the message's own label is all there is.
@@ -11388,7 +11483,10 @@ mod snapshot_tests {
                 });
             });
             h.run();
-            assert!(col_left.get() > 0.0, "case `{label}`: the harness never ran");
+            assert!(
+                col_left.get() > 0.0,
+                "case `{label}`: the harness never ran"
+            );
             assert!(
                 content_right.get() <= col_left.get() + COL + 1.0,
                 "body kind `{label}` ran past its column: content reaches \
@@ -11636,7 +11734,10 @@ mod snapshot_tests {
         // One frame so the composer allocates its id and the per-conversation
         // draft is bound; only then is it focused.
         h.run();
-        let id = h.state().composer_id.expect("the composer allocated its id");
+        let id = h
+            .state()
+            .composer_id
+            .expect("the composer allocated its id");
         h.ctx.memory_mut(|m| m.request_focus(id));
         h.run();
         assert!(
@@ -11661,7 +11762,10 @@ mod snapshot_tests {
         });
         h.run();
 
-        let after = h.state().composer_id.expect("the composer allocated its id");
+        let after = h
+            .state()
+            .composer_id
+            .expect("the composer allocated its id");
         assert_eq!(
             after, id,
             "the composer's `TextEdit` id changed when the typing row appeared: \
@@ -12312,7 +12416,11 @@ mod snapshot_tests {
         h.ctx.memory_mut(|m| m.request_focus(main_composer_id()));
         h.run();
         type_text(&mut h, "@gi");
-        assert_eq!(h.state().input, "@gi", "the composer did not take the typing");
+        assert_eq!(
+            h.state().input,
+            "@gi",
+            "the composer did not take the typing"
+        );
 
         use egui_kittest::kittest::Queryable;
         h.get_by_label("@Giulia Conti").simulate_click();
@@ -12863,7 +12971,12 @@ mod snapshot_tests {
         let image = egui_kittest::wgpu::TestRenderer::new().render(&h);
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/screenshot.png");
         image.save(&out).expect("save the screenshot");
-        eprintln!("wrote {} ({}x{})", out.display(), image.width(), image.height());
+        eprintln!(
+            "wrote {} ({}x{})",
+            out.display(),
+            image.width(),
+            image.height()
+        );
     }
 
     /// The mods consent dialog: what a mod asks for, as checkboxes. Covers a
@@ -12979,7 +13092,8 @@ mod snapshot_tests {
                         egress_allowed: vec!["api.example.com".into()],
                         egress_added: vec!["localhost:11434".into()],
                         error: Some(
-                            t!("gui.mods_access_bad_host", locale = "it", host = "http://x").to_string(),
+                            t!("gui.mods_access_bad_host", locale = "it", host = "http://x")
+                                .to_string(),
                         ),
                         ..Default::default()
                     },
@@ -13095,8 +13209,7 @@ mod snapshot_tests {
     #[test]
     #[cfg(feature = "mods")]
     fn mods_running_window() {
-        let fixture =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hello-mod");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hello-mod");
         let root = std::env::temp_dir().join(format!("slaq-snap-running-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mut consent = crate::mods::consent::Consent::default();

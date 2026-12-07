@@ -12,8 +12,18 @@ fn mod_command_runs_a_component_end_to_end() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/hello-mod");
     let out = std::process::Command::new(exe)
         .args([
-            "mod", "--dir", dir, "--channel", "C0T", "--ts", "1.000000", "--author", "U0",
-            "--text", "hi", "--grant-all",
+            "mod",
+            "--dir",
+            dir,
+            "--channel",
+            "C0T",
+            "--ts",
+            "1.000000",
+            "--author",
+            "U0",
+            "--text",
+            "hi",
+            "--grant-all",
         ])
         .output()
         .expect("run `slaq mod`");
@@ -39,8 +49,17 @@ fn mod_command_denies_without_grants() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/hello-mod");
     let out = std::process::Command::new(exe)
         .args([
-            "mod", "--dir", dir, "--channel", "C0T", "--ts", "1.000000", "--author", "U0",
-            "--text", "hi",
+            "mod",
+            "--dir",
+            dir,
+            "--channel",
+            "C0T",
+            "--ts",
+            "1.000000",
+            "--author",
+            "U0",
+            "--text",
+            "hi",
         ])
         .output()
         .expect("run `slaq mod`");
@@ -103,7 +122,13 @@ fn mods_cli_grant_list_revoke_end_to_end() {
     };
 
     // grant: messages.read (scope snapshotted from the manifest) + store.kv
-    let out = run(&["mods", "grant", "dev.slaq.hello", "messages.read", "store.kv"]);
+    let out = run(&[
+        "mods",
+        "grant",
+        "dev.slaq.hello",
+        "messages.read",
+        "store.kv",
+    ]);
     assert!(
         out.status.success(),
         "grant failed: {}",
@@ -131,7 +156,10 @@ fn mods_cli_grant_list_revoke_end_to_end() {
     );
     let out = run(&["mods", "list"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(!stdout.contains("read scope:"), "scope must be gone: {stdout}");
+    assert!(
+        !stdout.contains("read scope:"),
+        "scope must be gone: {stdout}"
+    );
     let persisted = std::fs::read_to_string(&grants).expect("read store");
     assert!(persisted.contains("store.kv"), "{persisted}");
     assert!(!persisted.contains("messages.read"), "{persisted}");

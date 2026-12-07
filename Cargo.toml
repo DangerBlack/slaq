@@ -1,6 +1,6 @@
 [package]
 name = "slaq"
-version = "0.11.8"
+version = "0.11.9"
 edition = "2024"
 description = "A lightweight native client for Slack, with huddles"
 authors = ["Daniele Baschieri"]
@@ -11,9 +11,9 @@ keywords = ["slack", "chat", "huddle", "egui"]
 categories = ["command-line-utilities"]
 
 [features]
-# La TUI è sempre presente. La GUI è opzionale: chi usa il client via SSH o
-# vuole la build più leggera compila senza, e non tira dentro né egui né uno
-# stack grafico.
+# The TUI is always there. The GUI is optional: whoever uses the client over
+# SSH or wants the lightest build compiles without it, and pulls in neither
+# egui nor a graphics stack.
 default = ["gui", "vp8"]
 gui = ["dep:eframe", "dep:egui", "dep:rfd", "dep:arboard", "video"]
 # Showing a screen someone else is sharing. Separate because it is the only
@@ -55,12 +55,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # a tokio runtime too). Guarded by `keyring_store_persists`.
 keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 webrtc = "0.12"
-rodio = "0.19"
 cpal = "0.15"
-# Cancellazione d'eco, soppressione del rumore e AGC: porting in Rust puro
-# del modulo audio di WebRTC. Nessuna dipendenza C++, quindi il binario resta
-# autosufficiente su qualunque macchina. `examples` porterebbe clap e cpal
-# suoi, che non servono.
+# Echo cancellation, noise suppression and AGC: a pure-Rust port of WebRTC's
+# audio processing module. No C++ dependency, so the binary stays
+# self-contained on any machine. `examples` would bring its own clap and cpal,
+# which are not needed.
 sonora = { version = "0.2", default-features = false }
 # VP8, for a shared screen. Built from source so the binary stays
 # self-contained; it needs nasm and the llvm-tools rustup component to build.
@@ -70,8 +69,8 @@ shiguredo_libvpx = { version = "2026.1", features = ["source-build"], optional =
 openh264 = { version = "0.9", optional = true }
 # AV1, which is what Slack shares a screen in. Pure Rust: no C toolchain.
 rav1d = { version = "1.1", optional = true }
-# Immagini dagli appunti: egui espone solo il testo, e uno screenshot
-# incollato è metà delle conversazioni tecniche.
+# Images from the clipboard: egui exposes only text, and a pasted screenshot
+# is half of every technical conversation.
 arboard = { version = "3", default-features = false, features = ["image-data"], optional = true }
 opus = "0.3"
 screenshots = "0.6"

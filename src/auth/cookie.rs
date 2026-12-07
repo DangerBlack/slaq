@@ -18,8 +18,8 @@ pub fn extract_d_cookie(slack_dir: &Path) -> Result<String> {
     info!("Reading cookies from: {cookies_db:?}");
 
     // Read the encrypted cookie value from SQLite
-    let conn = rusqlite::Connection::open(&cookies_db)
-        .context("Failed to open Slack Cookies database")?;
+    let conn =
+        rusqlite::Connection::open(&cookies_db).context("Failed to open Slack Cookies database")?;
 
     let encrypted_value: Vec<u8> = conn
         .query_row(
@@ -37,15 +37,17 @@ pub fn extract_d_cookie(slack_dir: &Path) -> Result<String> {
 
     let decrypted = decrypt_chromium_cookie(&encrypted_value, password.as_bytes())?;
 
-    let db_version: String = conn.query_row(
-        "SELECT value FROM meta WHERE key = 'version'",
-        [],
-        |row| row.get(0),
-    ).context("Failed to read Slack cookie database version")?;
-    let db_version = db_version.parse().context("Invalid Slack cookie database version")?;
+    let db_version: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |row| {
+            row.get(0)
+        })
+        .context("Failed to read Slack cookie database version")?;
+    let db_version = db_version
+        .parse()
+        .context("Invalid Slack cookie database version")?;
     let cookie_bytes = cookie_value_without_host_digest(&decrypted, db_version)?;
-    let cookie_str = String::from_utf8(cookie_bytes.to_vec())
-        .context("Decrypted cookie is not valid UTF-8")?;
+    let cookie_str =
+        String::from_utf8(cookie_bytes.to_vec()).context("Decrypted cookie is not valid UTF-8")?;
 
     info!("Successfully decrypted d cookie");
     Ok(cookie_str)
@@ -97,7 +99,7 @@ fn get_slack_safe_storage_password() -> Result<String> {
 /// service/username attributes used by the Rust keyring crate.
 #[cfg(target_os = "linux")]
 fn get_linux_slack_safe_storage_password() -> Result<Option<String>> {
-    use secret_service::{blocking::SecretService, EncryptionType};
+    use secret_service::{EncryptionType, blocking::SecretService};
     use std::collections::HashMap;
 
     let service = SecretService::connect(EncryptionType::Dh)
@@ -117,10 +119,15 @@ fn get_linux_slack_safe_storage_password() -> Result<Option<String>> {
         None => return Ok(None),
     };
     if items.unlocked.is_empty() {
-        item.unlock().context("Failed to unlock Slack safeStorage item")?;
+        item.unlock()
+            .context("Failed to unlock Slack safeStorage item")?;
     }
-    let secret = item.get_secret().context("Failed to read Slack safeStorage item")?;
-    Ok(Some(String::from_utf8(secret).context("Slack safeStorage password is not UTF-8")?))
+    let secret = item
+        .get_secret()
+        .context("Failed to read Slack safeStorage item")?;
+    Ok(Some(
+        String::from_utf8(secret).context("Slack safeStorage password is not UTF-8")?,
+    ))
 }
 
 /// Decrypt a Chromium/Electron encrypted cookie value.
@@ -130,7 +137,7 @@ fn get_linux_slack_safe_storage_password() -> Result<Option<String>> {
 /// Key derivation: PBKDF2-SHA1 with salt "saltysalt", one iteration on Linux
 /// IV: 16 bytes of ASCII space (0x20)
 pub fn decrypt_chromium_cookie(encrypted: &[u8], password: &[u8]) -> Result<Vec<u8>> {
-    use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
+    use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 
     type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
@@ -147,13 +154,8 @@ pub fn decrypt_chromium_cookie(encrypted: &[u8], password: &[u8]) -> Result<Vec<
 
     let mut key = [0u8; 16];
     let iterations = if cfg!(target_os = "linux") { 1 } else { 1003 };
-    pbkdf2::pbkdf2::<hmac::Hmac<sha1::Sha1>>(
-        password,
-        b"saltysalt",
-        iterations,
-        &mut key,
-    )
-    .map_err(|e| anyhow::anyhow!("PBKDF2 failed: {e}"))?;
+    pbkdf2::pbkdf2::<hmac::Hmac<sha1::Sha1>>(password, b"saltysalt", iterations, &mut key)
+        .map_err(|e| anyhow::anyhow!("PBKDF2 failed: {e}"))?;
 
     let iv = [0x20u8; 16];
     let mut buf = ciphertext.to_vec();
@@ -182,7 +184,7 @@ mod tests {
 
     #[test]
     fn test_decrypt_chromium_cookie_roundtrip() {
-        use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+        use aes::cipher::{BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
         type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
 
         let password = b"test-key";
@@ -191,7 +193,8 @@ mod tests {
         // Encrypt
         let mut key = [0u8; 16];
         let iterations = if cfg!(target_os = "linux") { 1 } else { 1003 };
-        pbkdf2::pbkdf2::<hmac::Hmac<sha1::Sha1>>(password, b"saltysalt", iterations, &mut key).unwrap();
+        pbkdf2::pbkdf2::<hmac::Hmac<sha1::Sha1>>(password, b"saltysalt", iterations, &mut key)
+            .unwrap();
         let iv = [0x20u8; 16];
         let mut buf = plaintext.to_vec();
         buf.extend_from_slice(&[0u8; 16]); // padding room
@@ -213,9 +216,15 @@ mod tests {
         use sha2::{Digest, Sha256};
         let mut value = Sha256::digest(b".slack.com").to_vec();
         value.extend_from_slice(b"xoxd-test");
-        assert_eq!(cookie_value_without_host_digest(&value, 24).unwrap(), b"xoxd-test");
+        assert_eq!(
+            cookie_value_without_host_digest(&value, 24).unwrap(),
+            b"xoxd-test"
+        );
         value[0] ^= 1;
         assert!(cookie_value_without_host_digest(&value, 24).is_err());
-        assert_eq!(cookie_value_without_host_digest(b"legacy", 23).unwrap(), b"legacy");
+        assert_eq!(
+            cookie_value_without_host_digest(b"legacy", 23).unwrap(),
+            b"legacy"
+        );
     }
 }

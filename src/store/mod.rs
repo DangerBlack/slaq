@@ -10,7 +10,7 @@
 
 use crate::api::client::{ChannelInfo, UserInfo};
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,6 +22,7 @@ pub struct Store {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct CachedChannel {
     pub id: String,
     pub name: String,
@@ -38,6 +39,7 @@ pub struct CachedChannel {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct CachedMessage {
     pub ts: String,
     pub user: String,
@@ -74,8 +76,8 @@ impl Store {
         let base = match std::env::var_os("XDG_DATA_HOME") {
             Some(v) if !v.is_empty() => PathBuf::from(v),
             _ => {
-                let home = std::env::var_os("HOME")
-                    .context("neither XDG_DATA_HOME nor HOME is set")?;
+                let home =
+                    std::env::var_os("HOME").context("neither XDG_DATA_HOME nor HOME is set")?;
                 PathBuf::from(home).join(".local").join("share")
             }
         };
@@ -132,8 +134,7 @@ impl Store {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!("disk cache unavailable ({e}); using memory");
-                Self::open_in_memory()
-                    .expect("an in-memory SQLite cache cannot fail")
+                Self::open_in_memory().expect("an in-memory SQLite cache cannot fail")
             }
         }
     }
@@ -148,9 +149,9 @@ impl Store {
     }
 
     fn migrate(&self) -> Result<()> {
-        let version: i64 =
-            self.conn
-                .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let version: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
 
         if version < 1 {
             self.conn.execute_batch(
@@ -353,13 +354,7 @@ impl Store {
                    updated_at   = excluded.updated_at",
             )?;
             for u in users {
-                stmt.execute(params![
-                    u.id,
-                    u.name,
-                    u.real_name,
-                    u.display_name,
-                    now
-                ])?;
+                stmt.execute(params![u.id, u.name, u.real_name, u.display_name, now])?;
             }
         }
         tx.commit()?;
@@ -569,6 +564,7 @@ impl Store {
     }
 
     /// A thread's replies, root included, oldest first.
+    #[cfg(test)]
     pub fn thread_messages(&self, channel_id: &str, thread_ts: &str) -> Result<Vec<CachedMessage>> {
         let mut stmt = self.conn.prepare(
             "SELECT ts, user, text, subtype, thread_ts, reply_count, raw
@@ -619,8 +615,9 @@ impl Store {
     }
 
     pub fn clear(&self) -> Result<()> {
-        self.conn
-            .execute_batch("DELETE FROM messages; DELETE FROM channels; DELETE FROM users; DELETE FROM meta;")?;
+        self.conn.execute_batch(
+            "DELETE FROM messages; DELETE FROM channels; DELETE FROM users; DELETE FROM meta;",
+        )?;
         Ok(())
     }
 }
@@ -638,8 +635,11 @@ mod tests {
     fn round_trip_messages_ordered_oldest_first() {
         let mut s = Store::open_in_memory().unwrap();
         // inserted out of order on purpose
-        s.upsert_messages("C1", &[msg("1712345680.000100", "b"), msg("1712345670.000100", "a")])
-            .unwrap();
+        s.upsert_messages(
+            "C1",
+            &[msg("1712345680.000100", "b"), msg("1712345670.000100", "a")],
+        )
+        .unwrap();
 
         let got = s.messages("C1", 10).unwrap();
         assert_eq!(got.len(), 2);
@@ -650,8 +650,10 @@ mod tests {
     #[test]
     fn upsert_is_idempotent_and_updates() {
         let mut s = Store::open_in_memory().unwrap();
-        s.upsert_messages("C1", &[msg("1712345670.000100", "originale")]).unwrap();
-        s.upsert_messages("C1", &[msg("1712345670.000100", "modificato")]).unwrap();
+        s.upsert_messages("C1", &[msg("1712345670.000100", "originale")])
+            .unwrap();
+        s.upsert_messages("C1", &[msg("1712345670.000100", "modificato")])
+            .unwrap();
 
         assert_eq!(s.message_count("C1").unwrap(), 1, "no duplicate");
         assert_eq!(s.messages("C1", 10).unwrap()[0].text, "modificato");
@@ -661,8 +663,14 @@ mod tests {
     fn ts_ordering_is_numeric_not_lexicographic() {
         let mut s = Store::open_in_memory().unwrap();
         // "9999999999" > "10000000000" lexicographically, but not numerically
-        s.upsert_messages("C1", &[msg("10000000000.000000", "nuovo"), msg("9999999999.000000", "vecchio")])
-            .unwrap();
+        s.upsert_messages(
+            "C1",
+            &[
+                msg("10000000000.000000", "nuovo"),
+                msg("9999999999.000000", "vecchio"),
+            ],
+        )
+        .unwrap();
 
         assert_eq!(s.newest_ts("C1").unwrap().unwrap(), "10000000000.000000");
         assert_eq!(s.oldest_ts("C1").unwrap().unwrap(), "9999999999.000000");
@@ -672,7 +680,13 @@ mod tests {
     fn message_without_ts_is_skipped_not_fabricated() {
         let mut s = Store::open_in_memory().unwrap();
         let written = s
-            .upsert_messages("C1", &[json!({ "text": "senza ts" }), msg("1712345670.000100", "ok")])
+            .upsert_messages(
+                "C1",
+                &[
+                    json!({ "text": "senza ts" }),
+                    msg("1712345670.000100", "ok"),
+                ],
+            )
             .unwrap();
         assert_eq!(written, 1);
         assert_eq!(s.message_count("C1").unwrap(), 1);
@@ -731,17 +745,22 @@ mod tests {
     #[test]
     fn thread_broadcast_stays_in_the_timeline() {
         let mut s = Store::open_in_memory().unwrap();
-        s.upsert_messages("C1", &[json!({
-            "ts": "101.000000", "user": "U2", "text": "anche nel canale",
-            "thread_ts": "100.000000", "subtype": "thread_broadcast"
-        })]).unwrap();
+        s.upsert_messages(
+            "C1",
+            &[json!({
+                "ts": "101.000000", "user": "U2", "text": "anche nel canale",
+                "thread_ts": "100.000000", "subtype": "thread_broadcast"
+            })],
+        )
+        .unwrap();
         assert_eq!(s.messages("C1", 10).unwrap().len(), 1);
     }
 
     #[test]
     fn delete_removes_and_reports_whether_it_existed() {
         let s_ = &mut Store::open_in_memory().unwrap();
-        s_.upsert_messages("C1", &[msg("100.000000", "ciao")]).unwrap();
+        s_.upsert_messages("C1", &[msg("100.000000", "ciao")])
+            .unwrap();
 
         assert!(s_.delete_message("C1", "100.000000").unwrap());
         assert_eq!(s_.message_count("C1").unwrap(), 0);

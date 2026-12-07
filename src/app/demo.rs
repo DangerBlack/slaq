@@ -455,6 +455,7 @@ fn seed_notifications(s: &mut AppState) {
 /// `readme_screenshot` generator in `gui`): a fictional team in launch week,
 /// with emoji, reactions, a thread, a running huddle and a Second Brain note.
 /// [`seed`] stays the review fixture the snapshot tests compare against.
+#[cfg(test)]
 pub fn seed_showcase(s: &mut AppState) {
     // Replace what [`seed`] put in (it runs first, through `App::demo`).
     s.channels = Arc::new(Vec::new());
@@ -481,14 +482,24 @@ pub fn seed_showcase(s: &mut AppState) {
         ("U_TOM", "Tom Becker", true),
         ("U_CI", "ci-bot", true),
     ];
-    s.user_names = Arc::new(people.iter().map(|(id, n, _)| (id.to_string(), n.to_string())).collect());
+    s.user_names = Arc::new(
+        people
+            .iter()
+            .map(|(id, n, _)| (id.to_string(), n.to_string()))
+            .collect(),
+    );
     s.usernames = Arc::new(
         people
             .iter()
             .map(|(_, n, _)| (n.to_lowercase().replace(' ', "."), n.to_string()))
             .collect(),
     );
-    s.presence = Arc::new(people.iter().map(|(id, _, on)| (id.to_string(), *on)).collect());
+    s.presence = Arc::new(
+        people
+            .iter()
+            .map(|(id, _, on)| (id.to_string(), *on))
+            .collect(),
+    );
     s.user_status = Arc::new(
         [
             ("U_MAYA", ":headphones:", "Deep focus"),
@@ -516,10 +527,21 @@ pub fn seed_showcase(s: &mut AppState) {
         ("C_RANDOM", "random", false, None),
         ("D_MAYA", "Maya Chen", true, Some("U_MAYA")),
         ("D_LEO", "Leo Park", true, Some("U_LEO")),
-        ("M_CREW", "Maya Chen, Leo Park, Tom Becker", true, Some("U_TOM")),
+        (
+            "M_CREW",
+            "Maya Chen, Leo Park, Tom Becker",
+            true,
+            Some("U_TOM"),
+        ),
     ];
     for (id, name, is_dm, peer) in rows {
-        ensure_channel(s, id.to_string(), name.to_string(), *is_dm, peer.map(str::to_string));
+        ensure_channel(
+            s,
+            id.to_string(),
+            name.to_string(),
+            *is_dm,
+            peer.map(str::to_string),
+        );
     }
     {
         let ch = Arc::make_mut(&mut s.channels);
@@ -538,7 +560,11 @@ pub fn seed_showcase(s: &mut AppState) {
             }
         }
     }
-    s.selected_channel = s.channels.iter().position(|c| c.id == "C_LAUNCH").unwrap_or(0);
+    s.selected_channel = s
+        .channels
+        .iter()
+        .position(|c| c.id == "C_LAUNCH")
+        .unwrap_or(0);
 
     let question = "1792138800.000500";
     let msgs = serde_json::json!([
@@ -638,7 +664,9 @@ pub fn seed_showcase(s: &mut AppState) {
     s.decorations = Arc::new(
         [(
             "C_LAUNCH".to_string(),
-            [(question.to_string(), vec![note.to_string()])].into_iter().collect(),
+            [(question.to_string(), vec![note.to_string()])]
+                .into_iter()
+                .collect(),
         )]
         .into_iter()
         .collect(),

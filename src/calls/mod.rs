@@ -42,28 +42,26 @@ use anyhow::{Context, Result};
 mod audio;
 pub mod huddle_data;
 pub mod live;
-pub mod wav;
 pub mod screen;
 #[cfg(feature = "vp8")]
 pub mod screen_send;
 pub mod session;
 pub mod signaling;
 mod video;
+pub mod wav;
 
 // Local media capture: microphone and screen.
 #[allow(unused_imports)]
 pub use audio::AudioManager;
-#[cfg(feature = "vp8")]
-#[allow(unused_imports)]
-pub use video::ScreenShareManager;
-#[allow(unused_imports)]
-pub use video::VideoManager;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CallState {
     Idle,
     /// A room registered over REST, but without media: the signaling is missing.
-    RoomCreated { channel_id: String, call_id: String },
+    RoomCreated {
+        channel_id: String,
+        call_id: String,
+    },
 }
 
 pub struct CallSystem {
@@ -79,10 +77,6 @@ impl CallSystem {
             channel_id,
             state: CallState::Idle,
         }
-    }
-
-    pub fn state(&self) -> &CallState {
-        &self.state
     }
 
     /// Calls `rooms.join` and reports the shape of the response, then leaves
@@ -134,7 +128,10 @@ impl CallSystem {
             .to_string();
 
         println!();
-        println!("{}", serde_json::to_string_pretty(&redact(&resp, show_secrets))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&redact(&resp, show_secrets))?
+        );
         println!();
 
         match free_willy {
@@ -153,7 +150,14 @@ impl CallSystem {
                     Some(url) => println!("  signaling: {url}"),
                     None => println!("  ⚠ no SignalingUrl: unexpected shape"),
                 }
-                println!("  attendee:  {}", if attendee_id.is_empty() { "(absent)" } else { &attendee_id });
+                println!(
+                    "  attendee:  {}",
+                    if attendee_id.is_empty() {
+                        "(absent)"
+                    } else {
+                        &attendee_id
+                    }
+                );
             }
             None => {
                 println!("⚠ no `free_willy`: response on the legacy ScreenHero branch.");
@@ -167,8 +171,17 @@ impl CallSystem {
         };
 
         if connect || audio {
-            self.connect_signaling(free_willy, audio, hold_secs, dump_sdp.as_deref(), &call_id, unmuted, interactive, devices)
-                .await?;
+            self.connect_signaling(
+                free_willy,
+                audio,
+                hold_secs,
+                dump_sdp.as_deref(),
+                &call_id,
+                unmuted,
+                interactive,
+                devices,
+            )
+            .await?;
         } else {
             // `rooms.join` allocates a *prewarmed* room: it enrols nobody until
             // you connect to the SFU. A room nobody enters is closed by Slack in
@@ -198,7 +211,7 @@ impl CallSystem {
         interactive: bool,
         devices: &crate::calls::session::Devices,
     ) -> Result<()> {
-        use crate::calls::signaling::{frame_type, SignalingClient};
+        use crate::calls::signaling::{SignalingClient, frame_type};
 
         let fw = free_willy.context("no `free_willy`: nothing to connect")?;
 
@@ -255,7 +268,11 @@ impl CallSystem {
             println!();
             println!(
                 "→ negoziazione media (audio, {})",
-                if unmuted { "microphone OPEN" } else { "declared muted" }
+                if unmuted {
+                    "microphone OPEN"
+                } else {
+                    "declared muted"
+                }
             );
             // Note: `muted` is only what is declared to the SFU. The
             // microphone is opened and transmits anyway, which is a
@@ -295,13 +312,10 @@ impl CallSystem {
             }
             // The signaling has to be served while holding the session too:
             // the server sends a ping every 10 s and closes if it gets no answer.
-            let deadline =
-                tokio::time::Instant::now() + std::time::Duration::from_secs(hold_secs);
-            let mut ping_timer = tokio::time::interval(
-                std::time::Duration::from_millis(
-                    crate::calls::signaling::PING_INTERVAL_MS,
-                ),
-            );
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(hold_secs);
+            let mut ping_timer = tokio::time::interval(std::time::Duration::from_millis(
+                crate::calls::signaling::PING_INTERVAL_MS,
+            ));
             // The first tick fires immediately: it is consumed so as not to
             // send a redundant ping right after the JOIN.
             ping_timer.tick().await;
@@ -552,8 +566,8 @@ impl CallSystem {
             println!("  ⚠ LEAVE on signaling failed: {e:#}");
         }
         let api = ApiClient::new(self.creds.clone());
-        let _leave_attendee = pick(fw.get("attendee"), &["AttendeeId", "attendeeId"])
-            .unwrap_or_default();
+        let _leave_attendee =
+            pick(fw.get("attendee"), &["AttendeeId", "attendeeId"]).unwrap_or_default();
         // No `rooms.leave`: the official client does not use it. The room
         // closes when the Chime attendee leaves, that is, with the `LEAVE` above.
         let _ = (&api, call_id);
@@ -605,32 +619,6 @@ fn frame_name(t: i32) -> String {
     }
 }
 
-/// Leaves the room over REST, which does not depend on the signaling
-/// socket.
-///
-/// The errors are benign by definition: if the room is gone, having left is
-/// exactly the intended result.
-async fn leave_room(
-    api: &crate::api::Client,
-    channel: &str,
-    call_id: &str,
-    attendee_id: &str,
-) {
-    if call_id.is_empty() {
-        return;
-    }
-    match api.rooms_leave(channel, call_id, attendee_id, "left").await {
-        Ok(v) if v.get("ok").and_then(|o| o.as_bool()) == Some(true) => {
-            println!("✓ left the room");
-        }
-        Ok(v) => println!(
-            "  room: {}",
-            v.get("error").and_then(|e| e.as_str()).unwrap_or("risposta inattesa")
-        ),
-        Err(e) => println!("  ⚠ rooms.leave failed: {e:#}"),
-    }
-}
-
 /// Hides the sensitive values before printing them.
 ///
 /// The response contains a `joinToken` and credentials: they end up in the
@@ -653,14 +641,19 @@ fn redact(v: &serde_json::Value, show_secrets: bool) -> serde_json::Value {
                     let hit = SENSITIVE.iter().any(|s| lower.contains(s));
                     if hit {
                         if let Value::String(s) = val {
-                            return (k.clone(), Value::String(format!("<{} caratteri nascosti>", s.len())));
+                            return (
+                                k.clone(),
+                                Value::String(format!("<{} caratteri nascosti>", s.len())),
+                            );
                         }
                     }
                     (k.clone(), redact(val, show_secrets))
                 })
                 .collect(),
         ),
-        Value::Array(items) => Value::Array(items.iter().map(|i| redact(i, show_secrets)).collect()),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|i| redact(i, show_secrets)).collect())
+        }
         other => other.clone(),
     }
 }

@@ -429,7 +429,12 @@ mod tests {
     fn every_palette_field_has_a_role() {
         assert_eq!(Role::ALL.len(), 35);
         for r in Role::ALL {
-            assert_eq!(Role::from_name(r.name()), Some(*r), "round-trip {}", r.name());
+            assert_eq!(
+                Role::from_name(r.name()),
+                Some(*r),
+                "round-trip {}",
+                r.name()
+            );
         }
         let mut names: Vec<&str> = Role::ALL.iter().map(|r| r.name()).collect();
         names.sort();

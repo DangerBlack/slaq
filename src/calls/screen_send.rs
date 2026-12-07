@@ -16,7 +16,7 @@
 //! that the SFU routes content on. Nothing is asked for on receive.
 
 use crate::calls::session::build_peer_connection;
-use crate::calls::signaling::{chime, SignalingClient, MEDIA_TYPE_VIDEO};
+use crate::calls::signaling::{MEDIA_TYPE_VIDEO, SignalingClient, chime};
 use crate::calls::video::SCREEN_SEND_FPS;
 use anyhow::{Context, Result};
 use std::sync::Arc;
@@ -68,10 +68,7 @@ impl ContentShare {
         let mut sig = SignalingClient::connect(signaling_url, &content_token)
             .await
             .context("share signaling unreachable")?;
-        let (ack, _early) = sig
-            .join()
-            .await
-            .context("share JOIN rejected")?;
+        let (ack, _early) = sig.join().await.context("share JOIN rejected")?;
 
         let pc = build_peer_connection(ack.turn_credentials.as_ref()).await?;
 
@@ -158,11 +155,10 @@ impl ContentShare {
         );
         debug!("share answer SDP:\n{answer_sdp}");
         pc.set_remote_description(
-            RTCSessionDescription::answer(answer_sdp)
-                .context("invalid share sdp_answer")?,
+            RTCSessionDescription::answer(answer_sdp).context("invalid share sdp_answer")?,
         )
         .await
-            .context("share set_remote_description failed")?;
+        .context("share set_remote_description failed")?;
 
         for sender in pc.get_senders().await {
             let params = sender.get_parameters().await;
@@ -190,7 +186,12 @@ impl ContentShare {
         spawn_silent_audio(audio, sharing.clone());
 
         info!("screen sharing started");
-        Ok(Self { sig, pc, sharing, stop: Some(stop_tx) })
+        Ok(Self {
+            sig,
+            pc,
+            sharing,
+            stop: Some(stop_tx),
+        })
     }
 
     /// Stops publishing and leaves the content session.
@@ -215,17 +216,14 @@ impl ContentShare {
 /// and sending, which is what the SFU expects of the content attendee.
 fn spawn_silent_audio(track: Arc<TrackLocalStaticSample>, sharing: Arc<AtomicBool>) {
     tokio::spawn(async move {
-        let mut encoder = match opus::Encoder::new(
-            48_000,
-            opus::Channels::Stereo,
-            opus::Application::Voip,
-        ) {
-            Ok(e) => e,
-            Err(e) => {
-                warn!("silent Opus encoder not created: {e}");
-                return;
-            }
-        };
+        let mut encoder =
+            match opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Voip) {
+                Ok(e) => e,
+                Err(e) => {
+                    warn!("silent Opus encoder not created: {e}");
+                    return;
+                }
+            };
         // 20 ms of stereo at 48 kHz is the Opus frame size the SFU expects.
         let pcm = vec![0i16; 960 * 2];
         let mut out = vec![0u8; 4_000];

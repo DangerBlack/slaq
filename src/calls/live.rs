@@ -7,7 +7,7 @@
 
 use crate::auth::Credentials;
 use crate::calls::session::{Devices, MediaSession};
-use crate::calls::signaling::{frame_type, slack_user_from_external_id, SignalingClient};
+use crate::calls::signaling::{SignalingClient, frame_type, slack_user_from_external_id};
 use anyhow::{Context, Result};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -86,7 +86,10 @@ fn apply_incoming(st: &mut CallStatus, ev: crate::calls::huddle_data::Incoming) 
         Incoming::Hand { user, raised: true } => {
             st.raised_hands.insert(user);
         }
-        Incoming::Hand { user, raised: false } => {
+        Incoming::Hand {
+            user,
+            raised: false,
+        } => {
             st.raised_hands.remove(&user);
         }
     }
@@ -104,7 +107,9 @@ fn apply_stream_info(
     muted: &mut std::collections::HashMap<u32, bool>,
 ) {
     for st in streams {
-        let Some(id) = st.audio_stream_id else { continue };
+        let Some(id) = st.audio_stream_id else {
+            continue;
+        };
         if st.dropped.unwrap_or(false) {
             users.remove(&id);
             muted.remove(&id);
@@ -164,11 +169,7 @@ impl Call {
     ///
     /// It returns as soon as the room is created: the rest — signaling, media,
     /// audio — goes on in a task, and is followed through [`Call::status`].
-    pub async fn join(
-        creds: Credentials,
-        channel_id: String,
-        devices: Devices,
-    ) -> Result<Self> {
+    pub async fn join(creds: Credentials, channel_id: String, devices: Devices) -> Result<Self> {
         let api = crate::api::Client::new(creds.clone());
         let resp = api
             .rooms_join(&channel_id, "", false)
@@ -189,14 +190,14 @@ impl Call {
                 .map(str::to_string)
         };
         let placement = fw.get("meeting").and_then(|m| m.get("MediaPlacement"));
-        let signaling_url = pick(placement, &["SignalingUrl", "signalingUrl"])
-            .context("SignalingUrl missing")?;
-        let audio_host = pick(placement, &["AudioHostUrl", "audioHostUrl"])
-            .context("AudioHostUrl missing")?;
+        let signaling_url =
+            pick(placement, &["SignalingUrl", "signalingUrl"]).context("SignalingUrl missing")?;
+        let audio_host =
+            pick(placement, &["AudioHostUrl", "audioHostUrl"]).context("AudioHostUrl missing")?;
         let attendee_id = pick(fw.get("attendee"), &["AttendeeId", "attendeeId"])
             .context("AttendeeId missing")?;
-        let join_token = pick(fw.get("attendee"), &["JoinToken", "joinToken"])
-            .context("JoinToken missing")?;
+        let join_token =
+            pick(fw.get("attendee"), &["JoinToken", "joinToken"]).context("JoinToken missing")?;
         // Who we are in the room, for the raised hand (it names the room and
         // the person). The server's own name for us, `<team>-<room>-<user>`,
         // first: it is what everyone else checks the hand against. The login
@@ -270,7 +271,12 @@ impl Call {
             });
         });
 
-        Ok(Call { status, cmds, hangup, screen })
+        Ok(Call {
+            status,
+            cmds,
+            hangup,
+            screen,
+        })
     }
 
     /// The current state, without blocking whoever is drawing.
@@ -356,7 +362,14 @@ async fn run(
 
     let screen_reset = screen_tx.clone();
     let session = MediaSession::negotiate(
-        &mut sig, &ack, attendee_id, audio_host, false, None, devices, Some(screen_tx),
+        &mut sig,
+        &ack,
+        attendee_id,
+        audio_host,
+        false,
+        None,
+        devices,
+        Some(screen_tx),
     )
     .await
     .context("media negotiation failed")?;
@@ -388,10 +401,8 @@ async fn run(
     // audio stream id -> Slack user id, from the SFU's `audioStreamIdInfo`:
     // the audio metadata only names streams, and this is what turns a stream
     // back into a person.
-    let mut stream_users: std::collections::HashMap<u32, String> =
-        std::collections::HashMap::new();
-    let mut stream_muted: std::collections::HashMap<u32, bool> =
-        std::collections::HashMap::new();
+    let mut stream_users: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
+    let mut stream_muted: std::collections::HashMap<u32, bool> = std::collections::HashMap::new();
     // Our own publishing session, when one is running. It lives here, on the
     // call's dedicated thread, together with its encoder and second runtime
     // resources.
@@ -691,25 +702,48 @@ mod mute_tests {
         let (mut users, mut muted) = (HashMap::new(), HashMap::new());
         // Joined: one open, one already muted.
         apply_stream_info(
-            &[joined(1, "U0CQTQCGJGY", false), joined(2, "U0CPJ30N9D5", true)],
+            &[
+                joined(1, "U0CQTQCGJGY", false),
+                joined(2, "U0CPJ30N9D5", true),
+            ],
             &mut users,
             &mut muted,
         );
-        assert_eq!(muted_users(&users, &muted), ["U0CPJ30N9D5".to_string()].into());
+        assert_eq!(
+            muted_users(&users, &muted),
+            ["U0CPJ30N9D5".to_string()].into()
+        );
         // Stream 1 mutes, then stream 2 unmutes: the updates carry no user.
         apply_stream_info(&[toggled(1, true)], &mut users, &mut muted);
         apply_stream_info(&[toggled(2, false)], &mut users, &mut muted);
-        assert_eq!(muted_users(&users, &muted), ["U0CQTQCGJGY".to_string()].into());
+        assert_eq!(
+            muted_users(&users, &muted),
+            ["U0CQTQCGJGY".to_string()].into()
+        );
         // An update without `muted` (seen on leaving) changes nothing.
-        apply_stream_info(&[SdkAudioStreamIdInfo { audio_stream_id: Some(1), ..Default::default() }], &mut users, &mut muted);
-        assert_eq!(muted_users(&users, &muted), ["U0CQTQCGJGY".to_string()].into());
+        apply_stream_info(
+            &[SdkAudioStreamIdInfo {
+                audio_stream_id: Some(1),
+                ..Default::default()
+            }],
+            &mut users,
+            &mut muted,
+        );
+        assert_eq!(
+            muted_users(&users, &muted),
+            ["U0CQTQCGJGY".to_string()].into()
+        );
     }
 
     #[test]
     fn a_dropped_stream_is_no_longer_muted() {
         let (mut users, mut muted) = (HashMap::new(), HashMap::new());
         apply_stream_info(&[joined(1, "U0CQTQCGJGY", true)], &mut users, &mut muted);
-        let gone = SdkAudioStreamIdInfo { audio_stream_id: Some(1), dropped: Some(true), ..Default::default() };
+        let gone = SdkAudioStreamIdInfo {
+            audio_stream_id: Some(1),
+            dropped: Some(true),
+            ..Default::default()
+        };
         apply_stream_info(&[gone], &mut users, &mut muted);
         assert!(muted_users(&users, &muted).is_empty());
         assert!(users.is_empty(), "the speaker map forgets it too");
@@ -734,17 +768,57 @@ mod huddle_data_tests {
     #[test]
     fn hands_go_up_and_down_and_reactions_pile_up() {
         let mut st = CallStatus::default();
-        apply_incoming(&mut st, Incoming::Hand { user: "U1".into(), raised: true });
-        apply_incoming(&mut st, Incoming::Hand { user: "U2".into(), raised: true });
-        apply_incoming(&mut st, Incoming::Hand { user: "U1".into(), raised: false });
+        apply_incoming(
+            &mut st,
+            Incoming::Hand {
+                user: "U1".into(),
+                raised: true,
+            },
+        );
+        apply_incoming(
+            &mut st,
+            Incoming::Hand {
+                user: "U2".into(),
+                raised: true,
+            },
+        );
+        apply_incoming(
+            &mut st,
+            Incoming::Hand {
+                user: "U1".into(),
+                raised: false,
+            },
+        );
         assert_eq!(st.raised_hands, ["U2".to_string()].into());
         // Lowering a hand that was never up is harmless.
-        apply_incoming(&mut st, Incoming::Hand { user: "U3".into(), raised: false });
+        apply_incoming(
+            &mut st,
+            Incoming::Hand {
+                user: "U3".into(),
+                raised: false,
+            },
+        );
         assert_eq!(st.raised_hands.len(), 1);
 
-        apply_incoming(&mut st, Incoming::Reaction { user: "U1".into(), emoji: "+1".into() });
-        apply_incoming(&mut st, Incoming::Reaction { user: "U1".into(), emoji: "heart".into() });
+        apply_incoming(
+            &mut st,
+            Incoming::Reaction {
+                user: "U1".into(),
+                emoji: "+1".into(),
+            },
+        );
+        apply_incoming(
+            &mut st,
+            Incoming::Reaction {
+                user: "U1".into(),
+                emoji: "heart".into(),
+            },
+        );
         let names: Vec<_> = st.reactions.iter().map(|r| r.emoji.as_str()).collect();
-        assert_eq!(names, ["+1", "heart"], "in arrival order: the last one is drawn");
+        assert_eq!(
+            names,
+            ["+1", "heart"],
+            "in arrival order: the last one is drawn"
+        );
     }
 }

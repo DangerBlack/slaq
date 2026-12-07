@@ -1,6 +1,6 @@
 use crate::auth::Credentials;
 use anyhow::{Context, Result};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, de::DeserializeOwned};
 use std::time::Duration;
 
 /// Tells a rate limit — which is worth retrying — from everything else,
@@ -49,17 +49,9 @@ pub struct Client {
     base_url: String,
 }
 
-/// Generic Slack API response envelope.
-#[derive(Debug, Deserialize)]
-pub struct SlackResponse<T> {
-    pub ok: bool,
-    #[serde(flatten)]
-    pub data: Option<T>,
-    pub error: Option<String>,
-}
-
 /// Response from auth.test.
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct AuthTestResponse {
     pub user_id: String,
     pub team_id: String,
@@ -70,6 +62,7 @@ pub struct AuthTestResponse {
 
 /// Response from chat.postMessage.
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct PostMessageResponse {
     pub channel: String,
     pub ts: String,
@@ -88,6 +81,7 @@ pub struct WebSocketUrlResponse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct ChannelInfo {
     pub id: String,
     /// Direct messages **do not have** this field: without `default` the
@@ -132,6 +126,7 @@ pub struct ResponseMetadata {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct ChannelTopicPurpose {
     pub value: Option<String>,
     pub creator: Option<String>,
@@ -226,6 +221,7 @@ pub struct Counts {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct CountEntry {
     pub id: String,
     #[serde(default)]
@@ -249,6 +245,7 @@ impl Counts {
 
 /// A `search.messages` result.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct SearchHit {
     #[serde(default)]
     pub ts: String,
@@ -281,6 +278,7 @@ pub struct SearchChannel {
 /// One entry of the "Later" list (`saved.list`): a reference to a saved
 /// message, not the message itself.
 #[derive(Debug, Clone, Deserialize, Default)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct SavedItem {
     /// The channel the saved message is in.
     #[serde(default)]
@@ -299,6 +297,7 @@ pub struct SavedItem {
 
 /// The counters that come with a `saved.list` page.
 #[derive(Debug, Clone, Deserialize, Default)]
+#[allow(dead_code)] // a wire/storage model: kept complete, not every field is read
 pub struct SavedCounts {
     #[serde(default)]
     pub total_count: i64,
@@ -356,37 +355,16 @@ impl ChannelSection {
     }
 }
 
-/// Response from screenhero.rooms.create (Slack's internal call API).
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-pub struct ScreenheroRoomsCreateResponse {
-    #[serde(default)]
-    pub call_id: Option<String>,
-    #[serde(default)]
-    pub id: Option<String>,
-    /// The channel this call belongs to
-    #[serde(default)]
-    pub channel_id: Option<String>,
-    /// Every other field the server returns. The huddle protocol is not
-    /// documented: everything we cannot name yet ends up here, and it is the most
-    /// interesting part of the response.
-    #[serde(flatten)]
-    pub extra: serde_json::Map<String, serde_json::Value>,
-}
-
-/// Response from calls.add.
-#[derive(Debug, Clone, Deserialize)]
-pub struct CallsAddResponse {
-    pub id: String,
-    #[serde(default)]
-    pub external_unique_id: String,
-    #[serde(default)]
-    pub join_url: String,
-}
-
 impl Client {
     /// Create a new API client with the given credentials.
     pub fn new(creds: Credentials) -> Self {
-        let base_url = format!("https://{}/api", creds.workspace_url.trim_start_matches("https://").trim_end_matches('/'));
+        let base_url = format!(
+            "https://{}/api",
+            creds
+                .workspace_url
+                .trim_start_matches("https://")
+                .trim_end_matches('/')
+        );
 
         let http = reqwest::Client::builder()
             // We introduce ourselves as what we are. An unofficial client
@@ -446,6 +424,8 @@ impl Client {
     /// cookie is sent only to Slack's own hosts (a file URL comes from message
     /// metadata; a third-party host must never receive it), and the body is read
     /// incrementally so a huge file is refused instead of buffered whole.
+    // The `file-get` transport of mods: unused when built without them.
+    #[cfg_attr(not(feature = "mods"), allow(dead_code))]
     pub async fn download_bytes(&self, url: &str, max: usize) -> Result<Vec<u8>> {
         let mut req = self.http.get(url);
         if crate::net::is_slack_host(url) {
@@ -534,10 +514,9 @@ impl Client {
             });
         }
 
-        let body: serde_json::Value = response
-            .json()
-            .await
-            .map_err(|e| CallError::Other(anyhow::anyhow!("unreadable response from {method}: {e}")))?;
+        let body: serde_json::Value = response.json().await.map_err(|e| {
+            CallError::Other(anyhow::anyhow!("unreadable response from {method}: {e}"))
+        })?;
 
         if !body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
             let error = body
@@ -792,9 +771,7 @@ impl Client {
             counts: SavedCounts,
         }
         let n = count.to_string();
-        let resp: Resp = self
-            .call("saved.list", vec![("count", n.as_str())])
-            .await?;
+        let resp: Resp = self.call("saved.list", vec![("count", n.as_str())]).await?;
         Ok((resp.saved_items, resp.counts))
     }
 
@@ -885,13 +862,10 @@ impl Client {
 
             #[derive(Deserialize)]
             struct ConversationsListResponse {
-                ok: bool,
                 #[serde(default)]
                 channels: Vec<ChannelInfo>,
                 #[serde(default)]
                 response_metadata: ResponseMetadata,
-                #[serde(default)]
-                error: Option<String>,
             }
 
             // `users.conversations` and not `conversations.list`: the second
@@ -899,8 +873,7 @@ impl Client {
             // hundreds of pages and ends up rate-limited — while this one returns
             // only the user's conversations, which is what a sidebar needs.
             // Measured: 4 requests instead of 30+.
-            let resp: ConversationsListResponse =
-                self.call("users.conversations", params).await?;
+            let resp: ConversationsListResponse = self.call("users.conversations", params).await?;
 
             all_channels.extend(resp.channels);
             tracing::debug!("users.conversations: {} so far", all_channels.len());
@@ -953,16 +926,6 @@ impl Client {
         Ok(resp.members)
     }
 
-    /// Get channel history.
-    pub async fn conversations_history(
-        &self,
-        channel: &str,
-        limit: Option<u32>,
-    ) -> Result<Vec<serde_json::Value>> {
-        self.conversations_history_range(channel, limit, None, None)
-            .await
-    }
-
     /// `conversations.history` with a time window.
     ///
     /// `oldest` returns only the messages *after* that `ts` (incremental sync
@@ -978,11 +941,8 @@ impl Client {
         let limit = limit.unwrap_or(100).to_string();
         #[derive(Deserialize)]
         struct HistoryResponse {
-            ok: bool,
             #[serde(default)]
             messages: Vec<serde_json::Value>,
-            #[serde(default)]
-            error: Option<String>,
         }
 
         let mut params = vec![("channel", channel), ("limit", limit.as_str())];
@@ -1014,13 +974,10 @@ impl Client {
     ) -> Result<String> {
         #[derive(Deserialize)]
         struct UploadUrl {
-            ok: bool,
             #[serde(default)]
             upload_url: String,
             #[serde(default)]
             file_id: String,
-            #[serde(default)]
-            error: Option<String>,
         }
 
         let len = bytes.len().to_string();
@@ -1050,8 +1007,7 @@ impl Client {
         }
 
         // `files` is JSON, not a repeated form field.
-        let files = serde_json::json!([{ "id": &step1.file_id, "title": filename }])
-            .to_string();
+        let files = serde_json::json!([{ "id": &step1.file_id, "title": filename }]).to_string();
         let mut params = vec![("files", files.as_str()), ("channel_id", channel)];
         if let Some(c) = comment.filter(|c| !c.trim().is_empty()) {
             params.push(("initial_comment", c));
@@ -1077,11 +1033,8 @@ impl Client {
         }
         #[derive(Deserialize)]
         struct Resp {
-            ok: bool,
             #[serde(default)]
             messages: Matches,
-            #[serde(default)]
-            error: Option<String>,
         }
         let n = count.to_string();
         let r: Resp = self
@@ -1116,11 +1069,8 @@ impl Client {
     pub async fn chat_get_permalink(&self, channel: &str, ts: &str) -> Result<String> {
         #[derive(Deserialize)]
         struct Resp {
-            ok: bool,
             #[serde(default)]
             permalink: String,
-            #[serde(default)]
-            error: Option<String>,
         }
         let r: Resp = self
             .call(
@@ -1213,11 +1163,8 @@ impl Client {
         }
         #[derive(Deserialize)]
         struct OpenResponse {
-            ok: bool,
             #[serde(default)]
             channel: Option<Opened>,
-            #[serde(default)]
-            error: Option<String>,
         }
         let resp: OpenResponse = self
             .call("conversations.open", vec![("users", user_id)])
@@ -1339,11 +1286,8 @@ impl Client {
     pub async fn channel_sections(&self) -> Result<Vec<ChannelSection>> {
         #[derive(Deserialize)]
         struct SectionsResponse {
-            ok: bool,
             #[serde(default)]
             channel_sections: Vec<ChannelSection>,
-            #[serde(default)]
-            error: Option<String>,
         }
         let resp: SectionsResponse = self.call("users.channelSections.list", vec![]).await?;
         Ok(resp.channel_sections)
@@ -1356,11 +1300,8 @@ impl Client {
     pub async fn emoji_list(&self) -> Result<std::collections::HashMap<String, String>> {
         #[derive(Deserialize)]
         struct EmojiResponse {
-            ok: bool,
             #[serde(default)]
             emoji: std::collections::HashMap<String, String>,
-            #[serde(default)]
-            error: Option<String>,
         }
         let resp: EmojiResponse = self.call("emoji.list", vec![]).await?;
 
@@ -1484,11 +1425,8 @@ impl Client {
     ) -> Result<Vec<serde_json::Value>> {
         #[derive(Deserialize)]
         struct RepliesResponse {
-            ok: bool,
             #[serde(default)]
             messages: Vec<serde_json::Value>,
-            #[serde(default)]
-            error: Option<String>,
         }
         let resp: RepliesResponse = self
             .call(
@@ -1499,376 +1437,221 @@ impl Client {
         Ok(resp.messages)
     }
 
-/// Joins (or creates) a huddle: `rooms.join`.
-///
-/// It is the method the official client uses. The response contains, under
-/// `call.free_willy`, the AWS `CreateMeeting` / `CreateAttendee` responses to
-/// feed to the Chime SDK — see `docs/huddle-protocol.md`.
-///
-/// It returns the raw body: the protocol is undocumented and until we know it
-/// well every discarded field is information lost.
-pub async fn rooms_join(
-    &self,
-    channel_id: &str,
-    regions: &str,
-    multidevice: bool,
-) -> Result<serde_json::Value> {
-    self.call_raw(
-        "rooms.join",
-        vec![
-            ("channel_id", channel_id),
-            ("regions", regions),
-            ("multidevice", if multidevice { "true" } else { "false" }),
-        ],
-    )
-    .await
-}
-
-/// Leaves a huddle: `rooms.leave`.
-///
-/// The errors `channel_not_found`, `room_not_found`, `invalid_channel_id` and
-/// `attendee_not_found` are benign (the official client ignores them): leaving
-/// a room that is no longer there is the normal case, not a failure.
-pub async fn rooms_leave(
-    &self,
-    channel_id: &str,
-    call_id: &str,
-    attendee_id: &str,
-    reason: &str,
-) -> Result<serde_json::Value> {
-    self.call_raw(
-        "rooms.leave",
-        vec![
-            ("channel_id", channel_id),
-            ("call_id", call_id),
-            ("attendee_id", attendee_id),
-            ("reason", reason),
-        ],
-    )
-    .await
-}
-
-/// Rings someone into a huddle already running: `rooms.notifyMember`.
-///
-/// It is what the official client's "Invite people" sends, one call per
-/// person; the invitee receives the same `huddle_invite` event as when the
-/// huddle starts. The channel is the huddle's, not a DM with the invitee.
-pub async fn rooms_notify_member(&self, channel_id: &str, user_id: &str) -> Result<()> {
-    self.call_raw(
-        "rooms.notifyMember",
-        vec![
-            ("channel_id", channel_id),
-            ("user_id", user_id),
-            ("_x_reason", "huddle-notify-member"),
-        ],
-    )
-    .await
-    .map(|_| ())
-}
-
-/// Searches the workspace's people by name: the edge cache endpoint the
-/// official client's pickers use, so people never seen in a conversation are
-/// found too. Returns `(user id, display name)` pairs, deactivated users
-/// excluded.
-pub async fn users_search(&self, team_id: &str, query: &str) -> Result<Vec<(String, String)>> {
-    let url = format!("https://edgeapi.slack.com/cache/{team_id}/users/search");
-    let body = serde_json::json!({
-        "token": self.creds.xoxc,
-        "include_profile_only_users": true,
-        "query": query,
-        "count": 24,
-        "fuzz": 1,
-        "enable_workspace_ranking": true,
-        "filter": "NOT deactivated",
-    });
-    let response = self
-        .http
-        .post(&url)
-        .header("Cookie", self.cookie_header())
-        .header("Content-Type", "text/plain;charset=UTF-8")
-        .body(body.to_string())
-        .send()
-        .await
-        .context("HTTP request to users/search failed")?;
-    let body: serde_json::Value = response
-        .json()
-        .await
-        .context("Failed to parse users/search response")?;
-    if !body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        let error = body.get("error").and_then(|v| v.as_str()).unwrap_or("unknown_error");
-        anyhow::bail!("users/search error: {error}");
-    }
-    Ok(parse_users_search(&body))
-}
-
-/// Like [`Client::call`] but returns the raw JSON.
-///
-/// `call` deserialises into a type and discards the rest; here everything is
-/// needed, including the body of `ok: false` responses — Slack's error code is
-/// often the most useful information when mapping an internal endpoint.
-pub async fn call_raw(
-    &self,
-    method: &str,
-    params: Vec<(&str, &str)>,
-) -> Result<serde_json::Value> {
-    let url = format!("{}/{}", self.base_url, method);
-
-    let mut form: Vec<(&str, &str)> = Vec::with_capacity(params.len() + 1);
-    form.push(("token", &self.creds.xoxc));
-    form.extend(params);
-
-    let response = self
-        .http
-        .post(&url)
-        .header("Cookie", self.cookie_header())
-        .form(&form)
-        .send()
-        .await
-        .context(format!("HTTP request to {method} failed"))?;
-
-    let status = response.status();
-    let body: serde_json::Value = response
-        .json()
-        .await
-        .context(format!("Failed to parse {method} response"))?;
-
-    if !body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        let error = body
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown_error");
-        anyhow::bail!("Slack API {method} error: {error} (HTTP {status})");
-    }
-
-    Ok(body)
-}
-
-/// Create a ScreenHero room for a call (Slack's internal call API).
-///
-/// This is what the official Slack web/desktop client uses — NOT `calls.add`.
-/// Works with xoxc session tokens because it's an internal endpoint.
-///
-/// If `use_account_host` is true, sends to `https://account.slack.com/api/`
-/// instead of the workspace-specific URL. Per HackerOne reports, some
-/// screenhero endpoints only exist on the account-level API server.
-pub async fn screenhero_rooms_create(
-    &self,
-    channel_id: &str,
-    use_account_host: bool,
-) -> Result<ScreenheroRoomsCreateResponse> {
-    let base = if use_account_host {
-        "https://account.slack.com/api".to_string()
-    } else {
-        self.base_url.clone()
-    };
-    let url = format!("{}/screenhero.rooms.create", base);
-    let response = self
-        .http
-        .post(&url)
-        .header("Cookie", self.cookie_header())
-        .form(&[
-            ("token", self.creds.xoxc.as_str()),
-            ("channel", channel_id),
-            ("regions", "west|east|ap|eu"),
-            ("protocol", "1.0"),
-        ])
-        .send()
-        .await
-        .context("screenhero.rooms.create HTTP request failed")?;
-
-    let status = response.status();
-    let body: serde_json::Value = response
-        .json()
-        .await
-        .context("Failed to parse screenhero.rooms.create response")?;
-
-    if !body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        let error = body
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown_error");
-        anyhow::bail!("screenhero.rooms.create error: {error} (HTTP {status})");
-    }
-
-    serde_json::from_value(body)
-        .context("Failed to deserialize screenhero.rooms.create response")
-}
-
-/// Register a call in a channel via Slack's Calls API.
-pub async fn calls_add(
-    &self,
-    external_unique_id: &str,
-    join_url: &str,
-    channel_id: &str,
-    title: Option<&str>,
-) -> Result<CallsAddResponse> {
-    let mut params: Vec<(&str, &str)> = vec![
-        ("external_unique_id", external_unique_id),
-        ("join_url", join_url),
-        ("channel_id", channel_id),
-    ];
-    if let Some(title) = title {
-        params.push(("title", title));
-    }
-
-    #[derive(Deserialize)]
-    struct RawResponse {
-        ok: bool,
-        #[serde(default)]
-        call: Option<CallsAddResponse>,
-        #[serde(default)]
-        error: Option<String>,
-    }
-
-    let raw: RawResponse = self.call("calls.add", params).await?;
-    raw.call.context("calls.add returned ok but no call data")
-}
-
-/// End a call registered via calls.add.
-pub async fn calls_end(&self, call_id: &str) -> Result<()> {
-    #[derive(Deserialize)]
-    struct RawResponse {
-        ok: bool,
-        #[serde(default)]
-        error: Option<String>,
-    }
-
-    let raw: RawResponse = self
-        .call("calls.end", vec![("id", call_id)])
-        .await?;
-
-    if !raw.ok {
-        anyhow::bail!(
-            "calls.end error: {}",
-            raw.error.unwrap_or_else(|| "unknown".into())
-        );
-    }
-    Ok(())
-}
-
-/// Add a participant to a registered call.
-pub async fn calls_participants_add(
-    &self,
-    call_id: &str,
-    users: &[&str],
-) -> Result<()> {
-    let users_json = serde_json::to_string(users)?;
-
-    #[derive(Deserialize)]
-    struct RawResponse {
-        ok: bool,
-        #[serde(default)]
-        error: Option<String>,
-    }
-
-    let raw: RawResponse = self
-        .call(
-            "calls.participants.add",
-            vec![("id", call_id), ("users", &users_json)],
+    /// Joins (or creates) a huddle: `rooms.join`.
+    ///
+    /// It is the method the official client uses. The response contains, under
+    /// `call.free_willy`, the AWS `CreateMeeting` / `CreateAttendee` responses to
+    /// feed to the Chime SDK — see `docs/huddle-protocol.md`.
+    ///
+    /// It returns the raw body: the protocol is undocumented and until we know it
+    /// well every discarded field is information lost.
+    pub async fn rooms_join(
+        &self,
+        channel_id: &str,
+        regions: &str,
+        multidevice: bool,
+    ) -> Result<serde_json::Value> {
+        self.call_raw(
+            "rooms.join",
+            vec![
+                ("channel_id", channel_id),
+                ("regions", regions),
+                ("multidevice", if multidevice { "true" } else { "false" }),
+            ],
         )
-        .await?;
-
-    if !raw.ok {
-        anyhow::bail!(
-            "calls.participants.add error: {}",
-            raw.error.unwrap_or_else(|| "unknown".into())
-        );
+        .await
     }
-    Ok(())
-}
 
-/// A bot's name and icon, from `bots.info`.
-///
-/// It is needed because many integrations' messages carry only `bot_id`: no
-/// `user`, no `bot_profile`, and the author would stay "?".
-pub async fn bot_info(&self, bot_id: &str) -> Result<(String, String)> {
-    #[derive(Deserialize)]
-    struct Bot {
-        #[serde(default)]
-        name: String,
-        #[serde(default)]
-        icons: std::collections::HashMap<String, String>,
+    /// Rings someone into a huddle already running: `rooms.notifyMember`.
+    ///
+    /// It is what the official client's "Invite people" sends, one call per
+    /// person; the invitee receives the same `huddle_invite` event as when the
+    /// huddle starts. The channel is the huddle's, not a DM with the invitee.
+    pub async fn rooms_notify_member(&self, channel_id: &str, user_id: &str) -> Result<()> {
+        self.call_raw(
+            "rooms.notifyMember",
+            vec![
+                ("channel_id", channel_id),
+                ("user_id", user_id),
+                ("_x_reason", "huddle-notify-member"),
+            ],
+        )
+        .await
+        .map(|_| ())
     }
-    #[derive(Deserialize)]
-    struct Resp {
-        bot: Bot,
-    }
-    let resp: Resp = self.call("bots.info", vec![("bot", bot_id)]).await?;
-    let icon = ["image_72", "image_48", "image_36"]
-        .iter()
-        .find_map(|k| resp.bot.icons.get(*k).cloned())
-        .unwrap_or_default();
-    Ok((resp.bot.name, icon))
-}
 
-/// The app id of a bot, from `bots.info`, for the action dispatch.
-pub async fn bot_app_id(&self, bot_id: &str) -> Result<String> {
-    #[derive(Deserialize)]
-    struct Bot {
-        #[serde(default)]
-        app_id: String,
+    /// Searches the workspace's people by name: the edge cache endpoint the
+    /// official client's pickers use, so people never seen in a conversation are
+    /// found too. Returns `(user id, display name)` pairs, deactivated users
+    /// excluded.
+    pub async fn users_search(&self, team_id: &str, query: &str) -> Result<Vec<(String, String)>> {
+        let url = format!("https://edgeapi.slack.com/cache/{team_id}/users/search");
+        let body = serde_json::json!({
+            "token": self.creds.xoxc,
+            "include_profile_only_users": true,
+            "query": query,
+            "count": 24,
+            "fuzz": 1,
+            "enable_workspace_ranking": true,
+            "filter": "NOT deactivated",
+        });
+        let response = self
+            .http
+            .post(&url)
+            .header("Cookie", self.cookie_header())
+            .header("Content-Type", "text/plain;charset=UTF-8")
+            .body(body.to_string())
+            .send()
+            .await
+            .context("HTTP request to users/search failed")?;
+        let body: serde_json::Value = response
+            .json()
+            .await
+            .context("Failed to parse users/search response")?;
+        if !body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let error = body
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown_error");
+            anyhow::bail!("users/search error: {error}");
+        }
+        Ok(parse_users_search(&body))
     }
-    #[derive(Deserialize)]
-    struct Resp {
-        bot: Bot,
+
+    /// Like [`Client::call`] but returns the raw JSON.
+    ///
+    /// `call` deserialises into a type and discards the rest; here everything is
+    /// needed, including the body of `ok: false` responses — Slack's error code is
+    /// often the most useful information when mapping an internal endpoint.
+    pub async fn call_raw(
+        &self,
+        method: &str,
+        params: Vec<(&str, &str)>,
+    ) -> Result<serde_json::Value> {
+        let url = format!("{}/{}", self.base_url, method);
+
+        let mut form: Vec<(&str, &str)> = Vec::with_capacity(params.len() + 1);
+        form.push(("token", &self.creds.xoxc));
+        form.extend(params);
+
+        let response = self
+            .http
+            .post(&url)
+            .header("Cookie", self.cookie_header())
+            .form(&form)
+            .send()
+            .await
+            .context(format!("HTTP request to {method} failed"))?;
+
+        let status = response.status();
+        let body: serde_json::Value = response
+            .json()
+            .await
+            .context(format!("Failed to parse {method} response"))?;
+
+        if !body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let error = body
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown_error");
+            anyhow::bail!("Slack API {method} error: {error} (HTTP {status})");
+        }
+
+        Ok(body)
     }
-    let resp: Resp = self.call("bots.info", vec![("bot", bot_id)]).await?;
-    Ok(resp.bot.app_id)
-}
 
-/// Dispatches an action-button click, as the web client does.
-///
-/// `actions`, `container` and `state` travel as JSON strings in form fields;
-/// the `container` names the message the buttons live on. `app_id` is omitted
-/// when it could not be resolved, and the server's error is surfaced.
-pub async fn blocks_actions(
-    &self,
-    service_id: &str,
-    app_id: Option<&str>,
-    team_id: &str,
-    channel_id: &str,
-    message_ts: &str,
-    actions: &[serde_json::Value],
-) -> Result<()> {
-    let actions_json = serde_json::to_string(actions)?;
-    let container = serde_json::json!({
-        "type": "message",
-        "message_ts": message_ts,
-        "channel_id": channel_id,
-        "is_ephemeral": false,
-    })
-    .to_string();
-    let state = serde_json::json!({ "values": {} }).to_string();
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let client_token = format!("web-{ms}");
-
-    let mut params: Vec<(&str, &str)> = vec![
-        ("service_id", service_id),
-        ("service_team_id", team_id),
-        ("actions", actions_json.as_str()),
-        ("container", container.as_str()),
-        ("state", state.as_str()),
-        ("client_token", client_token.as_str()),
-    ];
-    if let Some(app) = app_id {
-        params.push(("app_id", app));
+    /// A bot's name and icon, from `bots.info`.
+    ///
+    /// It is needed because many integrations' messages carry only `bot_id`: no
+    /// `user`, no `bot_profile`, and the author would stay "?".
+    pub async fn bot_info(&self, bot_id: &str) -> Result<(String, String)> {
+        #[derive(Deserialize)]
+        struct Bot {
+            #[serde(default)]
+            name: String,
+            #[serde(default)]
+            icons: std::collections::HashMap<String, String>,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            bot: Bot,
+        }
+        let resp: Resp = self.call("bots.info", vec![("bot", bot_id)]).await?;
+        let icon = ["image_72", "image_48", "image_36"]
+            .iter()
+            .find_map(|k| resp.bot.icons.get(*k).cloned())
+            .unwrap_or_default();
+        Ok((resp.bot.name, icon))
     }
-    let _: serde_json::Value = self.call("blocks.actions", params).await?;
-    Ok(())
-}
 
-/// The "do not disturb" state of several users in a single call.
-///
-/// `dnd.teamInfo` takes a list, unlike `users.getPresence`, which ignores the
-/// plural and answers only for itself: it is the only way not to make one
-/// request per person.
-pub async fn dnd_team_info(
-    &self,
-    users: &[String],
-) -> Result<std::collections::HashMap<String, DndInfo>> {
+    /// The app id of a bot, from `bots.info`, for the action dispatch.
+    pub async fn bot_app_id(&self, bot_id: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Bot {
+            #[serde(default)]
+            app_id: String,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            bot: Bot,
+        }
+        let resp: Resp = self.call("bots.info", vec![("bot", bot_id)]).await?;
+        Ok(resp.bot.app_id)
+    }
+
+    /// Dispatches an action-button click, as the web client does.
+    ///
+    /// `actions`, `container` and `state` travel as JSON strings in form fields;
+    /// the `container` names the message the buttons live on. `app_id` is omitted
+    /// when it could not be resolved, and the server's error is surfaced.
+    pub async fn blocks_actions(
+        &self,
+        service_id: &str,
+        app_id: Option<&str>,
+        team_id: &str,
+        channel_id: &str,
+        message_ts: &str,
+        actions: &[serde_json::Value],
+    ) -> Result<()> {
+        let actions_json = serde_json::to_string(actions)?;
+        let container = serde_json::json!({
+            "type": "message",
+            "message_ts": message_ts,
+            "channel_id": channel_id,
+            "is_ephemeral": false,
+        })
+        .to_string();
+        let state = serde_json::json!({ "values": {} }).to_string();
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let client_token = format!("web-{ms}");
+
+        let mut params: Vec<(&str, &str)> = vec![
+            ("service_id", service_id),
+            ("service_team_id", team_id),
+            ("actions", actions_json.as_str()),
+            ("container", container.as_str()),
+            ("state", state.as_str()),
+            ("client_token", client_token.as_str()),
+        ];
+        if let Some(app) = app_id {
+            params.push(("app_id", app));
+        }
+        let _: serde_json::Value = self.call("blocks.actions", params).await?;
+        Ok(())
+    }
+
+    /// The "do not disturb" state of several users in a single call.
+    ///
+    /// `dnd.teamInfo` takes a list, unlike `users.getPresence`, which ignores the
+    /// plural and answers only for itself: it is the only way not to make one
+    /// request per person.
+    pub async fn dnd_team_info(
+        &self,
+        users: &[String],
+    ) -> Result<std::collections::HashMap<String, DndInfo>> {
         if users.is_empty() {
             return Ok(Default::default());
         }
@@ -1884,20 +1667,17 @@ pub async fn dnd_team_info(
         Ok(resp.users)
     }
 
-/// List all users in the workspace.
-pub async fn users_list(&self) -> Result<Vec<UserInfo>> {
+    /// List all users in the workspace.
+    pub async fn users_list(&self) -> Result<Vec<UserInfo>> {
         let mut all_users = Vec::new();
         let mut cursor: Option<String> = None;
         loop {
             #[derive(Deserialize)]
             struct UsersListResponse {
-                ok: bool,
                 #[serde(default)]
                 members: Vec<UserInfo>,
                 #[serde(default)]
                 response_metadata: ResponseMetadata,
-                #[serde(default)]
-                error: Option<String>,
             }
             let mut params = vec![("limit", "200")];
             if let Some(ref c) = cursor {
@@ -1921,7 +1701,9 @@ fn parse_users_search(body: &serde_json::Value) -> Vec<(String, String)> {
         return Vec::new();
     };
     let s = |v: Option<&serde_json::Value>| {
-        v.and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string)
+        v.and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
     };
     results
         .iter()

@@ -4,567 +4,564 @@
 //! with the graphical front end.
 
 use crate::app::{
-    filtered_channels, format_ts, App, AppState, ChannelEntry, MessageEntry,
-    ViewMode,
+    App, AppState, ChannelEntry, MessageEntry, ViewMode, filtered_channels, format_ts,
 };
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode};
 use ratatui::{
+    Frame, Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
-    Frame, Terminal,
 };
 use std::io;
 
 /// Starts the TUI and returns when the user quits.
 pub async fn run(app: &mut App) -> Result<()> {
-        let mut stdout = io::stdout();
-        crossterm::terminal::enable_raw_mode()?;
-        let backend = CrosstermBackend::new(&mut stdout);
-        let mut terminal = Terminal::new(backend)?;
-        terminal.clear()?;
+    let mut stdout = io::stdout();
+    crossterm::terminal::enable_raw_mode()?;
+    let backend = CrosstermBackend::new(&mut stdout);
+    let mut terminal = Terminal::new(backend)?;
+    terminal.clear()?;
 
+    app.spawn_bootstrap();
 
-        app.spawn_bootstrap();
-
-        let (key_tx, mut key_rx) = tokio::sync::mpsc::unbounded_channel();
-        std::thread::spawn(move || {
-            loop {
-                match event::read() {
-                    Ok(Event::Key(key)) => {
-                        if key_tx.send(key).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(_) => break,
-                }
-            }
-        });
-
-        // Real-time listening. Messages land in the cache as they arrive, so a
-        // restart does not have to download them again.
-        let (ws_tx, mut ws_rx) = tokio::sync::mpsc::channel(256);
-        let ws_creds = app.creds().clone();
-        tokio::spawn(async move {
-            crate::ws::listen_forever(ws_creds, None, ws_tx, None).await;
-        });
-
-        let mut ticker = tokio::time::interval(tokio::time::Duration::from_millis(16));
-
+    let (key_tx, mut key_rx) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
         loop {
-            tokio::select! {
-                Some(key) = key_rx.recv() => {
-                    let mut state = app.state().write().await;
-
-                    // A mod dialog, when up, owns the keyboard: ↑/↓ pick an action,
-                    // Enter runs it (or dismisses on the trailing "Dismiss" row),
-                    // Esc dismisses. A mod cannot trap the user.
-                    #[cfg(feature = "mods")]
-                    if let Some(dialog) = state.mod_dialog.clone() {
-                        // One extra row is the always-available Dismiss.
-                        let n = dialog.actions.len() + 1;
-                        match key.code {
-                            KeyCode::Esc => {
-                                state.mod_dialog = None;
-                                state.mod_dialog_cursor = 0;
-                            }
-                            KeyCode::Up => {
-                                state.mod_dialog_cursor = state.mod_dialog_cursor.saturating_sub(1);
-                            }
-                            KeyCode::Down => {
-                                if state.mod_dialog_cursor + 1 < n {
-                                    state.mod_dialog_cursor += 1;
-                                }
-                            }
-                            KeyCode::Enter => {
-                                let selected = dialog
-                                    .actions
-                                    .get(state.mod_dialog_cursor)
-                                    .map(|(id, _)| (dialog.mod_id.clone(), id.clone()));
-                                state.mod_dialog = None;
-                                state.mod_dialog_cursor = 0;
-                                drop(state);
-                                match selected {
-                                    Some((mid, aid)) => App::invoke_mod_dialog_action(
-                                        app.state().clone(),
-                                        mid,
-                                        aid,
-                                    ),
-                                    None => App::close_mod_dialog(app.state().clone()),
-                                }
-                            }
-                            _ => {}
-                        }
-                        continue;
+            match event::read() {
+                Ok(Event::Key(key)) => {
+                    if key_tx.send(key).is_err() {
+                        break;
                     }
-
-                    // The Mods consent dialog, when up, owns the keyboard.
-                    #[cfg(feature = "mods")]
-                    if state.mods_consent.is_some() {
-                        match key.code {
-                            KeyCode::Esc => {
-                                drop(state);
-                                App::dismiss_mods_consent(app.state().clone());
-                            }
-                            KeyCode::Char('a') => {
-                                drop(state);
-                                App::apply_mods_consent(app.state().clone());
-                            }
-                            KeyCode::Up => {
-                                if let Some(d) = state.mods_consent.as_mut() {
-                                    d.cursor = d.cursor.saturating_sub(1);
-                                }
-                            }
-                            KeyCode::Down => {
-                                if let Some(d) = state.mods_consent.as_mut() {
-                                    let n = consent_cap_count(d);
-                                    if d.cursor + 1 < n {
-                                        d.cursor += 1;
-                                    }
-                                }
-                            }
-                            KeyCode::Char(' ') | KeyCode::Enter => {
-                                if let Some(d) = state.mods_consent.as_mut() {
-                                    toggle_consent_cap(d);
-                                }
-                            }
-                            _ => {}
-                        }
-                        continue;
-                    }
-
-                    // The Mod settings form, when up, owns the keyboard.
-                    #[cfg(feature = "mods")]
-                    if state.mods_settings.is_some() {
-                        match mod_settings_keys(&mut state, key) {
-                            SettingsAction::None => {}
-                            SettingsAction::Apply => {
-                                drop(state);
-                                App::apply_mods_settings(app.state().clone());
-                            }
-                            SettingsAction::Dismiss => {
-                                drop(state);
-                                App::dismiss_mods_settings(app.state().clone());
-                            }
-                        }
-                        continue;
-                    }
-
-                    // F3 opens the Mods dialog (review/revoke); F4 the settings form.
-                    #[cfg(feature = "mods")]
-                    if key.code == KeyCode::F(3) {
-                        drop(state);
-                        App::open_mods_consent(app.state().clone());
-                        continue;
-                    }
-
-                    #[cfg(feature = "mods")]
-                    if key.code == KeyCode::F(4) {
-                        drop(state);
-                        App::open_mods_settings(app.state().clone());
-                        continue;
-                    }
-
-                    // F5 runs the first declared composer action on the current
-                    // draft (a picker is a follow-up).
-                    #[cfg(feature = "mods")]
-                    if key.code == KeyCode::F(5) && !state.mod_composer_actions.is_empty() {
-                        let target = state
-                            .channels
-                            .get(state.selected_channel)
-                            .map(|c| c.id.clone());
-                        let first = state
-                            .mod_composer_actions
-                            .first()
-                            .map(|a| (a.mod_id.clone(), a.action_id.clone()));
-                        if let (Some((mid, aid)), Some(ch)) = (first, target) {
-                            let draft = state.input.clone();
-                            drop(state);
-                            App::invoke_mod_composer_action(app.state().clone(), mid, aid, ch, draft);
-                            continue;
-                        }
-                    }
-
-                    // The mod-action menu, when up, owns the keyboard.
-                    #[cfg(feature = "mods")]
-                    if state.mod_action_menu.is_some() {
-                        match key.code {
-                            KeyCode::Esc => state.mod_action_menu = None,
-                            KeyCode::Up => {
-                                if let Some(m) = state.mod_action_menu.as_mut() {
-                                    m.cursor = m.cursor.saturating_sub(1);
-                                }
-                            }
-                            KeyCode::Down => {
-                                let n = state.mod_actions.len() + state.mod_context_actions.len();
-                                if let Some(m) = state.mod_action_menu.as_mut() {
-                                    if m.cursor + 1 < n {
-                                        m.cursor += 1;
-                                    }
-                                }
-                            }
-                            KeyCode::Enter => {
-                                let sel = state.mod_action_menu.as_ref().and_then(|m| {
-                                    state
-                                        .mod_actions
-                                        .iter()
-                                        .chain(state.mod_context_actions.iter())
-                                        .nth(m.cursor)
-                                        .map(|a| {
-                                            (
-                                                a.mod_id.clone(),
-                                                a.action_id.clone(),
-                                                m.channel.clone(),
-                                                m.ts.clone(),
-                                            )
-                                        })
-                                });
-                                state.mod_action_menu = None;
-                                if let Some((mid, aid, ch, ts)) = sel {
-                                    drop(state);
-                                    App::invoke_mod_action(app.state().clone(), mid, aid, ch, ts);
-                                }
-                            }
-                            _ => {}
-                        }
-                        continue;
-                    }
-
-                    // An open mod-view panel: Esc closes it.
-                    #[cfg(feature = "mods")]
-                    if state.mod_view_panel.is_some() {
-                        if key.code == KeyCode::Esc {
-                            state.mod_view_panel = None;
-                        }
-                        continue;
-                    }
-
-                    // The mod-view picker, when up, owns the keyboard.
-                    #[cfg(feature = "mods")]
-                    if state.mod_view_menu.is_some() {
-                        match key.code {
-                            KeyCode::Esc => state.mod_view_menu = None,
-                            KeyCode::Up => {
-                                if let Some(m) = state.mod_view_menu.as_mut() {
-                                    m.cursor = m.cursor.saturating_sub(1);
-                                }
-                            }
-                            KeyCode::Down => {
-                                let n = state.mod_views.len();
-                                if let Some(m) = state.mod_view_menu.as_mut() {
-                                    if m.cursor + 1 < n {
-                                        m.cursor += 1;
-                                    }
-                                }
-                            }
-                            KeyCode::Enter => {
-                                let sel = state.mod_view_menu.as_ref().and_then(|m| {
-                                    state.mod_views.get(m.cursor).map(|v| {
-                                        (v.mod_id.clone(), v.view_id.clone(), v.label.clone())
-                                    })
-                                });
-                                state.mod_view_menu = None;
-                                if let Some((mid, vid, label)) = sel {
-                                    drop(state);
-                                    App::open_mod_view(app.state().clone(), mid, vid, label);
-                                }
-                            }
-                            _ => {}
-                        }
-                        continue;
-                    }
-
-                    if state.view == ViewMode::Chat {
-                        match key.code {
-                            KeyCode::Esc => {
-                                state.view = ViewMode::ChannelList;
-                                state.status = t!("tui.channels", n = state.channels.len()).to_string();
-                                state.input.clear();
-                            }
-                            KeyCode::F(2) => app.open_huddle(&mut state),
-                            #[cfg(feature = "mods")]
-                            KeyCode::F(6) => {
-                                // Open the mod-action menu for the message at the
-                                // cursor (the same one the thread key targets).
-                                if !state.mod_actions.is_empty()
-                                    || !state.mod_context_actions.is_empty()
-                                {
-                                    let idx = state
-                                        .messages
-                                        .len()
-                                        .checked_sub(1 + state.message_scroll);
-                                    let ch = state
-                                        .channels
-                                        .get(state.selected_channel)
-                                        .map(|c| c.id.clone());
-                                    if let (Some(m), Some(ch)) =
-                                        (idx.and_then(|i| state.messages.get(i)), ch)
-                                    {
-                                        state.mod_action_menu =
-                                            Some(crate::app::ModActionMenu {
-                                                channel: ch,
-                                                ts: m.ts.clone(),
-                                                cursor: 0,
-                                            });
-                                    }
-                                }
-                            }
-                            #[cfg(feature = "mods")]
-                            KeyCode::F(7) => {
-                                // Open the mod-view picker.
-                                if !state.mod_views.is_empty() {
-                                    state.mod_view_menu = Some(crate::app::ModViewMenu { cursor: 0 });
-                                }
-                            }
-                            KeyCode::Char('q') if state.input.is_empty() => break,
-                            KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => break,
-                            KeyCode::Right => {
-                                // The thread opens on the message you have
-                                // scrolled to, not on the first in the channel
-                                // that has one: with ↑/↓ you reach any
-                                // message, and a thread can be started on each
-                                // of them even if it has none yet.
-                                let idx = state
-                                    .messages
-                                    .len()
-                                    .checked_sub(1 + state.message_scroll);
-                                if let Some(m) = idx.and_then(|i| state.messages.get(i)) {
-                                    let ts =
-                                        m.thread_ts.clone().unwrap_or_else(|| m.ts.clone());
-                                    let ch = state.channels[state.selected_channel].id.clone();
-                                    state.view = ViewMode::Thread;
-                                    drop(state);
-                                    app.open_thread(ch, ts);
-                                    state = app.state().write().await;
-                                }
-                            }
-                            KeyCode::Char(c) => state.input.push(c),
-                            KeyCode::Enter if !state.input.is_empty() => {
-                                let text = state.input.clone();
-                                let channel_id = state.channels[state.selected_channel].id.clone();
-                                let api = app.api().clone();
-                                let state_clone = app.state().clone();
-                                tokio::spawn(async move {
-                                    match api.chat_post_message(&channel_id, &text).await {
-                                        Ok(resp) => {
-                                            let mut s = state_clone.write().await;
-                                            s.messages.insert(0, MessageEntry {
-                                                user: "me".into(),
-                                                text: text.clone(),
-                                                ts: resp.ts,
-                                                reactions: Vec::new(),
-                                                thread_ts: None,
-                                                reply_count: None,
-                                                author_icon: String::new(),
-                                                attachments: Vec::new(),
-                                    files: Vec::new(),
-                                                actions: Vec::new(),
-                                                bot_id: None,
-                                                app_id: None,
-                                            });
-                                            s.input.clear();
-                                            s.message_scroll = 0;
-                                        }
-                                        Err(e) => {
-                                            let mut s = state_clone.write().await;
-                                            s.status = t!("tui.send_error", e = e).to_string();
-                                        }
-                                    }
-                                });
-                            }
-                            KeyCode::Up => {
-                                if state.message_scroll + 8 < state.messages.len() {
-                                    state.message_scroll += 1;
-                                }
-                            }
-                            KeyCode::Down => {
-                                if state.message_scroll > 0 {
-                                    state.message_scroll -= 1;
-                                }
-                            }
-                            KeyCode::Backspace => {
-                                state.input.pop();
-                            }
-                            _ => {}
-                        }
-                        continue;
-                    }
-
-                    if state.view == ViewMode::Thread {
-                        match key.code {
-                            KeyCode::Esc => {
-                                state.view = ViewMode::Chat;
-                                state.input.clear();
-                                state.message_scroll = 0;
-                                state.status = t!("tui.messages", n = state.messages.len()).to_string();
-                            }
-                            KeyCode::Enter if !state.input.is_empty() => {
-                                let text = state.input.clone();
-                                let channel_id = state.channels[state.selected_channel].id.clone();
-                                let thread_ts = state.thread_parent_ts.clone().unwrap_or_default();
-                                let api = app.api().clone();
-                                let state_clone = app.state().clone();
-                                tokio::spawn(async move {
-                                    match api.chat_post_message_thread(&channel_id, &text, &thread_ts).await {
-                                        Ok(resp) => {
-                                            let mut s = state_clone.write().await;
-                                            s.thread_messages.push(MessageEntry {
-                                                user: "me".into(),
-                                                text: text.clone(),
-                                                ts: resp.ts,
-                                                reactions: Vec::new(),
-                                                thread_ts: None,
-                                                reply_count: None,
-                                                author_icon: String::new(),
-                                                attachments: Vec::new(),
-                                    files: Vec::new(),
-                                                actions: Vec::new(),
-                                                bot_id: None,
-                                                app_id: None,
-                                            });
-                                            s.input.clear();
-                                        }
-                                        Err(e) => {
-                                            let mut s = state_clone.write().await;
-                                            s.status = t!("tui.thread_reply_error", e = e).to_string();
-                                        }
-                                    }
-                                });
-                            }
-                            KeyCode::Enter => {
-                                state.view = ViewMode::Chat;
-                                state.input.clear();
-                                state.message_scroll = 0;
-                                state.status = t!("tui.messages", n = state.messages.len()).to_string();
-                            }
-                            KeyCode::F(2) => app.open_huddle(&mut state),
-                            KeyCode::Char('q') if state.input.is_empty() => break,
-                            KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => break,
-                            KeyCode::Char(c) => state.input.push(c),
-            KeyCode::Up => {
-                if state.thread_scroll > 0 {
-                    state.thread_scroll -= 1;
                 }
+                Ok(_) => {}
+                Err(_) => break,
             }
-            KeyCode::Down => {
-                if state.thread_scroll + 8 < state.thread_messages.len() {
-                    state.thread_scroll += 1;
-                }
-            }
-                            KeyCode::Backspace => {
-                                state.input.pop();
-                            }
-                            _ => {}
-                        }
-                        continue;
-                    }
+        }
+    });
 
-                    if state.search_mode {
-                        match key.code {
-                            KeyCode::Esc => {
-                                state.search_mode = false;
-                                state.search_query.clear();
-                                state.status = t!("tui.channels", n = state.channels.len()).to_string();
-                            }
-                            KeyCode::Enter => {
-                                let q = state.search_query.to_lowercase();
-                                let pos = state.channels.iter().position(|ch| ch.name.to_lowercase().contains(&q));
-                                if let Some(idx) = pos {
-                                    state.selected_channel = idx;
-                                    App::adjust_channel_scroll(&mut state);
-                                    let channel_id = state.channels[idx].id.clone();
-                                    app.remember_channel(&channel_id);
-                                    state.search_mode = false;
-                                    state.search_query.clear();
-                                    state.view = ViewMode::Chat;
-                                    state.messages.clear();
-                                    state.message_scroll = 0;
-                                    state.input.clear();
-                                    state.status = t!("tui.loading").to_string();
-                                    drop(state);
-                                    App::load_channel_messages(channel_id, &app.state(), &app.api(), &app.store());
-                                } else {
-                                    state.search_mode = false;
-                                    state.search_query.clear();
-                                    state.status = t!("tui.channels", n = state.channels.len()).to_string();
-                                }
-                            }
-                            KeyCode::Backspace => {
-                                state.search_query.pop();
-                            }
-                            KeyCode::Char(c) => {
-                                state.search_query.push(c);
-                            }
-                            _ => {}
-                        }
-                        continue;
-                    }
+    // Real-time listening. Messages land in the cache as they arrive, so a
+    // restart does not have to download them again.
+    let (ws_tx, mut ws_rx) = tokio::sync::mpsc::channel(256);
+    let ws_creds = app.creds().clone();
+    tokio::spawn(async move {
+        crate::ws::listen_forever(ws_creds, None, ws_tx, None).await;
+    });
 
+    let mut ticker = tokio::time::interval(tokio::time::Duration::from_millis(16));
+
+    loop {
+        tokio::select! {
+            Some(key) = key_rx.recv() => {
+                let mut state = app.state().write().await;
+
+                // A mod dialog, when up, owns the keyboard: ↑/↓ pick an action,
+                // Enter runs it (or dismisses on the trailing "Dismiss" row),
+                // Esc dismisses. A mod cannot trap the user.
+                #[cfg(feature = "mods")]
+                if let Some(dialog) = state.mod_dialog.clone() {
+                    // One extra row is the always-available Dismiss.
+                    let n = dialog.actions.len() + 1;
                     match key.code {
-                        KeyCode::F(2) => app.open_huddle(&mut state),
-                            KeyCode::Char('q') if state.input.is_empty() => break,
-                        KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => break,
-                        KeyCode::Char('/') => {
-                            state.search_mode = true;
-                            state.search_query.clear();
-                            state.status = t!("tui.search_hint").to_string();
-                        }
-                        KeyCode::Enter if !state.channels.is_empty() => {
-                            let channel_id = state.channels[state.selected_channel].id.clone();
-                            app.remember_channel(&channel_id);
-                            state.view = ViewMode::Chat;
-                            state.messages.clear();
-                            state.message_scroll = 0;
-                            state.input.clear();
-                            state.status = t!("tui.loading").to_string();
-                            drop(state);
-                            App::load_channel_messages(channel_id, &app.state(), &app.api(), &app.store());
+                        KeyCode::Esc => {
+                            state.mod_dialog = None;
+                            state.mod_dialog_cursor = 0;
                         }
                         KeyCode::Up => {
-                            if state.selected_channel > 0 {
-                                state.selected_channel -= 1;
-                                App::adjust_channel_scroll(&mut state);
-                            }
+                            state.mod_dialog_cursor = state.mod_dialog_cursor.saturating_sub(1);
                         }
                         KeyCode::Down => {
-                            if state.selected_channel + 1 < state.channels.len() {
-                                state.selected_channel += 1;
-                                App::adjust_channel_scroll(&mut state);
+                            if state.mod_dialog_cursor + 1 < n {
+                                state.mod_dialog_cursor += 1;
+                            }
+                        }
+                        KeyCode::Enter => {
+                            let selected = dialog
+                                .actions
+                                .get(state.mod_dialog_cursor)
+                                .map(|(id, _)| (dialog.mod_id.clone(), id.clone()));
+                            state.mod_dialog = None;
+                            state.mod_dialog_cursor = 0;
+                            drop(state);
+                            match selected {
+                                Some((mid, aid)) => App::invoke_mod_dialog_action(
+                                    app.state().clone(),
+                                    mid,
+                                    aid,
+                                ),
+                                None => App::close_mod_dialog(app.state().clone()),
                             }
                         }
                         _ => {}
                     }
+                    continue;
                 }
-                Some(update) = ws_rx.recv() => {
-                    App::apply_ws_update(update, &app.state(), &app.store(), &app.api()).await;
-                }
-                _ = ticker.tick() => {
-                    // A composer action may have asked the composer to hold text.
-                    #[cfg(feature = "mods")]
-                    {
-                        let channel = {
-                            let s = app.state().read().await;
-                            s.channels.get(s.selected_channel).map(|c| c.id.clone())
-                        };
-                        if let Some(ch) = channel {
-                            if let Some(text) = App::take_composer_prefill(&app.state(), &ch) {
-                                app.state().write().await.input = text;
+
+                // The Mods consent dialog, when up, owns the keyboard.
+                #[cfg(feature = "mods")]
+                if state.mods_consent.is_some() {
+                    match key.code {
+                        KeyCode::Esc => {
+                            drop(state);
+                            App::dismiss_mods_consent(app.state().clone());
+                        }
+                        KeyCode::Char('a') => {
+                            drop(state);
+                            App::apply_mods_consent(app.state().clone());
+                        }
+                        KeyCode::Up => {
+                            if let Some(d) = state.mods_consent.as_mut() {
+                                d.cursor = d.cursor.saturating_sub(1);
                             }
                         }
+                        KeyCode::Down => {
+                            if let Some(d) = state.mods_consent.as_mut() {
+                                let n = consent_cap_count(d);
+                                if d.cursor + 1 < n {
+                                    d.cursor += 1;
+                                }
+                            }
+                        }
+                        KeyCode::Char(' ') | KeyCode::Enter => {
+                            if let Some(d) = state.mods_consent.as_mut() {
+                                toggle_consent_cap(d);
+                            }
+                        }
+                        _ => {}
                     }
-                    let read_state = app.state().read().await;
-                    let _ = terminal.draw(|f| render(f, &read_state));
+                    continue;
                 }
+
+                // The Mod settings form, when up, owns the keyboard.
+                #[cfg(feature = "mods")]
+                if state.mods_settings.is_some() {
+                    match mod_settings_keys(&mut state, key) {
+                        SettingsAction::None => {}
+                        SettingsAction::Apply => {
+                            drop(state);
+                            App::apply_mods_settings(app.state().clone());
+                        }
+                        SettingsAction::Dismiss => {
+                            drop(state);
+                            App::dismiss_mods_settings(app.state().clone());
+                        }
+                    }
+                    continue;
+                }
+
+                // F3 opens the Mods dialog (review/revoke); F4 the settings form.
+                #[cfg(feature = "mods")]
+                if key.code == KeyCode::F(3) {
+                    drop(state);
+                    App::open_mods_consent(app.state().clone());
+                    continue;
+                }
+
+                #[cfg(feature = "mods")]
+                if key.code == KeyCode::F(4) {
+                    drop(state);
+                    App::open_mods_settings(app.state().clone());
+                    continue;
+                }
+
+                // F5 runs the first declared composer action on the current
+                // draft (a picker is a follow-up).
+                #[cfg(feature = "mods")]
+                if key.code == KeyCode::F(5) && !state.mod_composer_actions.is_empty() {
+                    let target = state
+                        .channels
+                        .get(state.selected_channel)
+                        .map(|c| c.id.clone());
+                    let first = state
+                        .mod_composer_actions
+                        .first()
+                        .map(|a| (a.mod_id.clone(), a.action_id.clone()));
+                    if let (Some((mid, aid)), Some(ch)) = (first, target) {
+                        let draft = state.input.clone();
+                        drop(state);
+                        App::invoke_mod_composer_action(app.state().clone(), mid, aid, ch, draft);
+                        continue;
+                    }
+                }
+
+                // The mod-action menu, when up, owns the keyboard.
+                #[cfg(feature = "mods")]
+                if state.mod_action_menu.is_some() {
+                    match key.code {
+                        KeyCode::Esc => state.mod_action_menu = None,
+                        KeyCode::Up => {
+                            if let Some(m) = state.mod_action_menu.as_mut() {
+                                m.cursor = m.cursor.saturating_sub(1);
+                            }
+                        }
+                        KeyCode::Down => {
+                            let n = state.mod_actions.len() + state.mod_context_actions.len();
+                            if let Some(m) = state.mod_action_menu.as_mut() {
+                                if m.cursor + 1 < n {
+                                    m.cursor += 1;
+                                }
+                            }
+                        }
+                        KeyCode::Enter => {
+                            let sel = state.mod_action_menu.as_ref().and_then(|m| {
+                                state
+                                    .mod_actions
+                                    .iter()
+                                    .chain(state.mod_context_actions.iter())
+                                    .nth(m.cursor)
+                                    .map(|a| {
+                                        (
+                                            a.mod_id.clone(),
+                                            a.action_id.clone(),
+                                            m.channel.clone(),
+                                            m.ts.clone(),
+                                        )
+                                    })
+                            });
+                            state.mod_action_menu = None;
+                            if let Some((mid, aid, ch, ts)) = sel {
+                                drop(state);
+                                App::invoke_mod_action(app.state().clone(), mid, aid, ch, ts);
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
+                // An open mod-view panel: Esc closes it.
+                #[cfg(feature = "mods")]
+                if state.mod_view_panel.is_some() {
+                    if key.code == KeyCode::Esc {
+                        state.mod_view_panel = None;
+                    }
+                    continue;
+                }
+
+                // The mod-view picker, when up, owns the keyboard.
+                #[cfg(feature = "mods")]
+                if state.mod_view_menu.is_some() {
+                    match key.code {
+                        KeyCode::Esc => state.mod_view_menu = None,
+                        KeyCode::Up => {
+                            if let Some(m) = state.mod_view_menu.as_mut() {
+                                m.cursor = m.cursor.saturating_sub(1);
+                            }
+                        }
+                        KeyCode::Down => {
+                            let n = state.mod_views.len();
+                            if let Some(m) = state.mod_view_menu.as_mut() {
+                                if m.cursor + 1 < n {
+                                    m.cursor += 1;
+                                }
+                            }
+                        }
+                        KeyCode::Enter => {
+                            let sel = state.mod_view_menu.as_ref().and_then(|m| {
+                                state.mod_views.get(m.cursor).map(|v| {
+                                    (v.mod_id.clone(), v.view_id.clone(), v.label.clone())
+                                })
+                            });
+                            state.mod_view_menu = None;
+                            if let Some((mid, vid, label)) = sel {
+                                drop(state);
+                                App::open_mod_view(app.state().clone(), mid, vid, label);
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
+                if state.view == ViewMode::Chat {
+                    match key.code {
+                        KeyCode::Esc => {
+                            state.view = ViewMode::ChannelList;
+                            state.status = t!("tui.channels", n = state.channels.len()).to_string();
+                            state.input.clear();
+                        }
+                        KeyCode::F(2) => app.open_huddle(&mut state),
+                        #[cfg(feature = "mods")]
+                        KeyCode::F(6) => {
+                            // Open the mod-action menu for the message at the
+                            // cursor (the same one the thread key targets).
+                            if !state.mod_actions.is_empty()
+                                || !state.mod_context_actions.is_empty()
+                            {
+                                let idx = state
+                                    .messages
+                                    .len()
+                                    .checked_sub(1 + state.message_scroll);
+                                let ch = state
+                                    .channels
+                                    .get(state.selected_channel)
+                                    .map(|c| c.id.clone());
+                                if let (Some(m), Some(ch)) =
+                                    (idx.and_then(|i| state.messages.get(i)), ch)
+                                {
+                                    state.mod_action_menu =
+                                        Some(crate::app::ModActionMenu {
+                                            channel: ch,
+                                            ts: m.ts.clone(),
+                                            cursor: 0,
+                                        });
+                                }
+                            }
+                        }
+                        #[cfg(feature = "mods")]
+                        KeyCode::F(7) => {
+                            // Open the mod-view picker.
+                            if !state.mod_views.is_empty() {
+                                state.mod_view_menu = Some(crate::app::ModViewMenu { cursor: 0 });
+                            }
+                        }
+                        KeyCode::Char('q') if state.input.is_empty() => break,
+                        KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => break,
+                        KeyCode::Right => {
+                            // The thread opens on the message you have
+                            // scrolled to, not on the first in the channel
+                            // that has one: with ↑/↓ you reach any
+                            // message, and a thread can be started on each
+                            // of them even if it has none yet.
+                            let idx = state
+                                .messages
+                                .len()
+                                .checked_sub(1 + state.message_scroll);
+                            if let Some(m) = idx.and_then(|i| state.messages.get(i)) {
+                                let ts =
+                                    m.thread_ts.clone().unwrap_or_else(|| m.ts.clone());
+                                let ch = state.channels[state.selected_channel].id.clone();
+                                state.view = ViewMode::Thread;
+                                drop(state);
+                                app.open_thread(ch, ts);
+                            }
+                        }
+                        KeyCode::Char(c) => state.input.push(c),
+                        KeyCode::Enter if !state.input.is_empty() => {
+                            let text = state.input.clone();
+                            let channel_id = state.channels[state.selected_channel].id.clone();
+                            let api = app.api().clone();
+                            let state_clone = app.state().clone();
+                            tokio::spawn(async move {
+                                match api.chat_post_message(&channel_id, &text).await {
+                                    Ok(resp) => {
+                                        let mut s = state_clone.write().await;
+                                        s.messages.insert(0, MessageEntry {
+                                            user: "me".into(),
+                                            text: text.clone(),
+                                            ts: resp.ts,
+                                            reactions: Vec::new(),
+                                            thread_ts: None,
+                                            reply_count: None,
+                                            author_icon: String::new(),
+                                            attachments: Vec::new(),
+                                files: Vec::new(),
+                                            actions: Vec::new(),
+                                            bot_id: None,
+                                            app_id: None,
+                                        });
+                                        s.input.clear();
+                                        s.message_scroll = 0;
+                                    }
+                                    Err(e) => {
+                                        let mut s = state_clone.write().await;
+                                        s.status = t!("tui.send_error", e = e).to_string();
+                                    }
+                                }
+                            });
+                        }
+                        KeyCode::Up => {
+                            if state.message_scroll + 8 < state.messages.len() {
+                                state.message_scroll += 1;
+                            }
+                        }
+                        KeyCode::Down => {
+                            if state.message_scroll > 0 {
+                                state.message_scroll -= 1;
+                            }
+                        }
+                        KeyCode::Backspace => {
+                            state.input.pop();
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
+                if state.view == ViewMode::Thread {
+                    match key.code {
+                        KeyCode::Esc => {
+                            state.view = ViewMode::Chat;
+                            state.input.clear();
+                            state.message_scroll = 0;
+                            state.status = t!("tui.messages", n = state.messages.len()).to_string();
+                        }
+                        KeyCode::Enter if !state.input.is_empty() => {
+                            let text = state.input.clone();
+                            let channel_id = state.channels[state.selected_channel].id.clone();
+                            let thread_ts = state.thread_parent_ts.clone().unwrap_or_default();
+                            let api = app.api().clone();
+                            let state_clone = app.state().clone();
+                            tokio::spawn(async move {
+                                match api.chat_post_message_thread(&channel_id, &text, &thread_ts).await {
+                                    Ok(resp) => {
+                                        let mut s = state_clone.write().await;
+                                        s.thread_messages.push(MessageEntry {
+                                            user: "me".into(),
+                                            text: text.clone(),
+                                            ts: resp.ts,
+                                            reactions: Vec::new(),
+                                            thread_ts: None,
+                                            reply_count: None,
+                                            author_icon: String::new(),
+                                            attachments: Vec::new(),
+                                files: Vec::new(),
+                                            actions: Vec::new(),
+                                            bot_id: None,
+                                            app_id: None,
+                                        });
+                                        s.input.clear();
+                                    }
+                                    Err(e) => {
+                                        let mut s = state_clone.write().await;
+                                        s.status = t!("tui.thread_reply_error", e = e).to_string();
+                                    }
+                                }
+                            });
+                        }
+                        KeyCode::Enter => {
+                            state.view = ViewMode::Chat;
+                            state.input.clear();
+                            state.message_scroll = 0;
+                            state.status = t!("tui.messages", n = state.messages.len()).to_string();
+                        }
+                        KeyCode::F(2) => app.open_huddle(&mut state),
+                        KeyCode::Char('q') if state.input.is_empty() => break,
+                        KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => break,
+                        KeyCode::Char(c) => state.input.push(c),
+        KeyCode::Up => {
+            if state.thread_scroll > 0 {
+                state.thread_scroll -= 1;
             }
         }
+        KeyCode::Down => {
+            if state.thread_scroll + 8 < state.thread_messages.len() {
+                state.thread_scroll += 1;
+            }
+        }
+                        KeyCode::Backspace => {
+                            state.input.pop();
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
 
-        crossterm::terminal::disable_raw_mode()?;
-        Ok(())
+                if state.search_mode {
+                    match key.code {
+                        KeyCode::Esc => {
+                            state.search_mode = false;
+                            state.search_query.clear();
+                            state.status = t!("tui.channels", n = state.channels.len()).to_string();
+                        }
+                        KeyCode::Enter => {
+                            let q = state.search_query.to_lowercase();
+                            let pos = state.channels.iter().position(|ch| ch.name.to_lowercase().contains(&q));
+                            if let Some(idx) = pos {
+                                state.selected_channel = idx;
+                                App::adjust_channel_scroll(&mut state);
+                                let channel_id = state.channels[idx].id.clone();
+                                app.remember_channel(&channel_id);
+                                state.search_mode = false;
+                                state.search_query.clear();
+                                state.view = ViewMode::Chat;
+                                state.messages.clear();
+                                state.message_scroll = 0;
+                                state.input.clear();
+                                state.status = t!("tui.loading").to_string();
+                                drop(state);
+                                App::load_channel_messages(channel_id, &app.state(), &app.api(), &app.store());
+                            } else {
+                                state.search_mode = false;
+                                state.search_query.clear();
+                                state.status = t!("tui.channels", n = state.channels.len()).to_string();
+                            }
+                        }
+                        KeyCode::Backspace => {
+                            state.search_query.pop();
+                        }
+                        KeyCode::Char(c) => {
+                            state.search_query.push(c);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
+                match key.code {
+                    KeyCode::F(2) => app.open_huddle(&mut state),
+                        KeyCode::Char('q') if state.input.is_empty() => break,
+                    KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => break,
+                    KeyCode::Char('/') => {
+                        state.search_mode = true;
+                        state.search_query.clear();
+                        state.status = t!("tui.search_hint").to_string();
+                    }
+                    KeyCode::Enter if !state.channels.is_empty() => {
+                        let channel_id = state.channels[state.selected_channel].id.clone();
+                        app.remember_channel(&channel_id);
+                        state.view = ViewMode::Chat;
+                        state.messages.clear();
+                        state.message_scroll = 0;
+                        state.input.clear();
+                        state.status = t!("tui.loading").to_string();
+                        drop(state);
+                        App::load_channel_messages(channel_id, &app.state(), &app.api(), &app.store());
+                    }
+                    KeyCode::Up => {
+                        if state.selected_channel > 0 {
+                            state.selected_channel -= 1;
+                            App::adjust_channel_scroll(&mut state);
+                        }
+                    }
+                    KeyCode::Down => {
+                        if state.selected_channel + 1 < state.channels.len() {
+                            state.selected_channel += 1;
+                            App::adjust_channel_scroll(&mut state);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some(update) = ws_rx.recv() => {
+                App::apply_ws_update(update, &app.state(), &app.store(), &app.api()).await;
+            }
+            _ = ticker.tick() => {
+                // A composer action may have asked the composer to hold text.
+                #[cfg(feature = "mods")]
+                {
+                    let channel = {
+                        let s = app.state().read().await;
+                        s.channels.get(s.selected_channel).map(|c| c.id.clone())
+                    };
+                    if let Some(ch) = channel {
+                        if let Some(text) = App::take_composer_prefill(&app.state(), &ch) {
+                            app.state().write().await.input = text;
+                        }
+                    }
+                }
+                let read_state = app.state().read().await;
+                let _ = terminal.draw(|f| render(f, &read_state));
+            }
+        }
     }
+
+    crossterm::terminal::disable_raw_mode()?;
+    Ok(())
+}
 
 fn render(frame: &mut Frame, state: &AppState) {
     match state.view {
@@ -856,7 +853,11 @@ fn render_mods_settings(frame: &mut Frame, dialog: &crate::app::ModSettingsDialo
                 // `settings.set`: strip control characters before the terminal.
                 _ => crate::mods::sanitize(&f.text),
             };
-            let text = format!("  {:<26} {}", crate::mods::sanitize(f.display_label()), value);
+            let text = format!(
+                "  {:<26} {}",
+                crate::mods::sanitize(f.display_label()),
+                value
+            );
             let style = if i == dialog.cursor {
                 Style::default().fg(Color::Black).bg(Color::Yellow)
             } else {
@@ -871,10 +872,7 @@ fn render_mods_settings(frame: &mut Frame, dialog: &crate::app::ModSettingsDialo
     } else {
         dialog.cursor.saturating_sub(visible.saturating_sub(1))
     };
-    frame.render_widget(
-        Paragraph::new(lines).scroll((scroll as u16, 0)),
-        chunks[1],
-    );
+    frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), chunks[1]);
 
     // A save error (red) and the key hint.
     if let Some(err) = &dialog.error {
@@ -1093,8 +1091,8 @@ fn render_mods_consent(frame: &mut Frame, dialog: &crate::app::ModConsentDialog)
         .scroll((scroll as u16, 0));
     frame.render_widget(paragraph, chunks[0]);
 
-    let hint = Paragraph::new(t!("tui.mods_hint").to_string())
-        .style(Style::default().fg(Color::DarkGray));
+    let hint =
+        Paragraph::new(t!("tui.mods_hint").to_string()).style(Style::default().fg(Color::DarkGray));
     frame.render_widget(hint, chunks[1]);
 }
 
@@ -1315,10 +1313,7 @@ fn render_mod_dialog(frame: &mut Frame, dialog: &crate::app::ModDialog, cursor: 
             Style::default().fg(Color::DarkGray),
         )));
     }
-    frame.render_widget(
-        Paragraph::new(content).wrap(Wrap { trim: false }),
-        body[0],
-    );
+    frame.render_widget(Paragraph::new(content).wrap(Wrap { trim: false }), body[0]);
 
     // The actions, then the always-available Dismiss; the cursor selects one.
     let mut lines: Vec<Line> = Vec::new();
@@ -1363,9 +1358,11 @@ fn render_channel_list(frame: &mut Frame, state: &AppState) {
     let scroll = if state.search_mode {
         0
     } else if state.search_query.is_empty() {
-        state
-            .channel_scroll
-            .min(if filtered.is_empty() { 0 } else { filtered.len() - 1 })
+        state.channel_scroll.min(if filtered.is_empty() {
+            0
+        } else {
+            filtered.len() - 1
+        })
     } else {
         0
     };
@@ -1406,8 +1403,8 @@ fn render_channel_list(frame: &mut Frame, state: &AppState) {
     } else {
         t!("tui.channels_title").to_string()
     };
-    let channel_list = List::new(channel_items)
-        .block(Block::default().borders(Borders::ALL).title(channel_title));
+    let channel_list =
+        List::new(channel_items).block(Block::default().borders(Borders::ALL).title(channel_title));
     frame.render_widget(channel_list, chunks[0]);
 
     let help_lines = vec![
@@ -1423,10 +1420,16 @@ fn render_channel_list(frame: &mut Frame, state: &AppState) {
             t!("tui.help_search").to_string(),
             Style::default().fg(Color::Cyan),
         )),
-        Line::from(Span::styled(t!("tui.help_quit").to_string(), Style::default().fg(Color::Cyan))),
+        Line::from(Span::styled(
+            t!("tui.help_quit").to_string(),
+            Style::default().fg(Color::Cyan),
+        )),
     ];
-    let help =
-        Paragraph::new(help_lines).block(Block::default().borders(Borders::ALL).title(t!("tui.help_title").to_string()));
+    let help = Paragraph::new(help_lines).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(t!("tui.help_title").to_string()),
+    );
     frame.render_widget(help, chunks[1]);
 
     let status_text = if state.search_mode {
@@ -1456,13 +1459,11 @@ fn render_channel_list(frame: &mut Frame, state: &AppState) {
         if state.live { "\u{25cf}" } else { "\u{25cb}" },
         status_text
     );
-    let status = Paragraph::new(status_text.as_str()).style(
-        Style::default().fg(if state.live {
-            Color::Green
-        } else {
-            Color::DarkGray
-        }),
-    );
+    let status = Paragraph::new(status_text.as_str()).style(Style::default().fg(if state.live {
+        Color::Green
+    } else {
+        Color::DarkGray
+    }));
     frame.render_widget(
         status,
         Rect::new(0, area.height.saturating_sub(1), area.width, 1),
@@ -1487,7 +1488,9 @@ fn render_chat(frame: &mut Frame, state: &AppState) {
 
     let msg_lines = |msg: &MessageEntry| -> usize {
         let text_lines = std::cmp::max(1, (msg.text.len() + widget_width) / widget_width.max(1));
-        1 + text_lines + msg.reactions.len() + 1
+        1 + text_lines
+            + msg.reactions.len()
+            + 1
             + if msg.thread_ts.is_some() && msg.reply_count.unwrap_or(0) > 0 {
                 1
             } else {
@@ -1531,10 +1534,7 @@ fn render_chat(frame: &mut Frame, state: &AppState) {
         let display_name = App::user_name(state, &msg.user);
         let time = format_ts(&msg.ts);
         message_lines.push(Line::from(vec![
-            Span::styled(
-                format!(" {}  ", time),
-                Style::default().fg(Color::DarkGray),
-            ),
+            Span::styled(format!(" {}  ", time), Style::default().fg(Color::DarkGray)),
             Span::styled(
                 display_name,
                 Style::default()
@@ -1600,8 +1600,11 @@ fn render_chat(frame: &mut Frame, state: &AppState) {
         .wrap(Wrap { trim: false });
     frame.render_widget(messages, chunks[0]);
 
-    let input = Paragraph::new(state.input.as_str())
-        .block(Block::default().borders(Borders::ALL).title(t!("tui.input_title").to_string()));
+    let input = Paragraph::new(state.input.as_str()).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(t!("tui.input_title").to_string()),
+    );
     frame.render_widget(input, chunks[1]);
 
     let status_text = if state.messages.is_empty() {
@@ -1623,13 +1626,11 @@ fn render_chat(frame: &mut Frame, state: &AppState) {
         if state.live { "\u{25cf}" } else { "\u{25cb}" },
         status_text
     );
-    let status = Paragraph::new(status_text.as_str()).style(
-        Style::default().fg(if state.live {
-            Color::Green
-        } else {
-            Color::DarkGray
-        }),
-    );
+    let status = Paragraph::new(status_text.as_str()).style(Style::default().fg(if state.live {
+        Color::Green
+    } else {
+        Color::DarkGray
+    }));
     frame.render_widget(
         status,
         Rect::new(0, area.height.saturating_sub(1), area.width, 1),
@@ -1654,7 +1655,9 @@ fn render_thread(frame: &mut Frame, state: &AppState) {
 
     let msg_lines = |msg: &MessageEntry| -> usize {
         let text_lines = std::cmp::max(1, (msg.text.len() + widget_width) / widget_width.max(1));
-        1 + text_lines + msg.reactions.len() + 1
+        1 + text_lines
+            + msg.reactions.len()
+            + 1
             + if msg.thread_ts.is_some() && msg.reply_count.unwrap_or(0) > 0 {
                 1
             } else {
@@ -1694,7 +1697,10 @@ fn render_thread(frame: &mut Frame, state: &AppState) {
         )));
     }
 
-    for (i, msg) in state.thread_messages[first_visible_idx..end].iter().enumerate() {
+    for (i, msg) in state.thread_messages[first_visible_idx..end]
+        .iter()
+        .enumerate()
+    {
         let is_parent = (first_visible_idx + i) == 0;
         let display_name = App::user_name(state, &msg.user);
         let time = format_ts(&msg.ts);
@@ -1734,7 +1740,11 @@ fn render_thread(frame: &mut Frame, state: &AppState) {
             } else {
                 "\u{2500}".repeat(area.width as usize)
             },
-            Style::default().fg(if is_parent { Color::Yellow } else { Color::DarkGray }),
+            Style::default().fg(if is_parent {
+                Color::Yellow
+            } else {
+                Color::DarkGray
+            }),
         )));
     }
 
@@ -1759,8 +1769,11 @@ fn render_thread(frame: &mut Frame, state: &AppState) {
         .wrap(Wrap { trim: false });
     frame.render_widget(messages, chunks[0]);
 
-    let input = Paragraph::new(state.input.as_str())
-        .block(Block::default().borders(Borders::ALL).title(t!("tui.reply_title").to_string()));
+    let input = Paragraph::new(state.input.as_str()).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(t!("tui.reply_title").to_string()),
+    );
     frame.render_widget(input, chunks[1]);
 
     let status_text = if state.thread_messages.is_empty() {
@@ -1782,13 +1795,11 @@ fn render_thread(frame: &mut Frame, state: &AppState) {
         if state.live { "\u{25cf}" } else { "\u{25cb}" },
         status_text
     );
-    let status = Paragraph::new(status_text.as_str()).style(
-        Style::default().fg(if state.live {
-            Color::Green
-        } else {
-            Color::DarkGray
-        }),
-    );
+    let status = Paragraph::new(status_text.as_str()).style(Style::default().fg(if state.live {
+        Color::Green
+    } else {
+        Color::DarkGray
+    }));
     frame.render_widget(
         status,
         Rect::new(0, area.height.saturating_sub(1), area.width, 1),
@@ -1798,8 +1809,8 @@ fn render_thread(frame: &mut Frame, state: &AppState) {
 #[cfg(all(test, feature = "mods"))]
 mod mod_dialog_render_tests {
     use super::render_mod_dialog;
-    use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     /// The rendered frame as text (one line per row).
     fn buffer_text(term: &Terminal<TestBackend>) -> String {
@@ -1842,8 +1853,8 @@ mod mod_dialog_render_tests {
 #[cfg(all(test, feature = "mods"))]
 mod mods_consent_render_tests {
     use super::render_mods_consent;
-    use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     /// The rendered frame as text (one line per row).
     fn buffer_text(term: &Terminal<TestBackend>) -> String {

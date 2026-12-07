@@ -14,7 +14,7 @@
 //! - every message is one [`FRAME_TYPE_RTC`] byte followed by an
 //!   `SdkSignalFrame` protobuf.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use prost::Message as _;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,6 +23,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use tracing::{debug, info, warn};
 
 /// Types generated from `proto/SignalingProtocol.proto`.
+#[allow(dead_code)] // generated: the whole schema, not every message is used
 pub mod chime {
     include!(concat!(env!("OUT_DIR"), "/_.rs"));
 }
@@ -45,6 +46,7 @@ pub mod frame_type {
     pub const PAUSE: i32 = 7;
     pub const RESUME: i32 = 8;
     pub const LEAVE: i32 = 9;
+    #[allow(dead_code)] // part of the protocol table; we never wait for it
     pub const LEAVE_ACK: i32 = 10;
     pub const AUDIO_CONTROL: i32 = 16;
     pub const DATA_MESSAGE: i32 = 22;
@@ -71,9 +73,8 @@ const STREAM_SERVICE_RX: i32 = 1;
 /// of `RX`: it is what tells the SFU that we are sending, not only receiving.
 const STREAM_SERVICE_DUPLEX: i32 = 3;
 
-type Socket = tokio_tungstenite::WebSocketStream<
-    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
->;
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 pub struct SignalingClient {
     socket: Socket,
@@ -92,7 +93,11 @@ fn open_dump() -> Option<std::sync::Mutex<std::fs::File>> {
     // Appended, not recreated: a call that is opened twice would otherwise
     // leave only the last session in the file, and the one that mattered was
     // the first.
-    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         Ok(f) => {
             info!("signaling frames to {}", path.to_string_lossy());
             Some(std::sync::Mutex::new(f))
@@ -265,14 +270,12 @@ pub struct SharedScreen {
 /// Shared by a screen share *and* the audio "who is speaking" map: the latter
 /// stored the raw id and so never matched a participant.
 pub fn slack_user_from_external_id(external: &str) -> Option<&str> {
-    external
-        .split('-')
-        .rev()
-        .find(|f| {
-            f.len() >= 9
-                && matches!(f.as_bytes().first(), Some(b'U' | b'W' | b'B'))
-                && f.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-        })
+    external.split('-').rev().find(|f| {
+        f.len() >= 9
+            && matches!(f.as_bytes().first(), Some(b'U' | b'W' | b'B'))
+            && f.bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    })
 }
 
 impl SharedScreen {
@@ -333,7 +336,9 @@ impl SignalingClient {
         close_on_error: bool,
     ) -> Result<Self> {
         let url = if close_on_error {
-            format!("{signaling_url}?X-Chime-Control-Protocol-Version=3&X-Amzn-Chime-Send-Close-On-Error=1")
+            format!(
+                "{signaling_url}?X-Chime-Control-Protocol-Version=3&X-Amzn-Chime-Send-Close-On-Error=1"
+            )
         } else {
             format!("{signaling_url}?X-Chime-Control-Protocol-Version=3")
         };
@@ -358,7 +363,10 @@ impl SignalingClient {
             .context("connection to the signaling failed")?;
         debug!("signaling connected: HTTP {}", response.status());
 
-        Ok(SignalingClient { socket, dump: open_dump() })
+        Ok(SignalingClient {
+            socket,
+            dump: open_dump(),
+        })
     }
 
     /// Writes a frame to the dump, if one is open.
@@ -414,8 +422,7 @@ impl SignalingClient {
                     if tag != FRAME_TYPE_RTC && tag != 2 {
                         warn!("expected FrameTypeRTC, received {tag}");
                     }
-                    let frame = SdkSignalFrame::decode(payload)
-                        .context("frame decoding failed")?;
+                    let frame = SdkSignalFrame::decode(payload).context("frame decoding failed")?;
                     return Ok(Some(frame));
                 }
                 Message::Ping(data) => {
@@ -700,10 +707,7 @@ impl SignalingClient {
     /// up (`MonitorTask` → `sendClientMetrics`). Both fields are `repeated`, so an
     /// empty frame is valid protobuf: it serves to find out whether the server is
     /// happy with their presence or reads their content.
-    pub async fn send_client_metrics(
-        &mut self,
-        frame: chime::SdkClientMetricFrame,
-    ) -> Result<()> {
+    pub async fn send_client_metrics(&mut self, frame: chime::SdkClientMetricFrame) -> Result<()> {
         self.send_frame(SdkSignalFrame {
             timestamp_ms: 0,
             r#type: frame_type::CLIENT_METRIC,
@@ -810,7 +814,10 @@ mod screen_tests {
     }
 
     fn index(sources: Vec<chime::SdkStreamDescriptor>) -> SdkIndexFrame {
-        SdkIndexFrame { sources, ..Default::default() }
+        SdkIndexFrame {
+            sources,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -867,7 +874,12 @@ mod screen_tests {
     fn a_webcam_is_not_a_screen() {
         // Same media type, no `#content`: it is someone's face.
         assert_eq!(
-            shared_screen(&index(vec![source("4f80df48-aaaa", MEDIA_TYPE_VIDEO, 7, 2)])),
+            shared_screen(&index(vec![source(
+                "4f80df48-aaaa",
+                MEDIA_TYPE_VIDEO,
+                7,
+                2
+            )])),
             None
         );
     }
@@ -875,7 +887,12 @@ mod screen_tests {
     #[test]
     fn audio_is_not_a_screen() {
         assert_eq!(
-            shared_screen(&index(vec![source("4f80df48-aaaa#content", MEDIA_TYPE_AUDIO, 1, 1)])),
+            shared_screen(&index(vec![source(
+                "4f80df48-aaaa#content",
+                MEDIA_TYPE_AUDIO,
+                1,
+                1
+            )])),
             None
         );
     }

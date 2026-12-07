@@ -255,7 +255,9 @@ mod tests {
         let mut first = obu(6, b"ab");
         let tail = first.split_off(2);
         assert_eq!(f.push(1, false, &packet(false, true, &[&first])), None);
-        let unit = f.push(2, true, &packet(true, false, &[&tail])).expect("unit");
+        let unit = f
+            .push(2, true, &packet(true, false, &[&tail]))
+            .expect("unit");
         assert_eq!(unit, vec![(6 << 3) | 0b10, 2, b'a', b'b']);
     }
 
@@ -280,7 +282,10 @@ mod tests {
         // The marker closes the temporal unit: an OBU still open at that
         // point means something was lost.
         let mut f = Av1Frames::default();
-        assert_eq!(f.push(1, true, &packet(false, true, &[&obu(6, b"ab")])), None);
+        assert_eq!(
+            f.push(1, true, &packet(false, true, &[&obu(6, b"ab")])),
+            None
+        );
     }
 
     #[test]

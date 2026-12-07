@@ -163,8 +163,16 @@ impl ModSql {
             // Complexity and value limits.
             (Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQL_BYTES, "SQL length"),
             (Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES, "value length"),
-            (Limit::SQLITE_LIMIT_EXPR_DEPTH, MAX_EXPR_DEPTH, "expression depth"),
-            (Limit::SQLITE_LIMIT_COMPOUND_SELECT, MAX_COMPOUND_SELECT, "compound select"),
+            (
+                Limit::SQLITE_LIMIT_EXPR_DEPTH,
+                MAX_EXPR_DEPTH,
+                "expression depth",
+            ),
+            (
+                Limit::SQLITE_LIMIT_COMPOUND_SELECT,
+                MAX_COMPOUND_SELECT,
+                "compound select",
+            ),
             (Limit::SQLITE_LIMIT_COLUMN, MAX_COLUMNS, "columns"),
         ] {
             conn.set_limit(limit, value)
@@ -298,10 +306,7 @@ fn run_stmt(
     let before = conn.total_changes();
     let mut result = (|| -> Result<SqlResult> {
         let mut stmt = conn.prepare(sql).context("cannot prepare")?;
-        let columns: Vec<String> = stmt
-            .column_names()
-            .map(str::to_string)
-            .collect();
+        let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
         let bound: Vec<Value> = params.iter().map(to_rusqlite).collect();
         let mut rows_out: Vec<Vec<SqlValue>> = Vec::new();
         let mut bytes = 0usize;

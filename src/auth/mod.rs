@@ -9,13 +9,13 @@
 //! 2. Provided manually by the user
 //! 3. Stored securely in the OS keychain
 
-pub mod cookie;
-pub mod default_ws;
-pub mod token;
-#[cfg(target_os = "linux")]
-mod linux_leveldb;
 #[cfg(target_os = "linux")]
 mod browser;
+pub mod cookie;
+pub mod default_ws;
+#[cfg(target_os = "linux")]
+mod linux_leveldb;
+pub mod token;
 
 /// Complete the login by driving the installed Chromium/Chrome over CDP
 /// (`slaq login --browser`).
@@ -79,8 +79,7 @@ fn has_session(ws: &str) -> bool {
 pub fn store_credentials(workspace: &str, xoxc: &str, xoxd: &str) -> Result<()> {
     let key = default_ws::normalize(workspace);
     info!("Storing credentials for workspace: {key}");
-    token::store_credentials(&key, xoxc, xoxd)
-        .context("Failed to store credentials")?;
+    token::store_credentials(&key, xoxc, xoxd).context("Failed to store credentials")?;
     if let Ok(dir) = token::config_dir() {
         if let Err(e) = default_ws::remember(&dir, &key, has_session) {
             tracing::warn!("could not record the default workspace: {e}");
@@ -151,7 +150,11 @@ pub async fn extract_from_desktop() -> Result<Credentials> {
                     workspace_url: auth.url,
                     ..creds
                 };
-                store_credentials(&final_creds.workspace_url, &final_creds.xoxc, &final_creds.xoxd)?;
+                store_credentials(
+                    &final_creds.workspace_url,
+                    &final_creds.xoxc,
+                    &final_creds.xoxd,
+                )?;
                 info!("Stored credentials for {}", final_creds.workspace_url);
                 if first_verified.is_none() {
                     first_verified = Some(final_creds);
@@ -178,9 +181,7 @@ fn detect_slack_dir() -> Result<std::path::PathBuf> {
 
     for path in &candidates {
         let p = std::path::Path::new(path);
-        if p.join("Local Storage").join("leveldb").exists()
-            || p.join("Cookies").exists()
-        {
+        if p.join("Local Storage").join("leveldb").exists() || p.join("Cookies").exists() {
             return Ok(p.to_path_buf());
         }
     }

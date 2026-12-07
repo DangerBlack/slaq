@@ -720,9 +720,9 @@ fn parse_background(detail: &serde_json::Value) -> Result<BackgroundConfig> {
     }
     let secs = match o.get("intervalSecs") {
         None => BACKGROUND_INTERVAL_DEFAULT_SECS,
-        Some(v) => v.as_f64().ok_or_else(|| {
-            anyhow::anyhow!("background: `intervalSecs` must be a number")
-        })?,
+        Some(v) => v
+            .as_f64()
+            .ok_or_else(|| anyhow::anyhow!("background: `intervalSecs` must be a number"))?,
     };
     if !secs.is_finite()
         || !(BACKGROUND_INTERVAL_MIN_SECS..=BACKGROUND_INTERVAL_MAX_SECS).contains(&secs)
@@ -755,9 +755,15 @@ mod tests {
     #[test]
     fn background_config_parses_and_validates() {
         let r = Requested::parse(&json!({"background": {}})).unwrap();
-        assert_eq!(r.background().unwrap().interval, std::time::Duration::from_secs(60));
+        assert_eq!(
+            r.background().unwrap().interval,
+            std::time::Duration::from_secs(60)
+        );
         let r = Requested::parse(&json!({"background": {"intervalSecs": 0.5}})).unwrap();
-        assert_eq!(r.background().unwrap().interval, std::time::Duration::from_millis(500));
+        assert_eq!(
+            r.background().unwrap().interval,
+            std::time::Duration::from_millis(500)
+        );
         assert!(r.caps().contains(&Capability::Background));
         assert!(Requested::parse(&json!({"background": {"intervalSecs": 0.01}})).is_err());
         // Regression (review): a huge interval used to pass and overflow

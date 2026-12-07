@@ -575,13 +575,24 @@ mod tests {
             ("b".into(), vec![0.0, 1.0], None),
         ])
         .unwrap();
-        assert!(s.upsert(&[("c".into(), vec![1.0, 1.0], None)]).is_err(), "full");
+        assert!(
+            s.upsert(&[("c".into(), vec![1.0, 1.0], None)]).is_err(),
+            "full"
+        );
         assert_eq!(s.delete(&["a".into(), "zzz".into()]).unwrap(), 1);
         s.upsert(&[("c".into(), vec![1.0, 1.0], None)]).unwrap();
-        let keys: Vec<String> = s.search(&[1.0, 0.0], 5, None).unwrap().into_iter().map(|h| h.0).collect();
+        let keys: Vec<String> = s
+            .search(&[1.0, 0.0], 5, None)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.0)
+            .collect();
         assert!(!keys.contains(&"a".to_string()) && keys.contains(&"c".to_string()));
         let mut s = ModStore::at_path(path, None, cfg);
-        assert!(s.upsert(&[("d".into(), vec![1.0, 1.0], None)]).is_err(), "still full after reopen");
+        assert!(
+            s.upsert(&[("d".into(), vec![1.0, 1.0], None)]).is_err(),
+            "still full after reopen"
+        );
     }
 
     #[test]

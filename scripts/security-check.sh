@@ -41,12 +41,13 @@ check() {
 
 # --- the checks ------------------------------------------------------------
 
+check "format"                cargo fmt --check
 check "build"                 cargo build
 check "test"                  cargo test
-check "clippy (correctness)"  cargo clippy --all-targets -- -D clippy::correctness -D clippy::suspicious
+check "clippy (correctness)"  cargo clippy --all-targets -- -D clippy::correctness -D clippy::suspicious -D unused_must_use
 # The mod host is behind the optional `mods` feature: lint and test it in both
 # shapes, exactly as CI does, so a mods-only lint does not reach CI first.
-check "clippy (mods)"         cargo clippy --all-targets --no-default-features --features mods -- -D clippy::correctness -D clippy::suspicious
+check "clippy (mods)"         cargo clippy --all-targets --no-default-features --features mods -- -D clippy::correctness -D clippy::suspicious -D unused_must_use
 check "test (mods, GUI)"      cargo test --features mods
 check "test (mods, TUI)"      cargo test --no-default-features --features mods
 check "dependencies (deny)"   cargo deny check

@@ -11,7 +11,7 @@
 //! is used until `dav1d_close`, data handed to `dav1d_send_data` belongs to
 //! the decoder, and every picture obtained has to be released.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::ptr::NonNull;
 use tracing::{debug, warn};
 
@@ -150,7 +150,11 @@ unsafe fn to_rgba(pic: &Dav1dPicture) -> Option<Picture> {
             rgba[o + 3] = 255;
         }
     }
-    Some(Picture { width: w as u32, height: h as u32, rgba })
+    Some(Picture {
+        width: w as u32,
+        height: h as u32,
+        rgba,
+    })
 }
 
 fn clamp(v: f32) -> u8 {

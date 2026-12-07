@@ -181,10 +181,6 @@ pub struct AudioManager {
 }
 
 impl AudioManager {
-    pub fn new() -> Self {
-        Self::with_processing(true)
-    }
-
     /// `processing` false turns off echo and noise suppression.
     pub fn with_processing(processing: bool) -> Self {
         AudioManager {
@@ -224,11 +220,7 @@ impl AudioManager {
     /// things like
     /// `alsa_input.usb-Kingston_HyperX_Quadcast_4110-00.analog-stereo`, and
     /// nobody wants to type them in full.
-    fn pick_device(
-        host: &cpal::Host,
-        want: Option<&str>,
-        input: bool,
-    ) -> Result<cpal::Device> {
+    fn pick_device(host: &cpal::Host, want: Option<&str>, input: bool) -> Result<cpal::Device> {
         let want = want.map(str::trim).filter(|w| !w.is_empty());
         if let Some(w) = want {
             let needle = w.to_lowercase();
@@ -250,23 +242,6 @@ impl AudioManager {
             host.default_input_device().context("no microphone")
         } else {
             host.default_output_device().context("no speaker")
-        }
-    }
-
-    /// Lists the available devices, so they can be named.
-    pub fn list_devices() {
-        let host = cpal::default_host();
-        println!("{}", t!("cli.audio_mics"));
-        if let Ok(ds) = host.input_devices() {
-            for d in ds {
-                println!("  {}", d.name().unwrap_or_else(|_| "?".into()));
-            }
-        }
-        println!("{}", t!("cli.audio_speakers"));
-        if let Ok(ds) = host.output_devices() {
-            for d in ds {
-                println!("  {}", d.name().unwrap_or_else(|_| "?".into()));
-            }
         }
     }
 
@@ -473,9 +448,7 @@ impl AudioManager {
                         // canceller that is a hole. It is counted and reported,
                         // rate-limited so as not to flood the logs from the
                         // audio thread.
-                        let n = drops_for_cb
-                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                            + 1;
+                        let n = drops_for_cb.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                         if n == 1 || n % 100 == 0 {
                             warn!("capture lagging behind: {n} blocks dropped (channel full)");
                         }
@@ -486,9 +459,7 @@ impl AudioManager {
             )
             .context("Failed to build cpal input stream")?;
 
-        stream
-            .play()
-            .context("Failed to start cpal input stream")?;
+        stream.play().context("Failed to start cpal input stream")?;
 
         self._stream = Some(stream);
         info!("Mic capture started");
@@ -629,10 +600,6 @@ impl AudioManager {
         Ok(tx)
     }
 
-    pub fn track(&self) -> Option<Arc<TrackLocalStaticSample>> {
-        self.audio_track.clone()
-    }
-
     pub async fn toggle_mute(&self) -> bool {
         let mut muted = self.muted.lock().await;
         *muted = !*muted;
@@ -723,11 +690,15 @@ mod tests {
             let lo = b * APM_FRAME;
             let hi = lo + APM_FRAME;
             if render_first {
-                a.process_render_i16(&render[lo..hi], &mut render_scratch).unwrap();
-                a.process_capture_i16(&capture[lo..hi], &mut scratch).unwrap();
+                a.process_render_i16(&render[lo..hi], &mut render_scratch)
+                    .unwrap();
+                a.process_capture_i16(&capture[lo..hi], &mut scratch)
+                    .unwrap();
             } else {
-                a.process_capture_i16(&capture[lo..hi], &mut scratch).unwrap();
-                a.process_render_i16(&render[lo..hi], &mut render_scratch).unwrap();
+                a.process_capture_i16(&capture[lo..hi], &mut scratch)
+                    .unwrap();
+                a.process_render_i16(&render[lo..hi], &mut render_scratch)
+                    .unwrap();
             }
             if b >= from {
                 for i in 0..APM_FRAME {
@@ -777,6 +748,9 @@ mod tests {
         let (far, near) = make_signals(6, (SAMPLE_RATE as usize * 50) / 1000, 0.5);
         let incoerente = vec![0i16; far.len()];
         let erle = erle_db(&incoerente, &near, 50, SAMPLE_RATE as usize * 3);
-        assert!(erle < 20.0, "the echo turns out cancelled anyway: {erle:.1} dB");
+        assert!(
+            erle < 20.0,
+            "the echo turns out cancelled anyway: {erle:.1} dB"
+        );
     }
 }

@@ -10,7 +10,7 @@
 //! Geometry follows `screenshots`/`display-info` exactly: logical coordinates
 //! and sizes are multiplied by `scale_factor` to get physical pixels.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 
 /// A SysV shared-memory segment and its attached client-side mapping.
 struct ShmSegment {
@@ -75,8 +75,8 @@ impl ShmCapturer {
     /// Opens the display, verifies MIT-SHM and attaches a segment sized for
     /// the physical geometry of `display`.
     pub fn new(display: &screenshots::DisplayInfo) -> Result<Self> {
-        let (conn, index) = xcb::Connection::connect(None)
-            .map_err(|e| anyhow!("xcb connect failed: {e}"))?;
+        let (conn, index) =
+            xcb::Connection::connect(None).map_err(|e| anyhow!("xcb connect failed: {e}"))?;
 
         // Confirms MIT-SHM is present: if the extension is missing, the reply
         // never arrives and this errors out.
@@ -183,9 +183,9 @@ impl ShmCapturer {
 
 impl Drop for ShmCapturer {
     fn drop(&mut self) {
-        let _ = self
-            .conn
-            .send_and_check_request(&xcb::shm::Detach { shmseg: self.segment });
+        let _ = self.conn.send_and_check_request(&xcb::shm::Detach {
+            shmseg: self.segment,
+        });
         let _ = self.conn.flush();
     }
 }

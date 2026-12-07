@@ -204,8 +204,8 @@ fn extract(zip_bytes: &[u8], dest: &Path) -> Result<()> {
         // Bound the bytes actually written, not the size the archive claims:
         // the header can lie, and the copy is where the disk fills.
         let budget = MAX_UNCOMPRESSED.saturating_sub(total);
-        let mut file =
-            std::fs::File::create(&out).with_context(|| format!("cannot write {}", out.display()))?;
+        let mut file = std::fs::File::create(&out)
+            .with_context(|| format!("cannot write {}", out.display()))?;
         let written = std::io::copy(&mut entry.by_ref().take(budget + 1), &mut file)
             .with_context(|| format!("cannot write {}", out.display()))?;
         if written > budget {
@@ -422,7 +422,9 @@ mod tests {
             ("manifest.json", manifest("dev.test.force").as_bytes()),
             ("mod.wasm", b"second"),
         ]);
-        let err = from_zip(&second, &mods, false).err().expect("must not replace");
+        let err = from_zip(&second, &mods, false)
+            .err()
+            .expect("must not replace");
         assert!(
             format!("{err:#}").contains("already installed"),
             "unexpected error: {err:#}"

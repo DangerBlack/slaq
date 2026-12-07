@@ -846,12 +846,13 @@ mod tests {
         use keyring::credential::CredentialPersistence;
         let p = keyring::default::default_credential_builder().persistence();
         assert!(
-            !matches!(p, CredentialPersistence::ProcessOnly | CredentialPersistence::EntryOnly),
+            !matches!(
+                p,
+                CredentialPersistence::ProcessOnly | CredentialPersistence::EntryOnly
+            ),
             "the keyring store does not persist (an in-memory mock)"
         );
     }
-
-
 
     #[test]
     fn parses_a_schema_and_rejects_bad_ones() {
@@ -1020,15 +1021,21 @@ mod tests {
         )
         .unwrap();
         let reader = |_id: &str, _key: &str| Some("SEKRET".to_string());
-        let old = Settings::load_at_with("dev.slaq.x", schema.clone(), path.clone(), "fp-A", &reader);
+        let old =
+            Settings::load_at_with("dev.slaq.x", schema.clone(), path.clone(), "fp-A", &reader);
         assert!(old.stale_secrets().is_empty());
-        let new = Settings::load_at_with("dev.slaq.x", schema.clone(), path.clone(), "fp-B", &reader);
+        let new =
+            Settings::load_at_with("dev.slaq.x", schema.clone(), path.clone(), "fp-B", &reader);
         assert_eq!(new.stale_secrets(), &["k".to_string()][..]);
         assert_eq!(new.get("k"), None, "withheld until kept");
 
         let keys = vec!["k".to_string(), "unset".to_string()];
-        assert_eq!(rebind_secrets_at(&path, "dev.slaq.x", &keys, "fp-B").unwrap(), 1);
-        let kept = Settings::load_at_with("dev.slaq.x", schema.clone(), path.clone(), "fp-B", &reader);
+        assert_eq!(
+            rebind_secrets_at(&path, "dev.slaq.x", &keys, "fp-B").unwrap(),
+            1
+        );
+        let kept =
+            Settings::load_at_with("dev.slaq.x", schema.clone(), path.clone(), "fp-B", &reader);
         assert_eq!(kept.get("k"), Some(&Value::Text("SEKRET".into())));
         assert_eq!(kept.get("unset"), None, "a key never set is not bound");
         assert!(kept.stale_secrets().is_empty());

@@ -7,14 +7,14 @@
 //! second transceiver that can be added later on the same session.
 
 use crate::calls::audio::AudioManager;
-use crate::calls::signaling::{chime, SignalingClient};
+use crate::calls::signaling::{SignalingClient, chime};
 use anyhow::{Context, Result};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
-use webrtc::api::media_engine::{
-    MediaEngine, MIME_TYPE_AV1, MIME_TYPE_H264, MIME_TYPE_OPUS, MIME_TYPE_VP8, MIME_TYPE_VP9,
-};
 use webrtc::api::interceptor_registry::register_default_interceptors;
+use webrtc::api::media_engine::{
+    MIME_TYPE_AV1, MIME_TYPE_H264, MIME_TYPE_OPUS, MIME_TYPE_VP8, MIME_TYPE_VP9, MediaEngine,
+};
 use webrtc::api::setting_engine::SettingEngine;
 use webrtc::interceptor::registry::Registry;
 
@@ -31,21 +31,21 @@ pub struct Devices {
 const SPEAKER_RATE: u32 = 48_000;
 use webrtc::api::APIBuilder;
 use webrtc::dtls::extension::extension_use_srtp::SrtpProtectionProfile;
-use webrtc::rtp::packetizer::Depacketizer as _;
-use webrtc::rtcp::payload_feedbacks::full_intra_request::{FirEntry, FullIntraRequest};
-use webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use webrtc::ice_transport::ice_server::RTCIceServer;
-use webrtc::peer_connection::policy::ice_transport_policy::RTCIceTransportPolicy;
+use webrtc::peer_connection::RTCPeerConnection;
 use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
+use webrtc::peer_connection::policy::ice_transport_policy::RTCIceTransportPolicy;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
-use webrtc::peer_connection::RTCPeerConnection;
-use webrtc::rtp_transceiver::rtp_transceiver_direction::RTCRtpTransceiverDirection;
+use webrtc::rtcp::payload_feedbacks::full_intra_request::{FirEntry, FullIntraRequest};
+use webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
+use webrtc::rtp::packetizer::Depacketizer as _;
+use webrtc::rtp_transceiver::RTCPFeedback;
 use webrtc::rtp_transceiver::RTCRtpTransceiverInit;
 use webrtc::rtp_transceiver::rtp_codec::{
     RTCRtpCodecCapability, RTCRtpCodecParameters, RTCRtpHeaderExtensionCapability, RTPCodecType,
 };
-use webrtc::rtp_transceiver::RTCPFeedback;
+use webrtc::rtp_transceiver::rtp_transceiver_direction::RTCRtpTransceiverDirection;
 
 pub struct MediaSession {
     pub pc: Arc<RTCPeerConnection>,
@@ -165,8 +165,15 @@ impl Reassembler {
 /// freeze the picture for good.
 static FIR_SEQ: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-async fn request_keyframe(pc: &std::sync::Arc<RTCPeerConnection>, sender_ssrc: u32, media_ssrc: u32) {
-    let pli = PictureLossIndication { sender_ssrc, media_ssrc };
+async fn request_keyframe(
+    pc: &std::sync::Arc<RTCPeerConnection>,
+    sender_ssrc: u32,
+    media_ssrc: u32,
+) {
+    let pli = PictureLossIndication {
+        sender_ssrc,
+        media_ssrc,
+    };
     let fir = FullIntraRequest {
         sender_ssrc,
         media_ssrc,
@@ -223,13 +230,14 @@ async fn show_screen(
     } else {
         std::env::var_os("SLAQ_DUMP_AV1").and_then(|p| std::fs::File::create(p).ok())
     };
-    let mut rtp_dump = std::env::var_os("SLAQ_DUMP_RTP").and_then(|p| std::fs::File::create(p).ok());
+    let mut rtp_dump =
+        std::env::var_os("SLAQ_DUMP_RTP").and_then(|p| std::fs::File::create(p).ok());
     let media_ssrc = track.ssrc();
     let mut last_keyframe = std::time::Instant::now();
     let (mut packets, mut units, mut decoded) = (0u64, 0u64, 0u64);
     let mut refclock: Option<(std::time::Instant, u32)> = None;
     let mut stopped = false;
-    let mut last_drift = std::time::Duration::ZERO;
+    let mut last_drift: std::time::Duration;
     let mut last_seq: Option<u16> = None;
     let mut lost: u64 = 0;
     let mut window_packets: u64 = 0;
@@ -262,7 +270,11 @@ async fn show_screen(
         if window.elapsed() >= std::time::Duration::from_secs(2) {
             if packets > 200 {
                 let total = window_packets + lost;
-                let ratio = if total == 0 { 0.0 } else { lost as f64 / total as f64 };
+                let ratio = if total == 0 {
+                    0.0
+                } else {
+                    lost as f64 / total as f64
+                };
                 let cur = screen_kbps.load(std::sync::atomic::Ordering::Relaxed);
                 if ratio > 0.10 {
                     let next = ((cur as f64 * 0.8) as u32).max(400);
@@ -340,10 +352,8 @@ async fn show_screen(
             let _ = f.write_all(&frame);
         }
         let decoder = std::sync::Arc::clone(&decoder);
-        let outcome = tokio::task::spawn_blocking(move || {
-            decoder.lock().unwrap().decode(&frame)
-        })
-        .await;
+        let outcome =
+            tokio::task::spawn_blocking(move || decoder.lock().unwrap().decode(&frame)).await;
         match outcome {
             Ok(Ok(Some(pic))) => {
                 if screen_stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -415,12 +425,16 @@ impl MediaSession {
         muted: bool,
         dump_sdp: Option<&std::path::Path>,
         devices: &Devices,
-        screen_tx: Option<tokio::sync::watch::Sender<Option<std::sync::Arc<crate::calls::screen::Picture>>>>,
+        screen_tx: Option<
+            tokio::sync::watch::Sender<Option<std::sync::Arc<crate::calls::screen::Picture>>>,
+        >,
     ) -> Result<Self> {
         let pc = build_peer_connection(ack.turn_credentials.as_ref()).await?;
 
         let mut audio = AudioManager::with_processing(!devices.raw_audio);
-        let track = audio.init(devices.mic.as_deref()).context("opening the microphone failed")?;
+        let track = audio
+            .init(devices.mic.as_deref())
+            .context("opening the microphone failed")?;
         let sender = pc.add_track(track).await.context("add_track failed")?;
         info!("audio track attached");
 
@@ -483,7 +497,14 @@ impl MediaSession {
                     RTPCodecType::Video => {
                         let Some(tx) = screen else { return };
                         info!("remote video track: ssrc={}", track.ssrc());
-                        tokio::spawn(show_screen(track, tx, pc, local_ssrc, screen_stop, screen_kbps));
+                        tokio::spawn(show_screen(
+                            track,
+                            tx,
+                            pc,
+                            local_ssrc,
+                            screen_stop,
+                            screen_kbps,
+                        ));
                     }
                     _ => {}
                 }
@@ -570,14 +591,19 @@ impl MediaSession {
             .clone()
             .context("SUBSCRIBE_ACK without sdp_answer (compressed?)")?;
 
-        let answer = RTCSessionDescription::answer(answer_sdp)
-            .context("invalid sdp_answer")?;
+        let answer = RTCSessionDescription::answer(answer_sdp).context("invalid sdp_answer")?;
         pc.set_remote_description(answer)
             .await
             .context("set_remote_description failed")?;
 
         info!("negotiation complete");
-        Ok(MediaSession { pc, audio, screen_stop, screen_kbps, screen_info })
+        Ok(MediaSession {
+            pc,
+            audio,
+            screen_stop,
+            screen_kbps,
+            screen_info,
+        })
     }
 
     /// Asks the SFU for a screen somebody is sharing.
@@ -630,23 +656,28 @@ impl MediaSession {
             );
         }
         let content = match video.len() {
-            0 | 1 => {
-                self.pc
-                    .add_transceiver_from_kind(
-                        RTPCodecType::Video,
-                        Some(RTCRtpTransceiverInit {
-                            direction: RTCRtpTransceiverDirection::Recvonly,
-                            send_encodings: vec![],
-                        }),
-                    )
-                    .await
-                    .context("adding the video section for the screen failed")?
-            }
+            0 | 1 => self
+                .pc
+                .add_transceiver_from_kind(
+                    RTPCodecType::Video,
+                    Some(RTCRtpTransceiverInit {
+                        direction: RTCRtpTransceiverDirection::Recvonly,
+                        send_encodings: vec![],
+                    }),
+                )
+                .await
+                .context("adding the video section for the screen failed")?,
             _ => video[1].clone(),
         };
-        content.set_direction(RTCRtpTransceiverDirection::Recvonly).await;
+        content
+            .set_direction(RTCRtpTransceiverDirection::Recvonly)
+            .await;
 
-        let offer = self.pc.create_offer(None).await.context("create_offer failed")?;
+        let offer = self
+            .pc
+            .create_offer(None)
+            .await
+            .context("create_offer failed")?;
         self.pc
             .set_local_description(offer)
             .await
@@ -658,7 +689,10 @@ impl MediaSession {
             .context("no local description")?;
 
         // The mid only exists once the offer has been applied.
-        let mid = content.mid().map(|m| m.to_string()).unwrap_or_else(|| "2".into());
+        let mid = content
+            .mid()
+            .map(|m| m.to_string())
+            .unwrap_or_else(|| "2".into());
         info!("screen expected on mid={mid}");
 
         // The section just opened for the screen (mid 2) is the one we name,
@@ -801,7 +835,11 @@ pub(crate) async fn build_peer_connection(
     // arrives.
     for (mime, payload, fmtp) in [
         (MIME_TYPE_AV1, 45u8, ""),
-        (MIME_TYPE_H264, 108, "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f"),
+        (
+            MIME_TYPE_H264,
+            108,
+            "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+        ),
         (MIME_TYPE_VP8, 96, ""),
         (MIME_TYPE_VP9, 98, "profile-id=0"),
     ] {
@@ -814,11 +852,26 @@ pub(crate) async fn build_peer_connection(
                         channels: 0,
                         sdp_fmtp_line: fmtp.to_owned(),
                         rtcp_feedback: vec![
-                            RTCPFeedback { typ: "goog-remb".to_owned(), parameter: String::new() },
-                            RTCPFeedback { typ: "transport-cc".to_owned(), parameter: String::new() },
-                            RTCPFeedback { typ: "ccm".to_owned(), parameter: "fir".to_owned() },
-                            RTCPFeedback { typ: "nack".to_owned(), parameter: String::new() },
-                            RTCPFeedback { typ: "nack".to_owned(), parameter: "pli".to_owned() },
+                            RTCPFeedback {
+                                typ: "goog-remb".to_owned(),
+                                parameter: String::new(),
+                            },
+                            RTCPFeedback {
+                                typ: "transport-cc".to_owned(),
+                                parameter: String::new(),
+                            },
+                            RTCPFeedback {
+                                typ: "ccm".to_owned(),
+                                parameter: "fir".to_owned(),
+                            },
+                            RTCPFeedback {
+                                typ: "nack".to_owned(),
+                                parameter: String::new(),
+                            },
+                            RTCPFeedback {
+                                typ: "nack".to_owned(),
+                                parameter: "pli".to_owned(),
+                            },
                         ],
                     },
                     payload_type: payload,
@@ -868,7 +921,10 @@ pub(crate) async fn build_peer_connection(
     for (uri, kind) in [
         ("urn:ietf:params:rtp-hdrext:sdes:mid", RTPCodecType::Audio),
         ("urn:ietf:params:rtp-hdrext:sdes:mid", RTPCodecType::Video),
-        ("urn:ietf:params:rtp-hdrext:ssrc-audio-level", RTPCodecType::Audio),
+        (
+            "urn:ietf:params:rtp-hdrext:ssrc-audio-level",
+            RTPCodecType::Audio,
+        ),
         (
             "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time",
             RTPCodecType::Audio,
@@ -920,7 +976,9 @@ pub(crate) async fn build_peer_connection(
     ] {
         media_engine
             .register_header_extension(
-                RTCRtpHeaderExtensionCapability { uri: uri.to_owned() },
+                RTCRtpHeaderExtensionCapability {
+                    uri: uri.to_owned(),
+                },
                 kind,
                 None,
             )
@@ -980,18 +1038,17 @@ pub(crate) async fn build_peer_connection(
     // amount, the packets leave but nobody manages to read them — which is
     // exactly the symptom observed (558 packets out, zero answers, no volume
     // reported for our stream).
-    setting_engine.set_srtp_protection_profiles(vec![
-        SrtpProtectionProfile::Srtp_Aes128_Cm_Hmac_Sha1_80,
-    ]);
+    setting_engine
+        .set_srtp_protection_profiles(vec![SrtpProtectionProfile::Srtp_Aes128_Cm_Hmac_Sha1_80]);
 
     let mut registry = Registry::new();
     if std::env::var_os("SLAQ_NO_NACK").is_some() {
         registry = webrtc::api::interceptor_registry::configure_rtcp_reports(registry);
-        registry =
-            webrtc::api::interceptor_registry::configure_twcc_receiver_only(
-                registry, &mut media_engine,
-            )
-            .context("TWCC interceptor not registered")?;
+        registry = webrtc::api::interceptor_registry::configure_twcc_receiver_only(
+            registry,
+            &mut media_engine,
+        )
+        .context("TWCC interceptor not registered")?;
     } else {
         registry = register_default_interceptors(registry, &mut media_engine)
             .context("default interceptors not registered")?;

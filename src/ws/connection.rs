@@ -1,13 +1,13 @@
-use crate::auth::Credentials;
 use crate::api::client::WebSocketUrlResponse;
+use crate::auth::Credentials;
 use crate::ws::events::{WsEnvelope, WsEvent, WsUpdate};
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
-use std::time::Duration;
 use tracing::{error, info};
 
 /// Slack WebSocket client for real-time events.
@@ -41,10 +41,7 @@ impl Client {
 
     /// Follows the presence of the given users, readjusting when the list
     /// changes — the sidebar does not always show the same people.
-    pub fn set_presence_source(
-        &mut self,
-        rx: tokio::sync::watch::Receiver<Vec<String>>,
-    ) {
+    pub fn set_presence_source(&mut self, rx: tokio::sync::watch::Receiver<Vec<String>>) {
         self.presence = Some(rx);
     }
 
@@ -64,17 +61,15 @@ impl Client {
             .into_client_request()
             .context("Failed to build WebSocket request")?;
         let cookie_val = format!("d={}", self.creds.xoxd);
-        request
-            .headers_mut()
-            .insert("Cookie", cookie_val.parse().context("Invalid cookie value")?);
+        request.headers_mut().insert(
+            "Cookie",
+            cookie_val.parse().context("Invalid cookie value")?,
+        );
         let (ws_stream, response) = connect_async(request)
             .await
             .context("Failed to connect to Slack WebSocket")?;
 
-        info!(
-            "WebSocket connected: HTTP {}",
-            response.status()
-        );
+        info!("WebSocket connected: HTTP {}", response.status());
 
         if let Some(ref tx) = self.event_tx {
             let _ = tx.send(WsUpdate::Connected).await;
@@ -85,8 +80,6 @@ impl Client {
         let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
         let write_tx = Arc::new(Mutex::new(msg_tx));
         self.write_tx = Some(write_tx.clone());
-
-
 
         // Spawn write task
         let _write_handle = tokio::spawn(async move {
@@ -146,8 +139,8 @@ impl Client {
                             }
 
                             if let Some(ref tx) = event_tx {
-                                let raw = serde_json::from_str(&text)
-                                    .unwrap_or(serde_json::Value::Null);
+                                let raw =
+                                    serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
                                 if tx
                                     .send(WsUpdate::Event(WsEnvelope { event, raw }))
                                     .await
