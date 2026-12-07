@@ -4225,7 +4225,7 @@ impl Gui {
                     });
                 if resp.clicked() {
                     match a.url.as_deref().filter(|u| !u.is_empty()) {
-                        Some(url) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
+                        Some(url) => open_external(ui.ctx(), url),
                         None => self.app.trigger_block_action(
                             channel.clone(),
                             m.ts.clone(),
@@ -6418,7 +6418,7 @@ impl Gui {
                             if ui.button(t!("gui.open_on_slack").to_string()).clicked()
                                 && !permalink.is_empty()
                             {
-                                ui.ctx().open_url(egui::OpenUrl::new_tab(&permalink));
+                                open_external(ui.ctx(), &permalink);
                             }
                             if ui.button(t!("gui.close_esc").to_string()).clicked() {
                                 self.viewing = None;
@@ -6509,7 +6509,7 @@ impl Gui {
         }
         r.context_menu(|ui| {
             if ui.button(t!("gui.open_on_slack").to_string()).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(&f.permalink));
+                open_external(ui.ctx(), &f.permalink);
                 ui.close_menu();
             }
         });
@@ -6571,7 +6571,7 @@ impl Gui {
                                 .on_hover_cursor(egui::CursorIcon::PointingHand);
                             copy_url_menu(&r, &a.title_link);
                             if r.clicked() {
-                                ui.ctx().open_url(egui::OpenUrl::new_tab(&a.title_link));
+                                open_external(ui.ctx(), &a.title_link);
                             }
                         }
                     }
@@ -6907,7 +6907,7 @@ impl Gui {
                         if r.clicked() {
                             match crate::app::parse_message_permalink(&url) {
                                 Some((channel, ts)) => *clicked_link = Some((channel, ts)),
-                                None => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
+                                None => open_external(ui.ctx(), url),
                             }
                         }
                     }
@@ -10344,6 +10344,71 @@ impl Gui {
                     ui.visuals().text_color(),
                 );
             }
+        }
+    }
+}
+
+/// Whether a URL from Slack content may be handed to the system opener.
+///
+/// Attachment links, block-action URLs and file permalinks are set by whoever
+/// posted them, any bot or integration included. Only web and mail links go
+/// out: `file://`, `smb://` or a custom scheme handler would reach the OS on a
+/// single click (#18).
+fn is_openable_url(url: &str) -> bool {
+    let url = url.trim_start();
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    match scheme.as_str() {
+        "http" | "https" => rest.starts_with("//") && rest.len() > 2,
+        "mailto" => !rest.is_empty(),
+        _ => false,
+    }
+}
+
+/// Opens a link from Slack content in the browser, if it is one we open.
+/// Anything else is ignored (and logged): the text stays visible to copy.
+fn open_external(ctx: &egui::Context, url: &str) {
+    if is_openable_url(url) {
+        ctx.open_url(egui::OpenUrl::new_tab(url));
+    } else {
+        tracing::warn!("not opening a link with an unsupported scheme");
+    }
+}
+
+#[cfg(test)]
+mod link_scheme_tests {
+    use super::is_openable_url;
+
+    #[test]
+    fn web_and_mail_links_open() {
+        for u in [
+            "https://example.com/x",
+            "http://example.com",
+            "HTTPS://Example.com/",
+            "mailto:someone@example.com",
+            "  https://example.com",
+        ] {
+            assert!(is_openable_url(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn other_schemes_do_not() {
+        for u in [
+            "file:///etc/passwd",
+            "smb://host/share",
+            "javascript:alert(1)",
+            "vscode://file/x",
+            "ms-msdt:/id",
+            "https:",
+            "https:evil",
+            "mailto:",
+            "no-scheme",
+            "",
+        ] {
+            assert!(!is_openable_url(u), "{u}");
         }
     }
 }
