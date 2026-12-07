@@ -9,6 +9,35 @@ The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
 
+## Update — 2026-12-07 — 0.11.15
+
+- **0.11.15: hardening, a quieter UI, and slaq gets a face.**
+  - **slaq has its own icon**, in the window, the taskbar and the launcher
+    (#43). The release zip now carries `slaq.desktop` and `slaq.svg`; see
+    `docs/install.md` to install them.
+  - **New releases are announced in the app** (#39): once a day slaq asks
+    GitHub for the latest release (no token, no cookie, no identifier) and
+    shows a one-line notice with Download and Dismiss. Off in Settings →
+    Updates.
+  - **Screen capture moved to `xcap`** (#40), replacing the vendored
+    `screenshots` 0.6. Build deps add `libpipewire-0.3-dev libspa-0.2-dev
+    libclang-dev libgbm-dev`; at runtime only `libgbm1` is new.
+  - **Each workspace keeps its own `d` cookie** in the keyring (#35); the old
+    single entry is migrated on first start. **A workspace you logged into
+    opens without `--workspace`** (#17), and a session Slack refuses offers
+    re-login instead of failing quietly.
+  - **Security fixes from a review**: links from Slack content open only if
+    they are http(s) or mailto (#30); `slaq mods install` takes https URLs
+    only, with an optional `--sha256` pin (#31); every hardening step of a
+    mod's SQL connection is checked (#32); reassembled huddle video frames are
+    capped at 8 MiB and the reassembly is fuzzed (#38).
+  - **Smoother UI**: the window rebuilds its view of the state only when the
+    state changed (#37), clicks are never dropped when the state is busy
+    (#34), and the people search waits for you to stop typing (#33).
+  - **Under the hood**: `cargo fmt` and zero warnings in the default build
+    (#36), the huddle UI moved into its own module (#42), serde_json 1.0.157
+    for two advisories. Releases are built by a GitHub workflow from the tag.
+
 ## Update — 2026-12-06 — 0.11.0
 
 - **0.11.0: huddles catch up with the official client.**
