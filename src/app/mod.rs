@@ -1220,15 +1220,34 @@ pub struct Attachment {
     /// (Slack sends both, and often only one of them).
     pub thumb: String,
     pub image: String,
+    /// The card's label/value pairs (`fields`): a status, an owner, a
+    /// duration. `short` ones may sit two to a row.
+    pub fields: Vec<AttachmentField>,
+}
+
+/// One label/value pair of an attachment.
+#[derive(Debug, Clone, Default)]
+pub struct AttachmentField {
+    pub title: String,
+    pub value: String,
+    pub short: bool,
 }
 
 pub struct MessageEntry {
+    /// Slack's `subtype` (`channel_join`, `huddle_thread`, …), empty for an
+    /// ordinary message: system notices are drawn as one quiet line.
+    pub subtype: String,
     pub user: String,
     pub text: String,
     pub ts: String,
     pub reactions: Vec<Reaction>,
     pub thread_ts: Option<String>,
     pub reply_count: Option<i64>,
+    /// Who replied in the thread (Slack's `reply_users`, at most a handful),
+    /// and the `ts` of the last reply: the line under a thread's parent shows
+    /// their faces and when it last moved.
+    pub reply_users: Vec<String>,
+    pub latest_reply: String,
     /// The avatar URL when the author is a bot: it is not among the users.
     pub author_icon: String,
     pub attachments: Vec<Attachment>,
@@ -1360,6 +1379,19 @@ pub fn format_ts(ts: &str) -> String {
         Some(d) => format!("{:02}:{:02}", d.hour(), d.minute()),
         None => String::new(),
     }
+}
+
+/// A short "when" for a line that sums something up: the time for today,
+/// the day and month otherwise ("14:02", "3 dicembre").
+pub fn format_ts_short(ts: &str) -> String {
+    use chrono::Datelike;
+    let Some(d) = local(ts) else {
+        return String::new();
+    };
+    if d.date_naive() == chrono::Local::now().date_naive() {
+        return format_ts(ts);
+    }
+    format!("{} {}", d.day(), month_name((d.month() - 1) as usize))
 }
 
 /// The full date, for the hover tooltip.
@@ -1991,6 +2023,31 @@ pub fn parse_message_as(v: &serde_json::Value, me: &str) -> Option<MessageEntry>
                         let t = get("thumb_url");
                         if t.is_empty() { image.clone() } else { t }
                     };
+                    let fields = a
+                        .get("fields")
+                        .and_then(|f| f.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .map(|f| AttachmentField {
+                                    title: f
+                                        .get("title")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                    value: f
+                                        .get("value")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                    short: f
+                                        .get("short")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(false),
+                                })
+                                .filter(|f| !f.title.is_empty() || !f.value.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     Attachment {
                         color: get("color"),
                         title,
@@ -1998,6 +2055,7 @@ pub fn parse_message_as(v: &serde_json::Value, me: &str) -> Option<MessageEntry>
                         text,
                         thumb,
                         image,
+                        fields,
                     }
                 })
                 .collect()
@@ -2090,6 +2148,26 @@ pub fn parse_message_as(v: &serde_json::Value, me: &str) -> Option<MessageEntry>
         .unwrap_or_default();
 
     Some(MessageEntry {
+        reply_users: v
+            .get("reply_users")
+            .and_then(|a| a.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|u| u.as_str())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        latest_reply: v
+            .get("latest_reply")
+            .and_then(|s| s.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        subtype: v
+            .get("subtype")
+            .and_then(|s| s.as_str())
+            .unwrap_or_default()
+            .to_string(),
         author_icon,
         attachments,
         files,
@@ -8384,6 +8462,46 @@ mod blocks_tests {
         assert!(m.actions.is_empty());
         assert!(m.bot_id.is_none());
         assert!(m.app_id.is_none());
+    }
+
+    /// Who replied and when the thread last moved are read from the parent.
+    #[test]
+    fn reply_users_and_latest_reply_are_parsed() {
+        let m = parse_message(&json!({
+            "ts": "1.0",
+            "thread_ts": "1.0",
+            "reply_count": 2,
+            "reply_users": ["U1", "U2"],
+            "latest_reply": "3.0"
+        }))
+        .unwrap();
+        assert_eq!(m.reply_users, ["U1", "U2"]);
+        assert_eq!(m.latest_reply, "3.0");
+    }
+
+    /// An attachment's `fields` are kept as label/value pairs, in order; an
+    /// empty pair is dropped.
+    #[test]
+    fn attachment_fields_are_parsed() {
+        let m = parse_message(&json!({
+            "ts": "1.0",
+            "attachments": [{
+                "title": "PRJ-12",
+                "fields": [
+                    { "title": "Status", "value": "Backlog", "short": true },
+                    { "title": "", "value": "" },
+                    { "title": "Summary", "value": "A long one" }
+                ]
+            }]
+        }))
+        .unwrap();
+        let f = &m.attachments[0].fields;
+        assert_eq!(f.len(), 2);
+        assert_eq!(
+            (f[0].title.as_str(), f[0].value.as_str(), f[0].short),
+            ("Status", "Backlog", true)
+        );
+        assert_eq!((f[1].title.as_str(), f[1].short), ("Summary", false));
     }
 
     /// A link preview's picture: `image_url` (the full one) and `thumb_url` (the
