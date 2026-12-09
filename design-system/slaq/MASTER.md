@@ -72,6 +72,11 @@ grouped under one header sit together. System notices (joins, huddles, topic
 changes, pins) are one muted body-size line with a 14px Lucide icon where the
 avatar goes, and they never group.
 
+A conversation opens with a header: `#` muted and the name in 17px bold (for a
+DM, presence, name and status), with its actions, Call and Info, on the right.
+The top bar keeps only what is global: search, saved, settings, notifications,
+profile.
+
 ## Component decisions
 
 - **Modals.** The app's own dialogs — forward, new channel, people pick, remove

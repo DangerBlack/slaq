@@ -3007,36 +3007,6 @@ impl Gui {
                         {
                             self.toggle_center_view(CenterView::Saved);
                         }
-                        let in_call = self.snap.call.is_some();
-                        // Where there is a huddle already you do not call: you join. It
-                        // is the difference between opening a new room and reaching the one
-                        // the others are already talking in.
-                        let joinable = !in_call
-                            && self
-                                .current_channel()
-                                .is_some_and(|id| self.snap.huddles.contains_key(&id));
-                        let label = if in_call {
-                            t!("gui.hang_up_f2").to_string()
-                        } else if joinable {
-                            t!("gui.join_f2").to_string()
-                        } else {
-                            t!("gui.call_f2").to_string()
-                        };
-                        if ui.button(label).clicked() {
-                            self.toggle_call();
-                        }
-                        // Channel info sits with the other actions on the right.
-                        let info_btn = ui
-                            .add_enabled(
-                                self.current_channel().is_some(),
-                                egui::Button::new(t!("gui.info").to_string()),
-                            )
-                            .on_hover_text(t!("gui.channel_info_hover").to_string());
-                        if info_btn.clicked() {
-                            if let Some(id) = self.current_channel() {
-                                self.app.open_channel_info(id);
-                            }
-                        }
                         // The layout is right to left: the space added here pushes the
                         // box towards the middle of the space left, instead of leaving it
                         // stuck to the buttons.
@@ -3612,6 +3582,7 @@ impl Gui {
                 self.search_view(ui);
                 return;
             }
+            self.conversation_header(ui);
             if self.find_open {
                 self.find_bar(ui);
             }
@@ -7890,6 +7861,83 @@ impl Gui {
         });
     }
 
+    /// The bar above a conversation: what it is (`#name`, or the person with
+    /// their presence and status) and the actions on it, Call and Info. They
+    /// used to sit in the top bar, away from what they act on, and nothing on
+    /// screen but the sidebar's highlight said where you were.
+    fn conversation_header(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self.current_channel() else {
+            return;
+        };
+        let row = self.snap.channels.iter().find(|c| c.id == id).cloned();
+        let name = self.conversation_name(&id);
+        let peer = row
+            .as_ref()
+            .filter(|c| c.is_dm)
+            .and_then(|c| c.user.clone());
+        let interact = ui.spacing().interact_size;
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            match (&peer, name.strip_prefix('#')) {
+                (Some(user), _) => {
+                    let p = presence_of(&self.snap, user);
+                    draw_presence(ui, p);
+                }
+                (None, Some(_)) => {
+                    ui.label(egui::RichText::new("#").size(17.0).color(pal().text_muted));
+                }
+                _ => {}
+            }
+            let title = name.strip_prefix('#').unwrap_or(&name).to_string();
+            ui.label(
+                egui::RichText::new(title)
+                    .size(17.0)
+                    .strong()
+                    .family(egui::FontFamily::Name("bold".into())),
+            );
+            if let Some(st) = peer
+                .as_deref()
+                .and_then(|u| self.snap.user_status.get(u))
+                .cloned()
+            {
+                let emoji = st.emoji.trim_matches(':').to_string();
+                if !emoji.is_empty() {
+                    ui.scope(|ui| self.emoji(ui, &emoji));
+                }
+                if !st.text.is_empty() {
+                    ui.label(egui::RichText::new(st.text).color(pal().text_muted));
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(8.0);
+                let info_btn = ui
+                    .button(t!("gui.info").to_string())
+                    .on_hover_text(t!("gui.channel_info_hover").to_string());
+                if info_btn.clicked() {
+                    self.app.open_channel_info(id.clone());
+                }
+                let in_call = self.snap.call.is_some();
+                // Where there is a huddle already you do not call: you join. It
+                // is the difference between opening a new room and reaching the
+                // one the others are already talking in.
+                let joinable = !in_call && self.snap.huddles.contains_key(&id);
+                let label = if in_call {
+                    t!("gui.hang_up_f2").to_string()
+                } else if joinable {
+                    t!("gui.join_f2").to_string()
+                } else {
+                    t!("gui.call_f2").to_string()
+                };
+                if ui.button(label).clicked() {
+                    self.toggle_call();
+                }
+            });
+        });
+        ui.spacing_mut().interact_size = interact;
+        ui.add_space(4.0);
+        ui.separator();
+    }
+
     /// Side panel with the open thread's replies.
     fn thread_panel(&mut self, ctx: &egui::Context) {
         let out = egui::SidePanel::right("thread")
@@ -11042,6 +11090,26 @@ mod snapshot_tests {
         let mut h = app_harness(move |ctx| gui.draw(ctx));
         h.run();
         snapshot(&h, "system_notices");
+    }
+
+    /// The header of a direct message: presence, the person's name in bold,
+    /// their status; Call and Info on the right.
+    #[test]
+    fn dm_header() {
+        let (_rt, mut gui) = demo_gui();
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+            s.selected_channel = s
+                .channels
+                .iter()
+                .position(|c| c.id == "D_ANA")
+                .expect("demo DM");
+            s.messages_channel = Some("D_ANA".to_string());
+        });
+        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        h.run();
+        snapshot(&h, "dm_header");
     }
 
     /// A grouped message (same author, just after) has no avatar, but its text
