@@ -9,6 +9,23 @@ The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
 
+## Update — 2026-12-09 — 0.11.17
+
+- **0.11.17: screen sharing you can read, and an install script.**
+  - **Shared text stays readable on 4K screens** (#47). The frame was
+    downscaled to 1080p by keeping one source pixel in four, so one-pixel
+    text strokes vanished; it is now averaged. The encoder no longer bursts
+    past its 3 Mbps budget: keyframes are capped and sent every 10 s or when a
+    viewer asks for one (PLI/FIR, ignored until now) instead of every 2 s,
+    which cost packets the viewer saw as a blocky, corrupted picture. Under
+    load the share drops to 15, then 10 fps before it lowers the resolution.
+    Checked in a live huddle between two slaq clients, 4K sharer.
+  - **The release zip installs itself** (#45): `./install.sh` puts slaq, its
+    menu entry and its icon in `~/.local` (no sudo; `--uninstall` removes
+    them), and `INSTALL.md` explains the rest. The menu entry uses absolute
+    paths, which Cinnamon (Linux Mint) needs to show the icon.
+  - serde 1.0.230 (1.0.229 was yanked).
+
 ## Update — 2026-12-07 — 0.11.15
 
 - **0.11.15: hardening, a quieter UI, and slaq gets a face.**
