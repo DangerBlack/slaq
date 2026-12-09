@@ -3048,6 +3048,9 @@ impl Gui {
                                 .hint_text(t!("gui.search_messages_hint").to_string())
                                 .desired_width(SEARCH_W),
                         );
+                        // The exact-phrase syntax, on hover: in the placeholder it
+                        // made the bar noisy for something rarely needed.
+                        let r = r.on_hover_text(t!("gui.search_messages_tip").to_string());
                         let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if go && !self.msg_search.trim().is_empty() {
                             self.close_views();

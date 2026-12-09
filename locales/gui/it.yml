@@ -35,7 +35,8 @@ gui:
   remove: "Rimuovi"
   typing_one: "%{who} sta scrivendo…"
   typing_many: "%{who} stanno scrivendo…"
-  search_messages_hint: 'Cerca nei messaggi…  (tra "virgolette" la frase esatta)'
+  search_messages_hint: 'Cerca nei messaggi…'
+  search_messages_tip: 'Metti le parole tra "virgolette" per la frase esatta'
   search_hint: "Cerca…"
   edit: "Modifica"
   save_hover: "Salva (Invio)"

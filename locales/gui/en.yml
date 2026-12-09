@@ -35,7 +35,8 @@ gui:
   remove: "Remove"
   typing_one: "%{who} is typing…"
   typing_many: "%{who} are typing…"
-  search_messages_hint: 'Search messages…  (quote "quotes" for the exact phrase)'
+  search_messages_hint: 'Search messages…'
+  search_messages_tip: 'Put words in "quotes" to find the exact phrase'
   search_hint: "Search…"
   edit: "Edit"
   save_hover: "Save (Enter)"
