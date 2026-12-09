@@ -1354,6 +1354,17 @@ fn draw_presence(ui: &mut egui::Ui, p: Presence) {
     }
 }
 
+/// In a wrapping row, moves to the next line when an item `width` wide does
+/// not fit in what is left of this one. For items egui cannot measure before
+/// laying them out, such as a `Frame`, which it would let overflow instead.
+fn wrap_before(ui: &mut egui::Ui, width: f32) {
+    let left = ui.available_size_before_wrap().x;
+    let at_start = ui.cursor().min.x <= ui.max_rect().left() + 0.5;
+    if width > left && !at_start {
+        ui.end_row();
+    }
+}
+
 /// The mark of a group conversation in the sidebar: how many people are in
 /// it, on a small tile the size of a person's picture.
 fn group_badge(ui: &mut egui::Ui, people: usize) {
@@ -4345,6 +4356,23 @@ impl Gui {
                 } else {
                     (pal().reaction_bg, egui::Stroke::NONE)
                 };
+                // A frame is laid out in whatever is left of the row, so
+                // `horizontal_wrapped` never moves it to the next one: a
+                // post with a dozen reactions ran past the edge and pushed
+                // the thread panel to its widest. The pill's width is known
+                // beforehand (emoji, gap, count, margins), so the row is
+                // broken by hand.
+                let count = r.count.to_string();
+                let count_w = ui.fonts(|f| {
+                    f.layout_no_wrap(
+                        count.clone(),
+                        egui::TextStyle::Small.resolve(ui.style()),
+                        pal().text_primary,
+                    )
+                    .size()
+                    .x
+                });
+                wrap_before(ui, 18.0 + 3.0 + count_w + 2.0 * 6.0 + 2.0);
                 let resp = egui::Frame::none()
                     .fill(fill)
                     .stroke(stroke)
@@ -4354,7 +4382,7 @@ impl Gui {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             self.emoji(ui, &r.name);
-                            ui.small(format!("{}", r.count));
+                            ui.small(count);
                         });
                     })
                     .response
@@ -4370,6 +4398,7 @@ impl Gui {
             // add-reaction face, so joining in does not mean finding the
             // hover toolbar at the far edge of the row.
             let tex = self.icon_texture(ui.ctx(), "smile-plus");
+            wrap_before(ui, 14.0 + 2.0 * 7.0);
             let add = egui::Frame::none()
                 .fill(pal().reaction_bg)
                 .rounding(10.0)
@@ -12313,6 +12342,47 @@ mod snapshot_tests {
             sidebar_right - bar_x <= 12,
             "the scrollbar is at x={bar_x} while the panel ends at x={sidebar_right}: \
              it is drawn beside the text instead of at the panel's edge"
+        );
+    }
+
+    /// A post with many reactions wraps them inside the thread panel. They
+    /// are frames, which egui does not wrap by itself: on one line they ran
+    /// past the edge and the panel grew to its widest, squeezing the
+    /// conversation into a sliver.
+    #[test]
+    fn many_reactions_do_not_widen_the_thread_panel() {
+        let heading_x = |many: bool| {
+            let (_rt, gui) = demo_gui();
+            if many {
+                with_state(&gui, |s| {
+                    for m in s.thread_messages.iter_mut() {
+                        m.reactions = (0..14)
+                            .map(|i| crate::app::Reaction {
+                                mine: i % 3 == 0,
+                                name: "tada".into(),
+                                count: 10 + i,
+                                users: Vec::new(),
+                            })
+                            .collect();
+                    }
+                });
+            }
+            let mut h = driven_gui(gui);
+            for _ in 0..20 {
+                h.run();
+            }
+            use egui_kittest::kittest::Queryable;
+            let x = h.get_by_label("Thread").raw_bounds().expect("bounds").x0;
+            if many {
+                snapshot(&h, "thread_many_reactions");
+            }
+            x
+        };
+        let plain = heading_x(false);
+        let many = heading_x(true);
+        assert_eq!(
+            many, plain,
+            "the thread panel starts at x={many} with many reactions, x={plain} without"
         );
     }
 
