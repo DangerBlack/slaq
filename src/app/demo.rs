@@ -312,7 +312,9 @@ fn seed_messages(s: &mut AppState, _engineering: usize) {
             "ts": "1700000004.000400",
             "text": "Domanda veloce: il timeout lo teniamo a 30s? ",
             "thread_ts": "1700000004.000400",
-            "reply_count": 3
+            "reply_count": 3,
+            "reply_users": ["U_MARCO", "U_ANA", "U_GIULIA"],
+            "latest_reply": "1700000004.000800"
         },
         {
             "user": "U_BOT",

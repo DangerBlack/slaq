@@ -87,6 +87,10 @@ radius, 10px padding, at most 560px wide, its colour bar on the left edge.
 Title in bold (a link if it has one), then the text, then the `fields`: label
 small and muted above, value below; two `short` fields share a row.
 
+Under a thread's parent: up to four 20px faces of who replied, the count in
+bold accent, "Last reply …" small and muted (the time today, the date
+otherwise). The whole line opens the thread and takes a hairline on hover.
+
 ## Component decisions
 
 - **Modals.** The app's own dialogs — forward, new channel, people pick, remove

@@ -53,6 +53,7 @@ gui:
   go_to_channel: "Vai a #%{name}"
   reply_one: "1 risposta"
   replies: "%{n} risposte"
+  last_reply: "Ultima risposta %{when}"
   threads: "Threads"
   threads_empty: "Nessun thread per ora."
   threads_unread: "%{n} risposte non lette"
