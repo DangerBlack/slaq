@@ -172,6 +172,8 @@ const BUTTON_PADDING_X: f32 = 6.0;
 /// Avatar square, and how round its corners are. Shared by the downloaded image
 /// and the initials plate drawn in its place, so the row does not shift.
 const AVATAR_SIZE: f32 = 36.0;
+/// The height of a conversation row in the sidebar.
+const SIDEBAR_ROW_H: f32 = 28.0;
 
 /// The huddle participant tile, in the strip below a shared screen: a 72px
 /// avatar and a one-line name inside a 150px frame. The margins mirror the
@@ -758,8 +760,30 @@ fn ts_secs(ts: &str) -> Option<i64> {
 /// Whether `cur` continues the message above it: same author, same day, within
 /// [`GROUP_WINDOW_SECS`]. A run like that drops the repeated avatar and name, so
 /// one person's paragraphs read as a block instead of a column of headers.
+/// The icon (a bundled Lucide name) of a system notice (someone joined, a huddle started, the topic
+/// changed…), or `None` for a message someone wrote. Notices are drawn as one
+/// quiet line: with an avatar and a header each, a channel's joins and huddles
+/// took as much room as the conversation.
+fn system_icon(subtype: &str) -> Option<&'static str> {
+    Some(match subtype {
+        "huddle_thread" => "headphones",
+        "channel_join" | "group_join" | "joiner_notification_for_inviter" => "user-plus",
+        "channel_leave" | "group_leave" => "log-out",
+        "channel_topic" | "channel_purpose" | "channel_name" | "group_topic" | "group_purpose"
+        | "group_name" => "pencil",
+        "channel_archive" | "channel_unarchive" | "group_archive" | "group_unarchive" => "archive",
+        "pinned_item" | "unpinned_item" => "pin",
+        "bot_add" | "bot_remove" => "bot",
+        _ => return None,
+    })
+}
+
 fn is_continuation(prev: Option<&MessageEntry>, cur: &MessageEntry) -> bool {
     let Some(prev) = prev else { return false };
+    // A notice neither groups nor is grouped with: it has no header to share.
+    if system_icon(&prev.subtype).is_some() || system_icon(&cur.subtype).is_some() {
+        return false;
+    }
     if cur.user.is_empty() || prev.user != cur.user {
         return false;
     }
@@ -1330,6 +1354,31 @@ fn draw_presence(ui: &mut egui::Ui, p: Presence) {
     }
 }
 
+/// In a wrapping row, moves to the next line when an item `width` wide does
+/// not fit in what is left of this one. For items egui cannot measure before
+/// laying them out, such as a `Frame`, which it would let overflow instead.
+fn wrap_before(ui: &mut egui::Ui, width: f32) {
+    let left = ui.available_size_before_wrap().x;
+    let at_start = ui.cursor().min.x <= ui.max_rect().left() + 0.5;
+    if width > left && !at_start {
+        ui.end_row();
+    }
+}
+
+/// The mark of a group conversation in the sidebar: how many people are in
+/// it, on a small tile the size of a person's picture.
+fn group_badge(ui: &mut egui::Ui, people: usize) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, pal().bg_elevated);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        people.to_string(),
+        egui::FontId::proportional(11.0),
+        pal().text_secondary,
+    );
+}
+
 /// Draws the mark for a huddle in progress: a dot that "broadcasts".
 ///
 /// Painted like the presence, and for the same reason: no loaded font has a
@@ -1788,6 +1837,9 @@ impl Snapshot {
 
 fn clone_message(m: &MessageEntry) -> MessageEntry {
     MessageEntry {
+        subtype: m.subtype.clone(),
+        reply_users: m.reply_users.clone(),
+        latest_reply: m.latest_reply.clone(),
         user: m.user.clone(),
         text: m.text.clone(),
         ts: m.ts.clone(),
@@ -2984,36 +3036,6 @@ impl Gui {
                         {
                             self.toggle_center_view(CenterView::Saved);
                         }
-                        let in_call = self.snap.call.is_some();
-                        // Where there is a huddle already you do not call: you join. It
-                        // is the difference between opening a new room and reaching the one
-                        // the others are already talking in.
-                        let joinable = !in_call
-                            && self
-                                .current_channel()
-                                .is_some_and(|id| self.snap.huddles.contains_key(&id));
-                        let label = if in_call {
-                            t!("gui.hang_up_f2").to_string()
-                        } else if joinable {
-                            t!("gui.join_f2").to_string()
-                        } else {
-                            t!("gui.call_f2").to_string()
-                        };
-                        if ui.button(label).clicked() {
-                            self.toggle_call();
-                        }
-                        // Channel info sits with the other actions on the right.
-                        let info_btn = ui
-                            .add_enabled(
-                                self.current_channel().is_some(),
-                                egui::Button::new(t!("gui.info").to_string()),
-                            )
-                            .on_hover_text(t!("gui.channel_info_hover").to_string());
-                        if info_btn.clicked() {
-                            if let Some(id) = self.current_channel() {
-                                self.app.open_channel_info(id);
-                            }
-                        }
                         // The layout is right to left: the space added here pushes the
                         // box towards the middle of the space left, instead of leaving it
                         // stuck to the buttons.
@@ -3048,6 +3070,9 @@ impl Gui {
                                 .hint_text(t!("gui.search_messages_hint").to_string())
                                 .desired_width(SEARCH_W),
                         );
+                        // The exact-phrase syntax, on hover: in the placeholder it
+                        // made the bar noisy for something rarely needed.
+                        let r = r.on_hover_text(t!("gui.search_messages_tip").to_string());
                         let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if go && !self.msg_search.trim().is_empty() {
                             self.close_views();
@@ -3443,7 +3468,15 @@ impl Gui {
                 // went off the panel. Past the row cap (`composer_box`), bound it and
                 // scroll inside; up to the cap the rendering is unchanged.
                 let lock = self.complete_owner == Some(owner) && !self.complete_items.is_empty();
-                let hint = t!("gui.composer_hint").to_string();
+                // Who the message goes to, in the field itself ("Message
+                // #general", "Message Ana Rossi"): the key hint for a new line
+                // moved to the field's hover text.
+                let hint = match self.current_channel() {
+                    Some(id) => {
+                        t!("gui.composer_hint_to", to = self.conversation_name(&id)).to_string()
+                    }
+                    None => t!("gui.composer_hint").to_string(),
+                };
                 let mut text_edit = |ui: &mut egui::Ui| {
                     egui::TextEdit::multiline(&mut self.input)
                         // A **fixed** id, not the auto one: rows can appear and
@@ -3478,7 +3511,13 @@ impl Gui {
                     let rect = out.response.rect;
                     (out, rect)
                 };
-                let resp = out.response;
+                // The new-line key, for whoever looks for it, on the empty field.
+                let resp = if self.input.is_empty() {
+                    out.response
+                        .on_hover_text(t!("gui.composer_newline_tip").to_string())
+                } else {
+                    out.response
+                };
                 // Anchor the mention popup and the drop zone to the box (a scroll
                 // area's **viewport**, not its possibly taller content).
                 self.composer_rect = viewport;
@@ -3572,6 +3611,7 @@ impl Gui {
                 self.search_view(ui);
                 return;
             }
+            self.conversation_header(ui);
             if self.find_open {
                 self.find_bar(ui);
             }
@@ -4050,6 +4090,53 @@ impl Gui {
         }
     }
 
+    /// A system notice on one line: the icon where the avatar goes, the text
+    /// small and muted, then the time. Mentions in it stay clickable.
+    fn system_row(&mut self, ui: &mut egui::Ui, m: &MessageEntry, icon: &'static str) {
+        let text = if m.text.is_empty() && m.subtype == "huddle_thread" {
+            t!("gui.huddle_notice").to_string()
+        } else {
+            m.text.clone()
+        };
+        ui.add_space(4.0);
+        let row_width = ui.available_width();
+        let text_width = (row_width - AVATAR_SIZE - ui.spacing().item_spacing.x - 12.0).max(120.0);
+        let interact = ui.spacing().interact_size;
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.allocate_ui_with_layout(
+            egui::vec2(row_width, 0.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().interact_size = interact;
+                // The icon is painted once the text is laid out, centred on
+                // its first line: the text decides the row's height.
+                let (slot, _) =
+                    ui.allocate_exact_size(egui::vec2(AVATAR_SIZE, 0.0), egui::Sense::hover());
+                let text = ui
+                    .allocate_ui(egui::vec2(text_width, 0.0), |ui| {
+                        ui.visuals_mut().override_text_color = Some(pal().text_muted);
+                        let mut spans = mrkdwn::parse_spans(&text);
+                        spans.push(Span::Text(format!("  {}", crate::app::format_ts(&m.ts))));
+                        self.spans(ui, &spans);
+                    })
+                    .response;
+                let line = ui.text_style_height(&egui::TextStyle::Body);
+                let tex = self.icon_texture(ui.ctx(), icon);
+                ui.painter().image(
+                    tex.id(),
+                    egui::Rect::from_center_size(
+                        egui::pos2(slot.center().x, text.rect.top() + line / 2.0),
+                        egui::vec2(14.0, 14.0),
+                    ),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    pal().text_muted,
+                );
+                text.on_hover_text(crate::app::format_ts_full(&m.ts));
+            },
+        );
+        ui.spacing_mut().interact_size = interact;
+    }
+
     /// Draws a message: avatar, header, formatted body, reactions.
     fn message(
         &mut self,
@@ -4059,6 +4146,15 @@ impl Gui {
         continuation: bool,
         panel: egui::Rect,
     ) {
+        if let Some(icon) = system_icon(&m.subtype) {
+            self.system_row(ui, m, icon);
+            return;
+        }
+        // The air goes above a new author, not under every message: grouped
+        // messages sit together, as lines of one thought.
+        if !continuation {
+            ui.add_space(8.0);
+        }
         let who = self
             .snap
             .user_names
@@ -4098,14 +4194,26 @@ impl Gui {
                         // A continuation of the message above shares its header: no
                         // avatar, no repeated name and time.
                         if !continuation {
-                            ui.horizontal(|ui| {
+                            // A text row, not a row of controls: without this the
+                            // header takes `interact_size.y` (26px, sized for
+                            // buttons) and leaves a gap above the body.
+                            let interact = ui.spacing().interact_size;
+                            ui.spacing_mut().interact_size.y = 0.0;
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Max), |ui| {
+                                ui.spacing_mut().interact_size = interact;
                                 // The name opens the conversation with that person. Bots do
                                 // not have one: there it stays text.
                                 let is_person = self.snap.user_names.contains_key(&m.user);
+                                // The author in real bold, not just the brighter
+                                // colour `strong()` gives: it is what the eye scans
+                                // a conversation by.
+                                let name = egui::RichText::new(&who)
+                                    .strong()
+                                    .family(egui::FontFamily::Name("bold".into()));
                                 if is_person {
                                     let r = ui
                                         .add(
-                                            egui::Label::new(egui::RichText::new(&who).strong())
+                                            egui::Label::new(name)
                                                 .sense(egui::Sense::click())
                                                 .selectable(false),
                                         )
@@ -4115,11 +4223,18 @@ impl Gui {
                                         self.app.open_dm(m.user.clone(), who.clone());
                                     }
                                 } else {
-                                    ui.strong(&who);
+                                    ui.label(name);
                                 }
-                                ui.weak(crate::app::format_ts(&m.ts))
-                                    .on_hover_text(crate::app::format_ts_full(&m.ts));
+                                // Smaller and quieter than the name: the time is
+                                // looked up, not read.
+                                ui.label(
+                                    egui::RichText::new(crate::app::format_ts(&m.ts))
+                                        .small()
+                                        .color(pal().text_muted),
+                                )
+                                .on_hover_text(crate::app::format_ts_full(&m.ts));
                             });
+                            ui.spacing_mut().interact_size = interact;
                         }
                         if !m.text.is_empty() {
                             self.body(ui, &m.text, text_width);
@@ -4145,19 +4260,8 @@ impl Gui {
                         self.reactions(ui, m);
                         self.action_buttons(ui, m);
                         let replies = m.reply_count.unwrap_or(0);
-                        if replies > 0 {
-                            let label = if replies == 1 {
-                                t!("gui.reply_one").to_string()
-                            } else {
-                                t!("gui.replies", n = replies).to_string()
-                            };
-                            if ui
-                                .link(label)
-                                .on_hover_text(t!("gui.open_thread_hover").to_string())
-                                .clicked()
-                            {
-                                self.open_thread(m);
-                            }
+                        if replies > 0 && self.replies_row(ui, m, replies) {
+                            self.open_thread(m);
                         }
                     });
                 });
@@ -4228,7 +4332,6 @@ impl Gui {
                 }
             }
         }
-        ui.add_space(8.0);
     }
 
     /// The reaction pills, clickable. An empty row draws nothing: the action
@@ -4253,6 +4356,23 @@ impl Gui {
                 } else {
                     (pal().reaction_bg, egui::Stroke::NONE)
                 };
+                // A frame is laid out in whatever is left of the row, so
+                // `horizontal_wrapped` never moves it to the next one: a
+                // post with a dozen reactions ran past the edge and pushed
+                // the thread panel to its widest. The pill's width is known
+                // beforehand (emoji, gap, count, margins), so the row is
+                // broken by hand.
+                let count = r.count.to_string();
+                let count_w = ui.fonts(|f| {
+                    f.layout_no_wrap(
+                        count.clone(),
+                        egui::TextStyle::Small.resolve(ui.style()),
+                        pal().text_primary,
+                    )
+                    .size()
+                    .x
+                });
+                wrap_before(ui, 18.0 + 3.0 + count_w + 2.0 * 6.0 + 2.0);
                 let resp = egui::Frame::none()
                     .fill(fill)
                     .stroke(stroke)
@@ -4262,7 +4382,7 @@ impl Gui {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             self.emoji(ui, &r.name);
-                            ui.small(format!("{}", r.count));
+                            ui.small(count);
                         });
                     })
                     .response
@@ -4273,6 +4393,34 @@ impl Gui {
                     self.app
                         .toggle_reaction(channel.clone(), m.ts.clone(), r.name.clone(), r.mine);
                 }
+            }
+            // One more, next to the others: a pill of the same shape with the
+            // add-reaction face, so joining in does not mean finding the
+            // hover toolbar at the far edge of the row.
+            let tex = self.icon_texture(ui.ctx(), "smile-plus");
+            wrap_before(ui, 14.0 + 2.0 * 7.0);
+            let add = egui::Frame::none()
+                .fill(pal().reaction_bg)
+                .rounding(10.0)
+                .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Image::new(&tex)
+                            .fit_to_exact_size(egui::vec2(14.0, 14.0))
+                            .tint(pal().text_muted),
+                    );
+                })
+                .response
+                .interact(egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t!("gui.add_reaction_hover").to_string());
+            if add.clicked() {
+                self.emoji_popup = Some(EmojiPopup {
+                    toolbar_id: egui::Id::new(("reaction-pill", &m.ts)),
+                    channel: channel.clone(),
+                    ts: m.ts.clone(),
+                    anchor: add.rect,
+                });
             }
         });
     }
@@ -4286,7 +4434,10 @@ impl Gui {
         let Some(channel) = self.current_channel() else {
             return;
         };
-        ui.horizontal_wrapped(|ui| {
+        // Top-aligned: centred, as `horizontal_wrapped` does, the buttons after
+        // the first sat a few pixels lower.
+        let wrap = egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true);
+        ui.with_layout(wrap, |ui| {
             for a in &m.actions {
                 // `accent` is the primary action (never a status colour);
                 // `danger_fill` is the red that carries white text. The label is
@@ -4309,6 +4460,9 @@ impl Gui {
                         if let Some(c) = ink {
                             ui.visuals_mut().override_text_color = Some(c);
                         }
+                        // The label's height, not a control's: the frame's
+                        // margin already makes the button.
+                        ui.spacing_mut().interact_size.y = 0.0;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             self.spans(ui, &mrkdwn::parse_spans(&a.text));
@@ -6457,7 +6611,7 @@ impl Gui {
         // An app's card can arrive carrying only a `color` (its fields come to
         // us as the message text), and drawing the bar alone left a stray
         // coloured line hanging under the message: the reported "side line".
-        if a.title.is_empty() && a.text.is_empty() && a.thumb.is_empty() {
+        if a.title.is_empty() && a.text.is_empty() && a.thumb.is_empty() && a.fields.is_empty() {
             return;
         }
         let stripe = parse_hex(&a.color).unwrap_or(ui.visuals().weak_text_color());
@@ -6465,89 +6619,159 @@ impl Gui {
         // inside a horizontal layout egui would give it unlimited width, and a
         // long title — alerts have 300-character ones — blows through the window
         // dragging the whole message list with it.
-        let inner = (w - 10.0).max(80.0);
-        ui.allocate_ui(egui::vec2(w, 0.0), |ui| {
-            ui.horizontal_top(|ui| {
-                // The bar is drawn after measuring the content: with a guessed
-                // height it ended halfway up the box and the preview did not read as
-                // one.
-                let stripe_top = ui.cursor().min;
-                // The space covers the bar plus the margin.
-                ui.add_space(ATTACHMENT_STRIPE_W + ATTACHMENT_STRIPE_GAP);
-                let content = ui.vertical(|ui| {
-                    ui.set_max_width(inner);
-                    if !a.title.is_empty() {
-                        let f = egui::TextStyle::Body.resolve(ui.style());
-                        if a.title_link.is_empty() {
-                            ui.add(wrapped(
-                                a.title.clone(),
-                                f.clone(),
-                                ui.visuals().text_color(),
-                                Wrap::Words,
-                            ));
-                        } else {
-                            // `hyperlink_to` does not wrap: a long title widened
-                            // the box and the whole view with it. We draw a label that
-                            // wraps and open the URL by hand.
-                            let r = ui
-                                .add(
-                                    wrapped(
+        // A card: a quiet panel with a hairline border, the colour bar on its
+        // left edge, the title in bold. It reads as one object, not as text
+        // that happens to follow the message.
+        const PAD: f32 = 10.0;
+        let w = w.min(560.0);
+        let inner = (w - 2.0 * PAD - 10.0).max(80.0);
+        egui::Frame::none()
+            .fill(pal().bg_elevated)
+            .stroke(egui::Stroke::new(1.0_f32, pal().border_subtle))
+            .rounding(6.0)
+            .inner_margin(egui::Margin::same(PAD))
+            .show(ui, |ui| {
+                ui.set_max_width(w - 2.0 * PAD);
+                ui.allocate_ui(egui::vec2(w - 2.0 * PAD, 0.0), |ui| {
+                    ui.horizontal_top(|ui| {
+                        // The bar is drawn after measuring the content: with a guessed
+                        // height it ended halfway up the box and the preview did not read as
+                        // one.
+                        let stripe_top = ui.cursor().min;
+                        // The space covers the bar plus the margin.
+                        ui.add_space(ATTACHMENT_STRIPE_W + ATTACHMENT_STRIPE_GAP);
+                        let content = ui.vertical(|ui| {
+                            ui.set_max_width(inner);
+                            if !a.title.is_empty() {
+                                let f = egui::TextStyle::Body.resolve(ui.style());
+                                let f = egui::FontId::new(
+                                    f.size,
+                                    egui::FontFamily::Name("bold".into()),
+                                );
+                                if a.title_link.is_empty() {
+                                    ui.add(wrapped(
                                         a.title.clone(),
-                                        f,
-                                        ui.visuals().hyperlink_color,
+                                        f.clone(),
+                                        ui.visuals().text_color(),
                                         Wrap::Words,
-                                    )
-                                    .sense(egui::Sense::click()),
-                                )
-                                .on_hover_text(&a.title_link)
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            copy_url_menu(&r, &a.title_link);
-                            if r.clicked() {
-                                open_external(ui.ctx(), &a.title_link);
-                            }
-                        }
-                    }
-                    if !a.text.is_empty() {
-                        self.body(ui, &a.text, inner);
-                    }
-                    if !a.thumb.is_empty() {
-                        // A link preview's picture — never fetched before, so a
-                        // preview showed as text only. Same treatment as a file's
-                        // image: click to open the full one.
-                        if let Some(tex) = self.texture(ui.ctx(), &a.thumb) {
-                            let max = egui::vec2(inner.min(420.0), 320.0);
-                            let size = tex.size_vec2();
-                            let k = (max.x / size.x).min(max.y / size.y).min(1.0);
-                            let r = ui
-                                .add(
-                                    egui::Image::new(&tex)
-                                        .fit_to_exact_size(size * k)
-                                        .sense(egui::Sense::click()),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if r.clicked() {
-                                let full = if a.image.is_empty() {
-                                    a.thumb.clone()
+                                    ));
                                 } else {
-                                    a.image.clone()
-                                };
-                                self.viewing = Some((full, a.title.clone(), a.title_link.clone()));
+                                    // `hyperlink_to` does not wrap: a long title widened
+                                    // the box and the whole view with it. We draw a label that
+                                    // wraps and open the URL by hand.
+                                    let r = ui
+                                        .add(
+                                            wrapped(
+                                                a.title.clone(),
+                                                f,
+                                                ui.visuals().hyperlink_color,
+                                                Wrap::Words,
+                                            )
+                                            .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_text(&a.title_link)
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    copy_url_menu(&r, &a.title_link);
+                                    if r.clicked() {
+                                        open_external(ui.ctx(), &a.title_link);
+                                    }
+                                }
                             }
-                        } else {
-                            // Not downloaded yet: reserve the space so the text does
-                            // not jump when it arrives.
-                            ui.add_sized([120.0, 90.0], egui::Label::new("\u{2026}"));
-                        }
-                    }
+                            if !a.text.is_empty() {
+                                self.body(ui, &a.text, inner);
+                            }
+                            if !a.fields.is_empty() {
+                                ui.add_space(4.0);
+                                self.attachment_fields(ui, &a.fields, inner);
+                            }
+                            if !a.thumb.is_empty() {
+                                // A link preview's picture — never fetched before, so a
+                                // preview showed as text only. Same treatment as a file's
+                                // image: click to open the full one.
+                                if let Some(tex) = self.texture(ui.ctx(), &a.thumb) {
+                                    let max = egui::vec2(inner.min(420.0), 320.0);
+                                    let size = tex.size_vec2();
+                                    let k = (max.x / size.x).min(max.y / size.y).min(1.0);
+                                    let r = ui
+                                        .add(
+                                            egui::Image::new(&tex)
+                                                .fit_to_exact_size(size * k)
+                                                .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if r.clicked() {
+                                        let full = if a.image.is_empty() {
+                                            a.thumb.clone()
+                                        } else {
+                                            a.image.clone()
+                                        };
+                                        self.viewing =
+                                            Some((full, a.title.clone(), a.title_link.clone()));
+                                    }
+                                } else {
+                                    // Not downloaded yet: reserve the space so the text does
+                                    // not jump when it arrives.
+                                    ui.add_sized([120.0, 90.0], egui::Label::new("\u{2026}"));
+                                }
+                            }
+                        });
+                        let h = content.response.rect.height().max(14.0);
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(
+                                stripe_top,
+                                egui::vec2(ATTACHMENT_STRIPE_W, h),
+                            ),
+                            1.5,
+                            stripe,
+                        );
+                    });
                 });
-                let h = content.response.rect.height().max(14.0);
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(stripe_top, egui::vec2(ATTACHMENT_STRIPE_W, h)),
-                    1.5,
-                    stripe,
-                );
             });
-        });
+        ui.add_space(2.0);
+    }
+
+    /// An attachment's label/value pairs: the label small and muted above,
+    /// the value below. Two `short` fields in a row share it, as columns; a
+    /// long one takes the row.
+    fn attachment_fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        fields: &[crate::app::AttachmentField],
+        w: f32,
+    ) {
+        let col = ((w - 16.0) / 2.0).max(60.0);
+        let mut i = 0;
+        while i < fields.len() {
+            let pair = fields[i].short && fields.get(i + 1).is_some_and(|f| f.short);
+            let row = if pair {
+                &fields[i..i + 2]
+            } else {
+                &fields[i..i + 1]
+            };
+            ui.horizontal_top(|ui| {
+                for f in row {
+                    let cw = if pair { col } else { w };
+                    ui.allocate_ui(egui::vec2(cw, 0.0), |ui| {
+                        ui.set_width(cw);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            if !f.title.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(&f.title)
+                                        .small()
+                                        .color(pal().text_muted),
+                                );
+                            }
+                            if !f.value.is_empty() {
+                                self.body(ui, &f.value, cw);
+                            }
+                        });
+                    });
+                }
+            });
+            ui.add_space(4.0);
+            i += row.len();
+        }
     }
 
     /// The message body, interpreted as mrkdwn.
@@ -6673,7 +6897,15 @@ impl Gui {
         let mut clicked_user: Option<(String, String)> = None;
         let mut clicked_channel: Option<(String, String)> = None;
         let mut clicked_link: Option<(String, String)> = None;
+        // Each line of a message is a wrapped row, and a row is at least
+        // `interact_size.y` (26px, sized for buttons) tall: a short line then
+        // stood further from the next than the wrapped lines of a long one.
+        // Rows of text take their text's height; the controls inside get the
+        // usual size back.
+        let interact = ui.spacing().interact_size;
+        ui.spacing_mut().interact_size.y = 0.0;
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size = interact;
             ui.spacing_mut().item_spacing.x = 0.0;
             self.span_list(
                 ui,
@@ -6684,6 +6916,7 @@ impl Gui {
                 &mut clicked_link,
             );
         });
+        ui.spacing_mut().interact_size = interact;
         if let Some((id, name)) = clicked_user {
             self.app.open_dm(id, name);
         } else if let Some((id, name)) = clicked_channel {
@@ -7015,6 +7248,12 @@ impl Gui {
             "pin" => include_bytes!("data/icons/pin.png"),
             "clock" => include_bytes!("data/icons/clock.png"),
             "copy" => include_bytes!("data/icons/copy.png"),
+            "headphones" => include_bytes!("data/icons/headphones.png"),
+            "user-plus" => include_bytes!("data/icons/user-plus.png"),
+            "log-out" => include_bytes!("data/icons/log-out.png"),
+            "pencil" => include_bytes!("data/icons/pencil.png"),
+            "archive" => include_bytes!("data/icons/archive.png"),
+            "bot" => include_bytes!("data/icons/bot.png"),
             _ => &[],
         };
         let image = image::load_from_memory(bytes)
@@ -7639,110 +7878,142 @@ impl Gui {
 
     fn channel_row(&mut self, ui: &mut egui::Ui, i: usize, c: &ChannelRow) {
         let favorited = self.snap.favorites.contains(&c.id);
-        let row = ui.horizontal(|ui| {
-            // DMs are not channels: giving them the hash makes them look like
-            // ones. For a person the symbol's place is taken by the presence, which
-            // says far more: whether writing to them now makes sense.
-            match c.user.as_deref().filter(|_| c.is_dm) {
-                Some(u) => draw_presence(ui, presence_of(&self.snap, u)),
-                None if c.is_dm => draw_presence(ui, Presence::Unknown),
-                None => {
-                    ui.label(egui::RichText::new("#").color(pal().text_muted));
+        let selected = i == self.snap.selected;
+        // The whole row is the target, and the selection a band across the
+        // panel, not a pill hugging the name: the row is allocated first, so
+        // the badges and tooltips drawn inside it stay on top of it.
+        let (rect, row) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), SIDEBAR_ROW_H),
+            egui::Sense::click(),
+        );
+        if selected || row.hovered() {
+            let fill = if selected {
+                pal().accent_tint(0x40)
+            } else {
+                pal().bg_hover
+            };
+            ui.painter().rect_filled(rect, 6.0, fill);
+        }
+        if row.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let mut truncated_name = None;
+        let inner = egui::Rect::from_min_max(rect.min + egui::vec2(6.0, 0.0), rect.max);
+        ui.allocate_new_ui(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                // DMs are not channels: giving them the hash makes them look like
+                // ones. A person gets their picture with the presence on it, which
+                // says far more: who it is, and whether writing now makes sense.
+                // Only a two-party DM: a group conversation's `user` is one of
+                // its members, and their face would read as a DM with them.
+                let direct = c.is_dm && channel_kind(&c.id) == ChannelKind::Direct;
+                match c.user.as_deref().filter(|_| direct) {
+                    Some(u) => self.sidebar_avatar(ui, u),
+                    None if c.is_dm => group_badge(ui, c.name.split(", ").count()),
+                    None => {
+                        ui.label(egui::RichText::new("#").color(pal().text_muted));
+                    }
                 }
-            }
-            // The text has to be truncated here: `SelectableLabel` has no
-            // `truncate`, and a long name would widen the row (and the panel with it).
-            // The limit is dynamic: a fixed one was still too wide for a row with
-            // an avatar and a badge, and a row wider than the panel widened the
-            // side panel's frame, pushing the central panel right and leaving an
-            // unpainted column between them.
-            let max_chars = (((ui.available_width() - 70.0) / 8.6).floor() as usize).clamp(6, 24);
-            let truncated = c.name.chars().count() > max_chars;
-            let name = if truncated {
-                let short: String = c.name.chars().take(max_chars.saturating_sub(1)).collect();
-                format!("{short}\u{2026}")
-            } else {
-                c.name.clone()
-            };
-            let text = egui::RichText::new(name);
-            // Read conversations are muted; an unread is primary and bold (a
-            // real bold face, not just a brighter colour), so the eye lands on
-            // what is new without reading every badge. The open one is primary
-            // too, but not bold unless it also has something new.
-            let text = if c.unread {
-                text.strong()
-                    .family(egui::FontFamily::Name("bold".into()))
-                    .color(pal().text_primary)
-            } else if i == self.snap.selected {
-                text.color(pal().text_primary)
-            } else {
-                text.color(pal().text_secondary)
-            };
-            let sel = selectable(ui, i == self.snap.selected, text);
-            if truncated {
-                // The name is cut to keep the row inside the panel (see above), so
-                // reveal the full one on hover — using `c.name`, not the truncated
-                // string. Only when it was actually cut: a redundant tooltip on a
-                // short name is just noise.
-                sel.clone().on_hover_text(c.name.as_str());
-            }
-            if sel.clicked() {
-                self.close_views();
-                self.app.select_channel(i);
-            }
-            if favorited {
-                ui.label(egui::RichText::new(STAR).small().color(pal().favorite))
-                    .on_hover_text(t!("gui.in_favorites_hover").to_string());
-            }
-            // The badge sits right after the name: aligning it to the right
-            // with `right_to_left` made the row claim all the available width,
-            // and the sidebar grew on every frame.
-            // The status emoji is often worth more than the name: it says they are
-            // in a meeting, on holiday, travelling.
-            if let Some(name) = c
-                .user
-                .as_deref()
-                .and_then(|u| self.snap.user_status.get(u))
-                .map(|st| st.emoji.trim_matches(':').to_string())
-                .filter(|n| !n.is_empty())
-            {
-                let text = c
+                // The text has to be truncated here: `SelectableLabel` has no
+                // `truncate`, and a long name would widen the row (and the panel with it).
+                // The limit is dynamic: a fixed one was still too wide for a row with
+                // an avatar and a badge, and a row wider than the panel widened the
+                // side panel's frame, pushing the central panel right and leaving an
+                // unpainted column between them.
+                let max_chars =
+                    (((ui.available_width() - 70.0) / 8.6).floor() as usize).clamp(6, 24);
+                let truncated = c.name.chars().count() > max_chars;
+                let name = if truncated {
+                    let short: String = c.name.chars().take(max_chars.saturating_sub(1)).collect();
+                    format!("{short}\u{2026}")
+                } else {
+                    c.name.clone()
+                };
+                let text = egui::RichText::new(name);
+                // Read conversations are muted; an unread is primary and bold (a
+                // real bold face, not just a brighter colour), so the eye lands on
+                // what is new without reading every badge. The open one is primary
+                // too, but not bold unless it also has something new.
+                let text = if c.unread {
+                    text.strong()
+                        .family(egui::FontFamily::Name("bold".into()))
+                        .color(pal().text_primary)
+                } else if selected {
+                    text.color(pal().text_primary)
+                } else {
+                    text.color(pal().text_secondary)
+                };
+                ui.add(egui::Label::new(text).selectable(false));
+                if truncated {
+                    truncated_name = Some(c.name.clone());
+                }
+                if favorited {
+                    ui.label(egui::RichText::new(STAR).small().color(pal().favorite))
+                        .on_hover_text(t!("gui.in_favorites_hover").to_string());
+                }
+                // The badge sits right after the name: aligning it to the right
+                // with `right_to_left` made the row claim all the available width,
+                // and the sidebar grew on every frame.
+                // The status emoji is often worth more than the name: it says they are
+                // in a meeting, on holiday, travelling.
+                if let Some(name) = c
                     .user
                     .as_deref()
                     .and_then(|u| self.snap.user_status.get(u))
-                    .map(|st| st.text.clone())
-                    .unwrap_or_default();
-                let r = ui.scope(|ui| self.emoji(ui, &name)).response;
-                if !text.is_empty() {
-                    r.on_hover_text(text);
+                    .map(|st| st.emoji.trim_matches(':').to_string())
+                    .filter(|n| !n.is_empty())
+                {
+                    let text = c
+                        .user
+                        .as_deref()
+                        .and_then(|u| self.snap.user_status.get(u))
+                        .map(|st| st.text.clone())
+                        .unwrap_or_default();
+                    let r = ui.scope(|ui| self.emoji(ui, &name)).response;
+                    if !text.is_empty() {
+                        r.on_hover_text(text);
+                    }
                 }
-            }
-            // A call running in here: it is the only way to notice without
-            // the official client open alongside.
-            if let Some(h) = self.snap.huddles.get(&c.id) {
-                let quante = if h.people() == 1 {
-                    t!("gui.people_one").to_string()
-                } else {
-                    t!("gui.people_many", n = h.people()).to_string()
-                };
-                let testo = if h.ringing {
-                    t!("gui.being_called").to_string()
-                } else {
-                    t!("gui.huddle_ongoing", people = quante).to_string()
-                };
-                draw_huddle(ui, h.ringing).on_hover_text(testo);
-            }
-            if c.mentions > 0 {
-                pill(
-                    ui,
-                    &c.mentions.to_string(),
-                    pal().on_danger,
-                    pal().danger_fill,
-                );
-            }
-        });
+                // A call running in here: it is the only way to notice without
+                // the official client open alongside.
+                if let Some(h) = self.snap.huddles.get(&c.id) {
+                    let quante = if h.people() == 1 {
+                        t!("gui.people_one").to_string()
+                    } else {
+                        t!("gui.people_many", n = h.people()).to_string()
+                    };
+                    let testo = if h.ringing {
+                        t!("gui.being_called").to_string()
+                    } else {
+                        t!("gui.huddle_ongoing", people = quante).to_string()
+                    };
+                    draw_huddle(ui, h.ringing).on_hover_text(testo);
+                }
+                if c.mentions > 0 {
+                    pill(
+                        ui,
+                        &c.mentions.to_string(),
+                        pal().on_danger,
+                        pal().danger_fill,
+                    );
+                }
+            },
+        );
+        // The name is cut to keep the row inside the panel, so the full one is
+        // on hover; only when it was cut, a redundant tooltip is noise.
+        let row = match truncated_name {
+            Some(full) => row.on_hover_text(full),
+            None => row,
+        };
+        if row.clicked() {
+            self.close_views();
+            self.app.select_channel(i);
+        }
         let id = c.id.clone();
-        row.response.context_menu(|ui| {
+        row.context_menu(|ui| {
             let label = if favorited {
                 t!("gui.remove_favorite").to_string()
             } else {
@@ -7753,6 +8024,176 @@ impl Gui {
                 ui.close_menu();
             }
         });
+    }
+
+    /// A person's picture in a sidebar row, with their presence as a dot on
+    /// its corner; their initials until the picture is in.
+    fn sidebar_avatar(&mut self, ui: &mut egui::Ui, user: &str) {
+        let rect = self.face(ui, user, 18.0);
+        let dot = rect.right_bottom() - egui::vec2(1.0, 1.0);
+        let ring = pal().bg_panel;
+        match presence_of(&self.snap, user) {
+            Presence::Active => {
+                ui.painter().circle_filled(dot, 4.5, ring);
+                ui.painter().circle_filled(dot, 3.0, pal().presence_active);
+            }
+            Presence::Away => {
+                ui.painter().circle_filled(dot, 4.5, ring);
+                ui.painter().circle_stroke(
+                    dot,
+                    2.5,
+                    egui::Stroke::new(1.3_f32, pal().presence_away),
+                );
+            }
+            Presence::Quiet => {
+                ui.painter().circle_filled(dot, 4.5, ring);
+                ui.painter().circle_filled(dot, 3.0, pal().presence_quiet);
+            }
+            Presence::Unknown => {}
+        }
+    }
+
+    /// The line under a thread's parent: the faces of who replied, "3
+    /// replies" in bold, when it last moved. The whole line opens the thread,
+    /// and it lights up under the pointer like a button. True when clicked.
+    fn replies_row(&mut self, ui: &mut egui::Ui, m: &MessageEntry, replies: i64) -> bool {
+        let label = if replies == 1 {
+            t!("gui.reply_one").to_string()
+        } else {
+            t!("gui.replies", n = replies).to_string()
+        };
+        let when = crate::app::format_ts_short(&m.latest_reply);
+        ui.add_space(2.0);
+        let row = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_space(4.0);
+            for u in m.reply_users.iter().take(4) {
+                self.face(ui, u, 20.0);
+            }
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(label)
+                        .color(ui.visuals().hyperlink_color)
+                        .family(egui::FontFamily::Name("bold".into())),
+                )
+                .selectable(false),
+            );
+            if !when.is_empty() {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(t!("gui.last_reply", when = when).to_string())
+                            .small()
+                            .color(pal().text_muted),
+                    )
+                    .selectable(false),
+                );
+            }
+            ui.add_space(6.0);
+        });
+        let rect = row.response.rect.expand2(egui::vec2(0.0, 2.0));
+        let r = ui
+            .interact(rect, ui.id().with(("replies", &m.ts)), egui::Sense::click())
+            .on_hover_text(t!("gui.open_thread_hover").to_string())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if r.hovered() {
+            ui.painter()
+                .rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, pal().border_subtle));
+        }
+        r.clicked()
+    }
+
+    /// A person's picture at `size`, rounded; their initials until it loads.
+    fn face(&mut self, ui: &mut egui::Ui, user: &str, size: f32) -> egui::Rect {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+        let url = self.snap.avatars.get(user).cloned().unwrap_or_default();
+        match self.texture(ui.ctx(), &url) {
+            Some(tex) => {
+                egui::Image::new(&tex).rounding(4.0).paint_at(ui, rect);
+            }
+            None => {
+                let who = self.snap.user_names.get(user).cloned().unwrap_or_default();
+                paint_initials(ui.painter(), rect, user, &who, 4.0);
+            }
+        }
+        rect
+    }
+
+    /// The bar above a conversation: what it is (`#name`, or the person with
+    /// their presence and status) and the actions on it, Call and Info. They
+    /// used to sit in the top bar, away from what they act on, and nothing on
+    /// screen but the sidebar's highlight said where you were.
+    fn conversation_header(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self.current_channel() else {
+            return;
+        };
+        let row = self.snap.channels.iter().find(|c| c.id == id).cloned();
+        let name = self.conversation_name(&id);
+        let peer = row
+            .as_ref()
+            .filter(|c| c.is_dm)
+            .and_then(|c| c.user.clone());
+        let interact = ui.spacing().interact_size;
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            match (&peer, name.strip_prefix('#')) {
+                (Some(user), _) => {
+                    let p = presence_of(&self.snap, user);
+                    draw_presence(ui, p);
+                }
+                (None, Some(_)) => {
+                    ui.label(egui::RichText::new("#").size(17.0).color(pal().text_muted));
+                }
+                _ => {}
+            }
+            let title = name.strip_prefix('#').unwrap_or(&name).to_string();
+            ui.label(
+                egui::RichText::new(title)
+                    .size(17.0)
+                    .strong()
+                    .family(egui::FontFamily::Name("bold".into())),
+            );
+            if let Some(st) = peer
+                .as_deref()
+                .and_then(|u| self.snap.user_status.get(u))
+                .cloned()
+            {
+                let emoji = st.emoji.trim_matches(':').to_string();
+                if !emoji.is_empty() {
+                    ui.scope(|ui| self.emoji(ui, &emoji));
+                }
+                if !st.text.is_empty() {
+                    ui.label(egui::RichText::new(st.text).color(pal().text_muted));
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(8.0);
+                let info_btn = ui
+                    .button(t!("gui.info").to_string())
+                    .on_hover_text(t!("gui.channel_info_hover").to_string());
+                if info_btn.clicked() {
+                    self.app.open_channel_info(id.clone());
+                }
+                let in_call = self.snap.call.is_some();
+                // Where there is a huddle already you do not call: you join. It
+                // is the difference between opening a new room and reaching the
+                // one the others are already talking in.
+                let joinable = !in_call && self.snap.huddles.contains_key(&id);
+                let label = if in_call {
+                    t!("gui.hang_up_f2").to_string()
+                } else if joinable {
+                    t!("gui.join_f2").to_string()
+                } else {
+                    t!("gui.call_f2").to_string()
+                };
+                if ui.button(label).clicked() {
+                    self.toggle_call();
+                }
+            });
+        });
+        ui.spacing_mut().interact_size = interact;
+        ui.add_space(4.0);
+        ui.separator();
     }
 
     /// Side panel with the open thread's replies.
@@ -10253,6 +10694,9 @@ mod label_tests {
 
     fn message(ts: &str, text: &str) -> MessageEntry {
         MessageEntry {
+            subtype: String::new(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
             user: "U1".into(),
             text: text.into(),
             ts: ts.into(),
@@ -10266,6 +10710,15 @@ mod label_tests {
             bot_id: None,
             app_id: None,
         }
+    }
+
+    #[test]
+    fn a_system_notice_never_groups() {
+        let mut join = message("1700000000.000100", "joined");
+        join.subtype = "channel_join".into();
+        let next = message("1700000010.000100", "ciao");
+        assert!(!is_continuation(Some(&join), &next));
+        assert!(!is_continuation(Some(&next), &join));
     }
 
     #[test]
@@ -10811,6 +11264,7 @@ mod snapshot_tests {
             text: text.into(),
             thumb: String::new(),
             image: String::new(),
+            fields: Vec::new(),
         };
         // (label, title, text, must the bar be painted?)
         let cases = [
@@ -10854,12 +11308,82 @@ mod snapshot_tests {
         snapshot(&h, "main_conversation");
     }
 
+    /// System notices (a join, a huddle) are one muted line each, with an icon
+    /// where the avatar goes; the message after them keeps its header.
+    #[test]
+    fn system_notices_are_one_line() {
+        let (_rt, mut gui) = demo_gui();
+        let entry = |user: &str, ts: &str, subtype: &str, text: &str| MessageEntry {
+            user: user.into(),
+            text: text.into(),
+            ts: ts.into(),
+            reactions: Vec::new(),
+            thread_ts: None,
+            reply_count: None,
+            author_icon: String::new(),
+            attachments: Vec::new(),
+            files: Vec::new(),
+            actions: Vec::new(),
+            bot_id: None,
+            app_id: None,
+            subtype: subtype.into(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
+        };
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+            s.messages = vec![
+                entry(
+                    "U_ANA",
+                    "1700000000.000100",
+                    "channel_join",
+                    "<@U_ANA> has joined the channel",
+                ),
+                entry("USLACKBOT", "1700000060.000100", "huddle_thread", ""),
+                entry(
+                    "U_ANA",
+                    "1700000090.000100",
+                    "",
+                    "Eccomi, parto io con la demo",
+                ),
+                entry("U_ANA", "1700000100.000100", "", "e poi passo a Marco"),
+            ];
+        });
+        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        h.run();
+        snapshot(&h, "system_notices");
+    }
+
+    /// The header of a direct message: presence, the person's name in bold,
+    /// their status; Call and Info on the right.
+    #[test]
+    fn dm_header() {
+        let (_rt, mut gui) = demo_gui();
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+            s.selected_channel = s
+                .channels
+                .iter()
+                .position(|c| c.id == "D_ANA")
+                .expect("demo DM");
+            s.messages_channel = Some("D_ANA".to_string());
+        });
+        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        h.run();
+        snapshot(&h, "dm_header");
+    }
+
     /// A grouped message (same author, just after) has no avatar, but its text
     /// starts where the text of the message above does, not 6px to the left.
     #[test]
     fn a_grouped_message_lines_up_with_the_one_above() {
         let (_rt, gui) = demo_gui();
         let entry = |ts: &str, text: &str| MessageEntry {
+            subtype: String::new(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
             user: "U_MARCO".into(),
             text: text.into(),
             ts: ts.into(),
@@ -11556,6 +12080,24 @@ mod snapshot_tests {
         )
     }
 
+    /// Scrolls the message list up by `points`, with the wheel over it: the
+    /// conversation opens at the bottom, and the tests that reach for an
+    /// older message bring it fully into view first.
+    fn scroll_messages_up(h: &mut egui_kittest::Harness<'_, Gui>, points: f32) {
+        h.input_mut()
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(700.0, 400.0)));
+        h.run();
+        h.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, points),
+            modifiers: Default::default(),
+        });
+        for _ in 0..4 {
+            h.run();
+        }
+    }
+
     /// Clicks at a point, the way a hand does: move, press, release, each on
     /// its own frame. Returns what ended up on the clipboard, if anything.
     fn click_at(h: &mut egui_kittest::Harness<'_, Gui>, at: egui::Pos2) -> String {
@@ -11595,6 +12137,9 @@ mod snapshot_tests {
             s.thread_parent_ts = None;
             s.thread_messages.clear();
             s.messages = vec![MessageEntry {
+                subtype: String::new(),
+                reply_users: Vec::new(),
+                latest_reply: String::new(),
                 user: "U_MARCO".into(),
                 text: format!("```\n{CODE}\n```"),
                 ts: "1700000000.000100".into(),
@@ -11660,6 +12205,9 @@ mod snapshot_tests {
             s.thread_parent_ts = None;
             s.thread_messages.clear();
             s.messages = vec![MessageEntry {
+                subtype: String::new(),
+                reply_users: Vec::new(),
+                latest_reply: String::new(),
                 user: "U_MARCO".into(),
                 text: "```\nmkdir -p ~/.config/bore\nchmod 600 ~/.config/bore/secret\n```\n\
                        Method\n```\nbt 8080 20280\n```\nUsage"
@@ -11797,6 +12345,67 @@ mod snapshot_tests {
         );
     }
 
+    /// A post with many reactions wraps them inside the thread panel. They
+    /// are frames, which egui does not wrap by itself: on one line they ran
+    /// past the edge and the panel grew to its widest, squeezing the
+    /// conversation into a sliver.
+    #[test]
+    fn many_reactions_do_not_widen_the_thread_panel() {
+        let heading_x = |many: bool| {
+            let (_rt, gui) = demo_gui();
+            if many {
+                with_state(&gui, |s| {
+                    for m in s.thread_messages.iter_mut() {
+                        m.reactions = (0..14)
+                            .map(|i| crate::app::Reaction {
+                                mine: i % 3 == 0,
+                                name: "tada".into(),
+                                count: 10 + i,
+                                users: Vec::new(),
+                            })
+                            .collect();
+                    }
+                });
+            }
+            let mut h = driven_gui(gui);
+            for _ in 0..20 {
+                h.run();
+            }
+            use egui_kittest::kittest::Queryable;
+            let x = h.get_by_label("Thread").raw_bounds().expect("bounds").x0;
+            if many {
+                snapshot(&h, "thread_many_reactions");
+            }
+            x
+        };
+        let plain = heading_x(false);
+        let many = heading_x(true);
+        assert_eq!(
+            many, plain,
+            "the thread panel starts at x={many} with many reactions, x={plain} without"
+        );
+    }
+
+    /// Under a thread's parent: the faces of who replied, the count in bold,
+    /// when it last moved.
+    #[test]
+    fn replies_row() {
+        let (_rt, gui) = demo_gui();
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        scroll_messages_up(&mut h, 330.0);
+        // The pointer off the list, so no message shows its hover toolbar.
+        h.input_mut()
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(5.0, 810.0)));
+        h.run();
+        snapshot(&h, "replies_row");
+    }
+
     /// A link inside a message must be selectable like the text around it.
     ///
     /// Regression guard: links, mentions and channel references were drawn
@@ -11812,6 +12421,7 @@ mod snapshot_tests {
         // A link that is actually on screen: the conversation opens scrolled to
         // the bottom, and a node above the viewport has coordinates no pointer
         // can reach.
+        scroll_messages_up(&mut h, 160.0);
         use egui_kittest::kittest::Queryable;
         let (from, to) = span_ends(&h.get_by_label_contains("Deploy #128"));
         drag_across(&mut h, from, to);
@@ -11845,6 +12455,7 @@ mod snapshot_tests {
         let (_rt, gui) = demo_gui();
         let mut h = driven_gui(gui);
         h.run();
+        scroll_messages_up(&mut h, 160.0);
 
         use egui_kittest::kittest::Queryable;
         let (from, _) = span_ends(&h.get_by_label_contains("Deploy #128"));
@@ -13134,6 +13745,9 @@ mod snapshot_tests {
     /// A message authored by someone else, for seeding state.
     fn msg(ts: &str, text: &str) -> MessageEntry {
         MessageEntry {
+            subtype: String::new(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
             user: "U_ANA".into(),
             text: text.into(),
             ts: ts.into(),

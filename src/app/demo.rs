@@ -312,7 +312,9 @@ fn seed_messages(s: &mut AppState, _engineering: usize) {
             "ts": "1700000004.000400",
             "text": "Domanda veloce: il timeout lo teniamo a 30s? ",
             "thread_ts": "1700000004.000400",
-            "reply_count": 3
+            "reply_count": 3,
+            "reply_users": ["U_MARCO", "U_ANA", "U_GIULIA"],
+            "latest_reply": "1700000004.000800"
         },
         {
             "user": "U_BOT",
@@ -328,7 +330,13 @@ fn seed_messages(s: &mut AppState, _engineering: usize) {
                 "color": "36a64f",
                 "title": "Deploy #128 riuscito",
                 "title_link": "https://example.com/deploys/128",
-                "text": "Ambiente: *production* · Durata: 1m 12s · Commit: `a1b2c3d`"
+                "text": "Il servizio è tornato attivo su tutti i nodi.",
+                "fields": [
+                    { "title": "Ambiente", "value": "*production*", "short": true },
+                    { "title": "Durata", "value": "1m 12s", "short": true },
+                    { "title": "Commit", "value": "`a1b2c3d`", "short": true },
+                    { "title": "Autore", "value": "Marco Bianchi", "short": true }
+                ]
             }],
             "blocks": [{
                 "type": "actions",
