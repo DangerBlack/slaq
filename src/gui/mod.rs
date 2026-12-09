@@ -3469,7 +3469,15 @@ impl Gui {
                 // went off the panel. Past the row cap (`composer_box`), bound it and
                 // scroll inside; up to the cap the rendering is unchanged.
                 let lock = self.complete_owner == Some(owner) && !self.complete_items.is_empty();
-                let hint = t!("gui.composer_hint").to_string();
+                // Who the message goes to, in the field itself ("Message
+                // #general", "Message Ana Rossi"): the key hint for a new line
+                // moved to the field's hover text.
+                let hint = match self.current_channel() {
+                    Some(id) => {
+                        t!("gui.composer_hint_to", to = self.conversation_name(&id)).to_string()
+                    }
+                    None => t!("gui.composer_hint").to_string(),
+                };
                 let mut text_edit = |ui: &mut egui::Ui| {
                     egui::TextEdit::multiline(&mut self.input)
                         // A **fixed** id, not the auto one: rows can appear and
@@ -3504,7 +3512,13 @@ impl Gui {
                     let rect = out.response.rect;
                     (out, rect)
                 };
-                let resp = out.response;
+                // The new-line key, for whoever looks for it, on the empty field.
+                let resp = if self.input.is_empty() {
+                    out.response
+                        .on_hover_text(t!("gui.composer_newline_tip").to_string())
+                } else {
+                    out.response
+                };
                 // Anchor the mention popup and the drop zone to the box (a scroll
                 // area's **viewport**, not its possibly taller content).
                 self.composer_rect = viewport;
