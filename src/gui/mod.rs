@@ -4081,9 +4081,11 @@ impl Gui {
             egui::Layout::left_to_right(egui::Align::TOP),
             |ui| {
                 if continuation {
-                    // The same width as the avatar, so a grouped message lines up
-                    // with the one above it instead of jumping left.
-                    ui.add_space(AVATAR_SIZE);
+                    // An empty allocation as wide as the avatar, so a grouped
+                    // message lines up with the one above it. `add_space` would
+                    // not do: it skips the `item_spacing` egui puts after every
+                    // allocated widget, so the text sat 6px to the left.
+                    ui.allocate_exact_size(egui::vec2(AVATAR_SIZE, 0.0), egui::Sense::hover());
                 } else {
                     self.avatar(ui, &m.user, &who, &m.author_icon);
                 }
@@ -10850,6 +10852,53 @@ mod snapshot_tests {
         let mut h = app_harness(move |ctx| gui.draw(ctx));
         h.run();
         snapshot(&h, "main_conversation");
+    }
+
+    /// A grouped message (same author, just after) has no avatar, but its text
+    /// starts where the text of the message above does, not 6px to the left.
+    #[test]
+    fn a_grouped_message_lines_up_with_the_one_above() {
+        let (_rt, gui) = demo_gui();
+        let entry = |ts: &str, text: &str| MessageEntry {
+            user: "U_MARCO".into(),
+            text: text.into(),
+            ts: ts.into(),
+            reactions: Vec::new(),
+            thread_ts: None,
+            reply_count: None,
+            author_icon: String::new(),
+            attachments: Vec::new(),
+            files: Vec::new(),
+            actions: Vec::new(),
+            bot_id: None,
+            app_id: None,
+        };
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+            // Two messages from one author, half a minute apart: the second
+            // is drawn grouped, without avatar and header.
+            s.messages = vec![
+                entry("1700000000.000100", "forse meglio un feature branch"),
+                entry("1700000030.000100", "fatto un retarget"),
+            ];
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+
+        use egui_kittest::kittest::Queryable;
+        let x = |h: &egui_kittest::Harness<'_, Gui>, text: &str| {
+            h.get_by_label_contains(text)
+                .raw_bounds()
+                .unwrap_or_else(|| panic!("{text} has no bounds"))
+                .x0
+        };
+        let first = x(&h, "feature branch");
+        let grouped = x(&h, "fatto un retarget");
+        assert!(
+            (first - grouped).abs() < 0.5,
+            "grouped text at x={grouped}, the message above at x={first}"
+        );
     }
 
     /// The same window with the thread panel open (the demo seeds one in
