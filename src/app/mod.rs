@@ -1220,6 +1220,17 @@ pub struct Attachment {
     /// (Slack sends both, and often only one of them).
     pub thumb: String,
     pub image: String,
+    /// The card's label/value pairs (`fields`): a status, an owner, a
+    /// duration. `short` ones may sit two to a row.
+    pub fields: Vec<AttachmentField>,
+}
+
+/// One label/value pair of an attachment.
+#[derive(Debug, Clone, Default)]
+pub struct AttachmentField {
+    pub title: String,
+    pub value: String,
+    pub short: bool,
 }
 
 pub struct MessageEntry {
@@ -1994,6 +2005,31 @@ pub fn parse_message_as(v: &serde_json::Value, me: &str) -> Option<MessageEntry>
                         let t = get("thumb_url");
                         if t.is_empty() { image.clone() } else { t }
                     };
+                    let fields = a
+                        .get("fields")
+                        .and_then(|f| f.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .map(|f| AttachmentField {
+                                    title: f
+                                        .get("title")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                    value: f
+                                        .get("value")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                    short: f
+                                        .get("short")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(false),
+                                })
+                                .filter(|f| !f.title.is_empty() || !f.value.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     Attachment {
                         color: get("color"),
                         title,
@@ -2001,6 +2037,7 @@ pub fn parse_message_as(v: &serde_json::Value, me: &str) -> Option<MessageEntry>
                         text,
                         thumb,
                         image,
+                        fields,
                     }
                 })
                 .collect()
@@ -8392,6 +8429,31 @@ mod blocks_tests {
         assert!(m.actions.is_empty());
         assert!(m.bot_id.is_none());
         assert!(m.app_id.is_none());
+    }
+
+    /// An attachment's `fields` are kept as label/value pairs, in order; an
+    /// empty pair is dropped.
+    #[test]
+    fn attachment_fields_are_parsed() {
+        let m = parse_message(&json!({
+            "ts": "1.0",
+            "attachments": [{
+                "title": "PRJ-12",
+                "fields": [
+                    { "title": "Status", "value": "Backlog", "short": true },
+                    { "title": "", "value": "" },
+                    { "title": "Summary", "value": "A long one" }
+                ]
+            }]
+        }))
+        .unwrap();
+        let f = &m.attachments[0].fields;
+        assert_eq!(f.len(), 2);
+        assert_eq!(
+            (f[0].title.as_str(), f[0].value.as_str(), f[0].short),
+            ("Status", "Backlog", true)
+        );
+        assert_eq!((f[1].title.as_str(), f[1].short), ("Summary", false));
     }
 
     /// A link preview's picture: `image_url` (the full one) and `thumb_url` (the

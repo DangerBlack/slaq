@@ -328,7 +328,13 @@ fn seed_messages(s: &mut AppState, _engineering: usize) {
                 "color": "36a64f",
                 "title": "Deploy #128 riuscito",
                 "title_link": "https://example.com/deploys/128",
-                "text": "Ambiente: *production* · Durata: 1m 12s · Commit: `a1b2c3d`"
+                "text": "Il servizio è tornato attivo su tutti i nodi.",
+                "fields": [
+                    { "title": "Ambiente", "value": "*production*", "short": true },
+                    { "title": "Durata", "value": "1m 12s", "short": true },
+                    { "title": "Commit", "value": "`a1b2c3d`", "short": true },
+                    { "title": "Autore", "value": "Marco Bianchi", "short": true }
+                ]
             }],
             "blocks": [{
                 "type": "actions",

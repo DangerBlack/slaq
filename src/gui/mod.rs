@@ -6564,7 +6564,7 @@ impl Gui {
         // An app's card can arrive carrying only a `color` (its fields come to
         // us as the message text), and drawing the bar alone left a stray
         // coloured line hanging under the message: the reported "side line".
-        if a.title.is_empty() && a.text.is_empty() && a.thumb.is_empty() {
+        if a.title.is_empty() && a.text.is_empty() && a.thumb.is_empty() && a.fields.is_empty() {
             return;
         }
         let stripe = parse_hex(&a.color).unwrap_or(ui.visuals().weak_text_color());
@@ -6572,89 +6572,159 @@ impl Gui {
         // inside a horizontal layout egui would give it unlimited width, and a
         // long title — alerts have 300-character ones — blows through the window
         // dragging the whole message list with it.
-        let inner = (w - 10.0).max(80.0);
-        ui.allocate_ui(egui::vec2(w, 0.0), |ui| {
-            ui.horizontal_top(|ui| {
-                // The bar is drawn after measuring the content: with a guessed
-                // height it ended halfway up the box and the preview did not read as
-                // one.
-                let stripe_top = ui.cursor().min;
-                // The space covers the bar plus the margin.
-                ui.add_space(ATTACHMENT_STRIPE_W + ATTACHMENT_STRIPE_GAP);
-                let content = ui.vertical(|ui| {
-                    ui.set_max_width(inner);
-                    if !a.title.is_empty() {
-                        let f = egui::TextStyle::Body.resolve(ui.style());
-                        if a.title_link.is_empty() {
-                            ui.add(wrapped(
-                                a.title.clone(),
-                                f.clone(),
-                                ui.visuals().text_color(),
-                                Wrap::Words,
-                            ));
-                        } else {
-                            // `hyperlink_to` does not wrap: a long title widened
-                            // the box and the whole view with it. We draw a label that
-                            // wraps and open the URL by hand.
-                            let r = ui
-                                .add(
-                                    wrapped(
+        // A card: a quiet panel with a hairline border, the colour bar on its
+        // left edge, the title in bold. It reads as one object, not as text
+        // that happens to follow the message.
+        const PAD: f32 = 10.0;
+        let w = w.min(560.0);
+        let inner = (w - 2.0 * PAD - 10.0).max(80.0);
+        egui::Frame::none()
+            .fill(pal().bg_elevated)
+            .stroke(egui::Stroke::new(1.0_f32, pal().border_subtle))
+            .rounding(6.0)
+            .inner_margin(egui::Margin::same(PAD))
+            .show(ui, |ui| {
+                ui.set_max_width(w - 2.0 * PAD);
+                ui.allocate_ui(egui::vec2(w - 2.0 * PAD, 0.0), |ui| {
+                    ui.horizontal_top(|ui| {
+                        // The bar is drawn after measuring the content: with a guessed
+                        // height it ended halfway up the box and the preview did not read as
+                        // one.
+                        let stripe_top = ui.cursor().min;
+                        // The space covers the bar plus the margin.
+                        ui.add_space(ATTACHMENT_STRIPE_W + ATTACHMENT_STRIPE_GAP);
+                        let content = ui.vertical(|ui| {
+                            ui.set_max_width(inner);
+                            if !a.title.is_empty() {
+                                let f = egui::TextStyle::Body.resolve(ui.style());
+                                let f = egui::FontId::new(
+                                    f.size,
+                                    egui::FontFamily::Name("bold".into()),
+                                );
+                                if a.title_link.is_empty() {
+                                    ui.add(wrapped(
                                         a.title.clone(),
-                                        f,
-                                        ui.visuals().hyperlink_color,
+                                        f.clone(),
+                                        ui.visuals().text_color(),
                                         Wrap::Words,
-                                    )
-                                    .sense(egui::Sense::click()),
-                                )
-                                .on_hover_text(&a.title_link)
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            copy_url_menu(&r, &a.title_link);
-                            if r.clicked() {
-                                open_external(ui.ctx(), &a.title_link);
-                            }
-                        }
-                    }
-                    if !a.text.is_empty() {
-                        self.body(ui, &a.text, inner);
-                    }
-                    if !a.thumb.is_empty() {
-                        // A link preview's picture — never fetched before, so a
-                        // preview showed as text only. Same treatment as a file's
-                        // image: click to open the full one.
-                        if let Some(tex) = self.texture(ui.ctx(), &a.thumb) {
-                            let max = egui::vec2(inner.min(420.0), 320.0);
-                            let size = tex.size_vec2();
-                            let k = (max.x / size.x).min(max.y / size.y).min(1.0);
-                            let r = ui
-                                .add(
-                                    egui::Image::new(&tex)
-                                        .fit_to_exact_size(size * k)
-                                        .sense(egui::Sense::click()),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if r.clicked() {
-                                let full = if a.image.is_empty() {
-                                    a.thumb.clone()
+                                    ));
                                 } else {
-                                    a.image.clone()
-                                };
-                                self.viewing = Some((full, a.title.clone(), a.title_link.clone()));
+                                    // `hyperlink_to` does not wrap: a long title widened
+                                    // the box and the whole view with it. We draw a label that
+                                    // wraps and open the URL by hand.
+                                    let r = ui
+                                        .add(
+                                            wrapped(
+                                                a.title.clone(),
+                                                f,
+                                                ui.visuals().hyperlink_color,
+                                                Wrap::Words,
+                                            )
+                                            .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_text(&a.title_link)
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    copy_url_menu(&r, &a.title_link);
+                                    if r.clicked() {
+                                        open_external(ui.ctx(), &a.title_link);
+                                    }
+                                }
                             }
-                        } else {
-                            // Not downloaded yet: reserve the space so the text does
-                            // not jump when it arrives.
-                            ui.add_sized([120.0, 90.0], egui::Label::new("\u{2026}"));
-                        }
-                    }
+                            if !a.text.is_empty() {
+                                self.body(ui, &a.text, inner);
+                            }
+                            if !a.fields.is_empty() {
+                                ui.add_space(4.0);
+                                self.attachment_fields(ui, &a.fields, inner);
+                            }
+                            if !a.thumb.is_empty() {
+                                // A link preview's picture — never fetched before, so a
+                                // preview showed as text only. Same treatment as a file's
+                                // image: click to open the full one.
+                                if let Some(tex) = self.texture(ui.ctx(), &a.thumb) {
+                                    let max = egui::vec2(inner.min(420.0), 320.0);
+                                    let size = tex.size_vec2();
+                                    let k = (max.x / size.x).min(max.y / size.y).min(1.0);
+                                    let r = ui
+                                        .add(
+                                            egui::Image::new(&tex)
+                                                .fit_to_exact_size(size * k)
+                                                .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if r.clicked() {
+                                        let full = if a.image.is_empty() {
+                                            a.thumb.clone()
+                                        } else {
+                                            a.image.clone()
+                                        };
+                                        self.viewing =
+                                            Some((full, a.title.clone(), a.title_link.clone()));
+                                    }
+                                } else {
+                                    // Not downloaded yet: reserve the space so the text does
+                                    // not jump when it arrives.
+                                    ui.add_sized([120.0, 90.0], egui::Label::new("\u{2026}"));
+                                }
+                            }
+                        });
+                        let h = content.response.rect.height().max(14.0);
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(
+                                stripe_top,
+                                egui::vec2(ATTACHMENT_STRIPE_W, h),
+                            ),
+                            1.5,
+                            stripe,
+                        );
+                    });
                 });
-                let h = content.response.rect.height().max(14.0);
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(stripe_top, egui::vec2(ATTACHMENT_STRIPE_W, h)),
-                    1.5,
-                    stripe,
-                );
             });
-        });
+        ui.add_space(2.0);
+    }
+
+    /// An attachment's label/value pairs: the label small and muted above,
+    /// the value below. Two `short` fields in a row share it, as columns; a
+    /// long one takes the row.
+    fn attachment_fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        fields: &[crate::app::AttachmentField],
+        w: f32,
+    ) {
+        let col = ((w - 16.0) / 2.0).max(60.0);
+        let mut i = 0;
+        while i < fields.len() {
+            let pair = fields[i].short && fields.get(i + 1).is_some_and(|f| f.short);
+            let row = if pair {
+                &fields[i..i + 2]
+            } else {
+                &fields[i..i + 1]
+            };
+            ui.horizontal_top(|ui| {
+                for f in row {
+                    let cw = if pair { col } else { w };
+                    ui.allocate_ui(egui::vec2(cw, 0.0), |ui| {
+                        ui.set_width(cw);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            if !f.title.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(&f.title)
+                                        .small()
+                                        .color(pal().text_muted),
+                                );
+                            }
+                            if !f.value.is_empty() {
+                                self.body(ui, &f.value, cw);
+                            }
+                        });
+                    });
+                }
+            });
+            ui.add_space(4.0);
+            i += row.len();
+        }
     }
 
     /// The message body, interpreted as mrkdwn.
@@ -11090,6 +11160,7 @@ mod snapshot_tests {
             text: text.into(),
             thumb: String::new(),
             image: String::new(),
+            fields: Vec::new(),
         };
         // (label, title, text, must the bar be painted?)
         let cases = [
@@ -11901,6 +11972,24 @@ mod snapshot_tests {
         )
     }
 
+    /// Scrolls the message list up by `points`, with the wheel over it: the
+    /// conversation opens at the bottom, and the tests that reach for an
+    /// older message bring it fully into view first.
+    fn scroll_messages_up(h: &mut egui_kittest::Harness<'_, Gui>, points: f32) {
+        h.input_mut()
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(700.0, 400.0)));
+        h.run();
+        h.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, points),
+            modifiers: Default::default(),
+        });
+        for _ in 0..4 {
+            h.run();
+        }
+    }
+
     /// Clicks at a point, the way a hand does: move, press, release, each on
     /// its own frame. Returns what ended up on the clipboard, if anything.
     fn click_at(h: &mut egui_kittest::Harness<'_, Gui>, at: egui::Pos2) -> String {
@@ -12159,6 +12248,7 @@ mod snapshot_tests {
         // A link that is actually on screen: the conversation opens scrolled to
         // the bottom, and a node above the viewport has coordinates no pointer
         // can reach.
+        scroll_messages_up(&mut h, 160.0);
         use egui_kittest::kittest::Queryable;
         let (from, to) = span_ends(&h.get_by_label_contains("Deploy #128"));
         drag_across(&mut h, from, to);
@@ -12192,6 +12282,7 @@ mod snapshot_tests {
         let (_rt, gui) = demo_gui();
         let mut h = driven_gui(gui);
         h.run();
+        scroll_messages_up(&mut h, 160.0);
 
         use egui_kittest::kittest::Queryable;
         let (from, _) = span_ends(&h.get_by_label_contains("Deploy #128"));

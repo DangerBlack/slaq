@@ -82,6 +82,11 @@ an `accent_tint` band the row's width, hover a `bg_hover` band. A DM shows the
 person's 18px picture with the presence dot on its corner (ringed in
 `bg_panel`); a group DM a tile with its head count; a channel `#`.
 
+An attachment is a card: `bg_elevated`, a 1px `border_subtle` hairline, 6px
+radius, 10px padding, at most 560px wide, its colour bar on the left edge.
+Title in bold (a link if it has one), then the text, then the `fields`: label
+small and muted above, value below; two `short` fields share a row.
+
 ## Component decisions
 
 - **Modals.** The app's own dialogs — forward, new channel, people pick, remove
