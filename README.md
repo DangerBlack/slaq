@@ -68,9 +68,18 @@ sending, and lags behind on everything else. Build without it with
 
 ## Running it
 
-**Downloaded the release zip?** Unzip it and run `./install.sh`, then
-`slaq login`: `INSTALL.md` in the same folder has the details (system
-libraries, where the files go, uninstalling).
+**Install the latest release** (Linux x86_64, for your user, no sudo; run it
+again to update), then `slaq login`:
+
+```
+curl -fsSL https://slaq.512b.it/install.sh | sh
+```
+
+It downloads the release zip, checks its SHA-256 (and the build attestation,
+if the GitHub CLI is logged in) and runs the zip's own `install.sh`. The
+script is [`site/install.sh`](site/install.sh). **Downloaded the zip
+yourself?** Unzip it and run `./install.sh`: `INSTALL.md` in the same folder
+has the details (system libraries, where the files go, uninstalling).
 
 From source:
 
