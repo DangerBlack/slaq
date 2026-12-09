@@ -1354,6 +1354,17 @@ fn draw_presence(ui: &mut egui::Ui, p: Presence) {
     }
 }
 
+/// In a wrapping row, moves to the next line when an item `width` wide does
+/// not fit in what is left of this one. For items egui cannot measure before
+/// laying them out, such as a `Frame`, which it would let overflow instead.
+fn wrap_before(ui: &mut egui::Ui, width: f32) {
+    let left = ui.available_size_before_wrap().x;
+    let at_start = ui.cursor().min.x <= ui.max_rect().left() + 0.5;
+    if width > left && !at_start {
+        ui.end_row();
+    }
+}
+
 /// The mark of a group conversation in the sidebar: how many people are in
 /// it, on a small tile the size of a person's picture.
 fn group_badge(ui: &mut egui::Ui, people: usize) {
@@ -1827,6 +1838,8 @@ impl Snapshot {
 fn clone_message(m: &MessageEntry) -> MessageEntry {
     MessageEntry {
         subtype: m.subtype.clone(),
+        reply_users: m.reply_users.clone(),
+        latest_reply: m.latest_reply.clone(),
         user: m.user.clone(),
         text: m.text.clone(),
         ts: m.ts.clone(),
@@ -4247,19 +4260,8 @@ impl Gui {
                         self.reactions(ui, m);
                         self.action_buttons(ui, m);
                         let replies = m.reply_count.unwrap_or(0);
-                        if replies > 0 {
-                            let label = if replies == 1 {
-                                t!("gui.reply_one").to_string()
-                            } else {
-                                t!("gui.replies", n = replies).to_string()
-                            };
-                            if ui
-                                .link(label)
-                                .on_hover_text(t!("gui.open_thread_hover").to_string())
-                                .clicked()
-                            {
-                                self.open_thread(m);
-                            }
+                        if replies > 0 && self.replies_row(ui, m, replies) {
+                            self.open_thread(m);
                         }
                     });
                 });
@@ -4354,6 +4356,23 @@ impl Gui {
                 } else {
                     (pal().reaction_bg, egui::Stroke::NONE)
                 };
+                // A frame is laid out in whatever is left of the row, so
+                // `horizontal_wrapped` never moves it to the next one: a
+                // post with a dozen reactions ran past the edge and pushed
+                // the thread panel to its widest. The pill's width is known
+                // beforehand (emoji, gap, count, margins), so the row is
+                // broken by hand.
+                let count = r.count.to_string();
+                let count_w = ui.fonts(|f| {
+                    f.layout_no_wrap(
+                        count.clone(),
+                        egui::TextStyle::Small.resolve(ui.style()),
+                        pal().text_primary,
+                    )
+                    .size()
+                    .x
+                });
+                wrap_before(ui, 18.0 + 3.0 + count_w + 2.0 * 6.0 + 2.0);
                 let resp = egui::Frame::none()
                     .fill(fill)
                     .stroke(stroke)
@@ -4363,7 +4382,7 @@ impl Gui {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             self.emoji(ui, &r.name);
-                            ui.small(format!("{}", r.count));
+                            ui.small(count);
                         });
                     })
                     .response
@@ -4374,6 +4393,34 @@ impl Gui {
                     self.app
                         .toggle_reaction(channel.clone(), m.ts.clone(), r.name.clone(), r.mine);
                 }
+            }
+            // One more, next to the others: a pill of the same shape with the
+            // add-reaction face, so joining in does not mean finding the
+            // hover toolbar at the far edge of the row.
+            let tex = self.icon_texture(ui.ctx(), "smile-plus");
+            wrap_before(ui, 14.0 + 2.0 * 7.0);
+            let add = egui::Frame::none()
+                .fill(pal().reaction_bg)
+                .rounding(10.0)
+                .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Image::new(&tex)
+                            .fit_to_exact_size(egui::vec2(14.0, 14.0))
+                            .tint(pal().text_muted),
+                    );
+                })
+                .response
+                .interact(egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t!("gui.add_reaction_hover").to_string());
+            if add.clicked() {
+                self.emoji_popup = Some(EmojiPopup {
+                    toolbar_id: egui::Id::new(("reaction-pill", &m.ts)),
+                    channel: channel.clone(),
+                    ts: m.ts.clone(),
+                    anchor: add.rect,
+                });
             }
         });
     }
@@ -6564,7 +6611,7 @@ impl Gui {
         // An app's card can arrive carrying only a `color` (its fields come to
         // us as the message text), and drawing the bar alone left a stray
         // coloured line hanging under the message: the reported "side line".
-        if a.title.is_empty() && a.text.is_empty() && a.thumb.is_empty() {
+        if a.title.is_empty() && a.text.is_empty() && a.thumb.is_empty() && a.fields.is_empty() {
             return;
         }
         let stripe = parse_hex(&a.color).unwrap_or(ui.visuals().weak_text_color());
@@ -6572,89 +6619,159 @@ impl Gui {
         // inside a horizontal layout egui would give it unlimited width, and a
         // long title — alerts have 300-character ones — blows through the window
         // dragging the whole message list with it.
-        let inner = (w - 10.0).max(80.0);
-        ui.allocate_ui(egui::vec2(w, 0.0), |ui| {
-            ui.horizontal_top(|ui| {
-                // The bar is drawn after measuring the content: with a guessed
-                // height it ended halfway up the box and the preview did not read as
-                // one.
-                let stripe_top = ui.cursor().min;
-                // The space covers the bar plus the margin.
-                ui.add_space(ATTACHMENT_STRIPE_W + ATTACHMENT_STRIPE_GAP);
-                let content = ui.vertical(|ui| {
-                    ui.set_max_width(inner);
-                    if !a.title.is_empty() {
-                        let f = egui::TextStyle::Body.resolve(ui.style());
-                        if a.title_link.is_empty() {
-                            ui.add(wrapped(
-                                a.title.clone(),
-                                f.clone(),
-                                ui.visuals().text_color(),
-                                Wrap::Words,
-                            ));
-                        } else {
-                            // `hyperlink_to` does not wrap: a long title widened
-                            // the box and the whole view with it. We draw a label that
-                            // wraps and open the URL by hand.
-                            let r = ui
-                                .add(
-                                    wrapped(
+        // A card: a quiet panel with a hairline border, the colour bar on its
+        // left edge, the title in bold. It reads as one object, not as text
+        // that happens to follow the message.
+        const PAD: f32 = 10.0;
+        let w = w.min(560.0);
+        let inner = (w - 2.0 * PAD - 10.0).max(80.0);
+        egui::Frame::none()
+            .fill(pal().bg_elevated)
+            .stroke(egui::Stroke::new(1.0_f32, pal().border_subtle))
+            .rounding(6.0)
+            .inner_margin(egui::Margin::same(PAD))
+            .show(ui, |ui| {
+                ui.set_max_width(w - 2.0 * PAD);
+                ui.allocate_ui(egui::vec2(w - 2.0 * PAD, 0.0), |ui| {
+                    ui.horizontal_top(|ui| {
+                        // The bar is drawn after measuring the content: with a guessed
+                        // height it ended halfway up the box and the preview did not read as
+                        // one.
+                        let stripe_top = ui.cursor().min;
+                        // The space covers the bar plus the margin.
+                        ui.add_space(ATTACHMENT_STRIPE_W + ATTACHMENT_STRIPE_GAP);
+                        let content = ui.vertical(|ui| {
+                            ui.set_max_width(inner);
+                            if !a.title.is_empty() {
+                                let f = egui::TextStyle::Body.resolve(ui.style());
+                                let f = egui::FontId::new(
+                                    f.size,
+                                    egui::FontFamily::Name("bold".into()),
+                                );
+                                if a.title_link.is_empty() {
+                                    ui.add(wrapped(
                                         a.title.clone(),
-                                        f,
-                                        ui.visuals().hyperlink_color,
+                                        f.clone(),
+                                        ui.visuals().text_color(),
                                         Wrap::Words,
-                                    )
-                                    .sense(egui::Sense::click()),
-                                )
-                                .on_hover_text(&a.title_link)
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            copy_url_menu(&r, &a.title_link);
-                            if r.clicked() {
-                                open_external(ui.ctx(), &a.title_link);
-                            }
-                        }
-                    }
-                    if !a.text.is_empty() {
-                        self.body(ui, &a.text, inner);
-                    }
-                    if !a.thumb.is_empty() {
-                        // A link preview's picture — never fetched before, so a
-                        // preview showed as text only. Same treatment as a file's
-                        // image: click to open the full one.
-                        if let Some(tex) = self.texture(ui.ctx(), &a.thumb) {
-                            let max = egui::vec2(inner.min(420.0), 320.0);
-                            let size = tex.size_vec2();
-                            let k = (max.x / size.x).min(max.y / size.y).min(1.0);
-                            let r = ui
-                                .add(
-                                    egui::Image::new(&tex)
-                                        .fit_to_exact_size(size * k)
-                                        .sense(egui::Sense::click()),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if r.clicked() {
-                                let full = if a.image.is_empty() {
-                                    a.thumb.clone()
+                                    ));
                                 } else {
-                                    a.image.clone()
-                                };
-                                self.viewing = Some((full, a.title.clone(), a.title_link.clone()));
+                                    // `hyperlink_to` does not wrap: a long title widened
+                                    // the box and the whole view with it. We draw a label that
+                                    // wraps and open the URL by hand.
+                                    let r = ui
+                                        .add(
+                                            wrapped(
+                                                a.title.clone(),
+                                                f,
+                                                ui.visuals().hyperlink_color,
+                                                Wrap::Words,
+                                            )
+                                            .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_text(&a.title_link)
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    copy_url_menu(&r, &a.title_link);
+                                    if r.clicked() {
+                                        open_external(ui.ctx(), &a.title_link);
+                                    }
+                                }
                             }
-                        } else {
-                            // Not downloaded yet: reserve the space so the text does
-                            // not jump when it arrives.
-                            ui.add_sized([120.0, 90.0], egui::Label::new("\u{2026}"));
-                        }
-                    }
+                            if !a.text.is_empty() {
+                                self.body(ui, &a.text, inner);
+                            }
+                            if !a.fields.is_empty() {
+                                ui.add_space(4.0);
+                                self.attachment_fields(ui, &a.fields, inner);
+                            }
+                            if !a.thumb.is_empty() {
+                                // A link preview's picture — never fetched before, so a
+                                // preview showed as text only. Same treatment as a file's
+                                // image: click to open the full one.
+                                if let Some(tex) = self.texture(ui.ctx(), &a.thumb) {
+                                    let max = egui::vec2(inner.min(420.0), 320.0);
+                                    let size = tex.size_vec2();
+                                    let k = (max.x / size.x).min(max.y / size.y).min(1.0);
+                                    let r = ui
+                                        .add(
+                                            egui::Image::new(&tex)
+                                                .fit_to_exact_size(size * k)
+                                                .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if r.clicked() {
+                                        let full = if a.image.is_empty() {
+                                            a.thumb.clone()
+                                        } else {
+                                            a.image.clone()
+                                        };
+                                        self.viewing =
+                                            Some((full, a.title.clone(), a.title_link.clone()));
+                                    }
+                                } else {
+                                    // Not downloaded yet: reserve the space so the text does
+                                    // not jump when it arrives.
+                                    ui.add_sized([120.0, 90.0], egui::Label::new("\u{2026}"));
+                                }
+                            }
+                        });
+                        let h = content.response.rect.height().max(14.0);
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(
+                                stripe_top,
+                                egui::vec2(ATTACHMENT_STRIPE_W, h),
+                            ),
+                            1.5,
+                            stripe,
+                        );
+                    });
                 });
-                let h = content.response.rect.height().max(14.0);
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(stripe_top, egui::vec2(ATTACHMENT_STRIPE_W, h)),
-                    1.5,
-                    stripe,
-                );
             });
-        });
+        ui.add_space(2.0);
+    }
+
+    /// An attachment's label/value pairs: the label small and muted above,
+    /// the value below. Two `short` fields in a row share it, as columns; a
+    /// long one takes the row.
+    fn attachment_fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        fields: &[crate::app::AttachmentField],
+        w: f32,
+    ) {
+        let col = ((w - 16.0) / 2.0).max(60.0);
+        let mut i = 0;
+        while i < fields.len() {
+            let pair = fields[i].short && fields.get(i + 1).is_some_and(|f| f.short);
+            let row = if pair {
+                &fields[i..i + 2]
+            } else {
+                &fields[i..i + 1]
+            };
+            ui.horizontal_top(|ui| {
+                for f in row {
+                    let cw = if pair { col } else { w };
+                    ui.allocate_ui(egui::vec2(cw, 0.0), |ui| {
+                        ui.set_width(cw);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            if !f.title.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(&f.title)
+                                        .small()
+                                        .color(pal().text_muted),
+                                );
+                            }
+                            if !f.value.is_empty() {
+                                self.body(ui, &f.value, cw);
+                            }
+                        });
+                    });
+                }
+            });
+            ui.add_space(4.0);
+            i += row.len();
+        }
     }
 
     /// The message body, interpreted as mrkdwn.
@@ -7912,18 +8029,7 @@ impl Gui {
     /// A person's picture in a sidebar row, with their presence as a dot on
     /// its corner; their initials until the picture is in.
     fn sidebar_avatar(&mut self, ui: &mut egui::Ui, user: &str) {
-        const SIZE: f32 = 18.0;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(SIZE, SIZE), egui::Sense::hover());
-        let url = self.snap.avatars.get(user).cloned().unwrap_or_default();
-        match self.texture(ui.ctx(), &url) {
-            Some(tex) => {
-                egui::Image::new(&tex).rounding(4.0).paint_at(ui, rect);
-            }
-            None => {
-                let who = self.snap.user_names.get(user).cloned().unwrap_or_default();
-                paint_initials(ui.painter(), rect, user, &who, 4.0);
-            }
-        }
+        let rect = self.face(ui, user, 18.0);
         let dot = rect.right_bottom() - egui::vec2(1.0, 1.0);
         let ring = pal().bg_panel;
         match presence_of(&self.snap, user) {
@@ -7945,6 +8051,72 @@ impl Gui {
             }
             Presence::Unknown => {}
         }
+    }
+
+    /// The line under a thread's parent: the faces of who replied, "3
+    /// replies" in bold, when it last moved. The whole line opens the thread,
+    /// and it lights up under the pointer like a button. True when clicked.
+    fn replies_row(&mut self, ui: &mut egui::Ui, m: &MessageEntry, replies: i64) -> bool {
+        let label = if replies == 1 {
+            t!("gui.reply_one").to_string()
+        } else {
+            t!("gui.replies", n = replies).to_string()
+        };
+        let when = crate::app::format_ts_short(&m.latest_reply);
+        ui.add_space(2.0);
+        let row = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_space(4.0);
+            for u in m.reply_users.iter().take(4) {
+                self.face(ui, u, 20.0);
+            }
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(label)
+                        .color(ui.visuals().hyperlink_color)
+                        .family(egui::FontFamily::Name("bold".into())),
+                )
+                .selectable(false),
+            );
+            if !when.is_empty() {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(t!("gui.last_reply", when = when).to_string())
+                            .small()
+                            .color(pal().text_muted),
+                    )
+                    .selectable(false),
+                );
+            }
+            ui.add_space(6.0);
+        });
+        let rect = row.response.rect.expand2(egui::vec2(0.0, 2.0));
+        let r = ui
+            .interact(rect, ui.id().with(("replies", &m.ts)), egui::Sense::click())
+            .on_hover_text(t!("gui.open_thread_hover").to_string())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if r.hovered() {
+            ui.painter()
+                .rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, pal().border_subtle));
+        }
+        r.clicked()
+    }
+
+    /// A person's picture at `size`, rounded; their initials until it loads.
+    fn face(&mut self, ui: &mut egui::Ui, user: &str, size: f32) -> egui::Rect {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+        let url = self.snap.avatars.get(user).cloned().unwrap_or_default();
+        match self.texture(ui.ctx(), &url) {
+            Some(tex) => {
+                egui::Image::new(&tex).rounding(4.0).paint_at(ui, rect);
+            }
+            None => {
+                let who = self.snap.user_names.get(user).cloned().unwrap_or_default();
+                paint_initials(ui.painter(), rect, user, &who, 4.0);
+            }
+        }
+        rect
     }
 
     /// The bar above a conversation: what it is (`#name`, or the person with
@@ -10523,6 +10695,8 @@ mod label_tests {
     fn message(ts: &str, text: &str) -> MessageEntry {
         MessageEntry {
             subtype: String::new(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
             user: "U1".into(),
             text: text.into(),
             ts: ts.into(),
@@ -11090,6 +11264,7 @@ mod snapshot_tests {
             text: text.into(),
             thumb: String::new(),
             image: String::new(),
+            fields: Vec::new(),
         };
         // (label, title, text, must the bar be painted?)
         let cases = [
@@ -11152,6 +11327,8 @@ mod snapshot_tests {
             bot_id: None,
             app_id: None,
             subtype: subtype.into(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
         };
         with_state(&gui, |s| {
             s.thread_parent_ts = None;
@@ -11205,6 +11382,8 @@ mod snapshot_tests {
         let (_rt, gui) = demo_gui();
         let entry = |ts: &str, text: &str| MessageEntry {
             subtype: String::new(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
             user: "U_MARCO".into(),
             text: text.into(),
             ts: ts.into(),
@@ -11901,6 +12080,24 @@ mod snapshot_tests {
         )
     }
 
+    /// Scrolls the message list up by `points`, with the wheel over it: the
+    /// conversation opens at the bottom, and the tests that reach for an
+    /// older message bring it fully into view first.
+    fn scroll_messages_up(h: &mut egui_kittest::Harness<'_, Gui>, points: f32) {
+        h.input_mut()
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(700.0, 400.0)));
+        h.run();
+        h.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, points),
+            modifiers: Default::default(),
+        });
+        for _ in 0..4 {
+            h.run();
+        }
+    }
+
     /// Clicks at a point, the way a hand does: move, press, release, each on
     /// its own frame. Returns what ended up on the clipboard, if anything.
     fn click_at(h: &mut egui_kittest::Harness<'_, Gui>, at: egui::Pos2) -> String {
@@ -11941,6 +12138,8 @@ mod snapshot_tests {
             s.thread_messages.clear();
             s.messages = vec![MessageEntry {
                 subtype: String::new(),
+                reply_users: Vec::new(),
+                latest_reply: String::new(),
                 user: "U_MARCO".into(),
                 text: format!("```\n{CODE}\n```"),
                 ts: "1700000000.000100".into(),
@@ -12007,6 +12206,8 @@ mod snapshot_tests {
             s.thread_messages.clear();
             s.messages = vec![MessageEntry {
                 subtype: String::new(),
+                reply_users: Vec::new(),
+                latest_reply: String::new(),
                 user: "U_MARCO".into(),
                 text: "```\nmkdir -p ~/.config/bore\nchmod 600 ~/.config/bore/secret\n```\n\
                        Method\n```\nbt 8080 20280\n```\nUsage"
@@ -12144,6 +12345,67 @@ mod snapshot_tests {
         );
     }
 
+    /// A post with many reactions wraps them inside the thread panel. They
+    /// are frames, which egui does not wrap by itself: on one line they ran
+    /// past the edge and the panel grew to its widest, squeezing the
+    /// conversation into a sliver.
+    #[test]
+    fn many_reactions_do_not_widen_the_thread_panel() {
+        let heading_x = |many: bool| {
+            let (_rt, gui) = demo_gui();
+            if many {
+                with_state(&gui, |s| {
+                    for m in s.thread_messages.iter_mut() {
+                        m.reactions = (0..14)
+                            .map(|i| crate::app::Reaction {
+                                mine: i % 3 == 0,
+                                name: "tada".into(),
+                                count: 10 + i,
+                                users: Vec::new(),
+                            })
+                            .collect();
+                    }
+                });
+            }
+            let mut h = driven_gui(gui);
+            for _ in 0..20 {
+                h.run();
+            }
+            use egui_kittest::kittest::Queryable;
+            let x = h.get_by_label("Thread").raw_bounds().expect("bounds").x0;
+            if many {
+                snapshot(&h, "thread_many_reactions");
+            }
+            x
+        };
+        let plain = heading_x(false);
+        let many = heading_x(true);
+        assert_eq!(
+            many, plain,
+            "the thread panel starts at x={many} with many reactions, x={plain} without"
+        );
+    }
+
+    /// Under a thread's parent: the faces of who replied, the count in bold,
+    /// when it last moved.
+    #[test]
+    fn replies_row() {
+        let (_rt, gui) = demo_gui();
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        scroll_messages_up(&mut h, 330.0);
+        // The pointer off the list, so no message shows its hover toolbar.
+        h.input_mut()
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(5.0, 810.0)));
+        h.run();
+        snapshot(&h, "replies_row");
+    }
+
     /// A link inside a message must be selectable like the text around it.
     ///
     /// Regression guard: links, mentions and channel references were drawn
@@ -12159,6 +12421,7 @@ mod snapshot_tests {
         // A link that is actually on screen: the conversation opens scrolled to
         // the bottom, and a node above the viewport has coordinates no pointer
         // can reach.
+        scroll_messages_up(&mut h, 160.0);
         use egui_kittest::kittest::Queryable;
         let (from, to) = span_ends(&h.get_by_label_contains("Deploy #128"));
         drag_across(&mut h, from, to);
@@ -12192,6 +12455,7 @@ mod snapshot_tests {
         let (_rt, gui) = demo_gui();
         let mut h = driven_gui(gui);
         h.run();
+        scroll_messages_up(&mut h, 160.0);
 
         use egui_kittest::kittest::Queryable;
         let (from, _) = span_ends(&h.get_by_label_contains("Deploy #128"));
@@ -13482,6 +13746,8 @@ mod snapshot_tests {
     fn msg(ts: &str, text: &str) -> MessageEntry {
         MessageEntry {
             subtype: String::new(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
             user: "U_ANA".into(),
             text: text.into(),
             ts: ts.into(),

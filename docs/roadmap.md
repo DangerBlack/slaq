@@ -9,6 +9,32 @@ The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
 
+## Update — 2026-12-09 — 0.12.0
+
+- **0.12.0: a design pass over the conversation view.** Nothing new to
+  learn; the same screens read better.
+  - **Messages.** Names in a real bold face, the time small and muted, the
+    text right under the name; a message's lines are as tall as their text,
+    so a line break no longer reads as a new message. Grouped messages sit
+    together; the space goes above a new author.
+  - **System notices** (joins, huddles, topic changes, pins) are one muted
+    line with an icon instead of a full Slackbot message.
+  - **A header on every conversation**: `#name`, or the person with their
+    presence and status, and Call and Info next to them (they left the top
+    bar).
+  - **The composer says who you are writing to** ("Message #general"); the
+    Shift+Enter hint moved to its tooltip. The search field reads just
+    "Search messages…".
+  - **Sidebar**: rows the panel's width, clickable anywhere; direct
+    messages show the person's picture with their presence on it, group
+    DMs their head count.
+  - **Attachments are cards**, and their `fields` (status, owner, duration)
+    are read and laid out in columns.
+  - **Threads** show who replied and when, under the parent.
+  - **An add-reaction pill** after a message's reactions.
+- **0.11.19**: the installer's PATH note says what a missing `~/.local/bin`
+  really breaks (only the `slaq` command, not the menu entry).
+
 ## Update — 2026-12-09 — 0.11.17
 
 - **0.11.17: screen sharing you can read, and an install script.**
