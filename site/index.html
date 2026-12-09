@@ -627,10 +627,9 @@ footer a { color: var(--text-2); }
         <li>Install the system libraries (Debian, Ubuntu, Mint):
           <div class="copy"><code>sudo apt install -y libxcb1 libgl1 libegl1 libgbm1 libssl3t64 libasound2t64</code><button>copy</button></div>
         </li>
-        <!-- The 0.11.15 zip has no install.sh. Once the latest release ships it
-             (0.11.16 on), replace this step with: cd slaq-*-linux-x86_64 && ./install.sh -->
-        <li>Unzip, then install it for your user (program, menu entry and icon, no sudo):
-          <div class="copy"><code>cd slaq-*-linux-x86_64 &amp;&amp; install -Dm755 slaq ~/.local/bin/slaq &amp;&amp; install -Dm644 slaq.svg ~/.local/share/icons/hicolor/scalable/apps/slaq.svg &amp;&amp; mkdir -p ~/.local/share/applications &amp;&amp; sed -e "s|^Exec=slaq |Exec=$HOME/.local/bin/slaq |" -e "s|^Icon=slaq$|Icon=$HOME/.local/share/icons/hicolor/scalable/apps/slaq.svg|" slaq.desktop &gt; ~/.local/share/applications/slaq.desktop</code><button>copy</button></div>
+        <li>Install it for your user: the latest release, checked against its SHA-256, with a menu entry and an icon. No sudo; run it again to update:
+          <div class="copy"><code>curl -fsSL https://slaq.512b.it/install.sh | sh</code><button>copy</button></div>
+          <span style="color:var(--muted);font-size:13.5px">Rather read it first? <a href="install.sh">install.sh</a>, or download the zip above, unzip it and run <code>./install.sh</code> inside.</span>
         </li>
         <li>Log in once. A Chromium window opens for Slack's own sign-in; then start slaq from the menu:
           <div class="copy"><code>slaq login</code><button>copy</button></div>

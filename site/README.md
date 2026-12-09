@@ -48,3 +48,8 @@ GitHub Pages, from this repository: `.github/workflows/pages.yml` uploads
 tab). The domain is `slaq.512b.it`, a DNS CNAME to `dangerblack.github.io`;
 `site/CNAME` and the repository's Pages settings name it. Everything in
 `site/` is published, this README included.
+
+`install.sh` is the one-line installer the page offers
+(`curl -fsSL https://slaq.512b.it/install.sh | sh`): it fetches the latest
+release zip, checks its SHA-256, and runs the `install.sh` inside it
+(`data/install.sh`). It needs a release from 0.11.17 on.
