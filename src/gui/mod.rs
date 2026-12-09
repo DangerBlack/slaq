@@ -4366,6 +4366,33 @@ impl Gui {
                         .toggle_reaction(channel.clone(), m.ts.clone(), r.name.clone(), r.mine);
                 }
             }
+            // One more, next to the others: a pill of the same shape with the
+            // add-reaction face, so joining in does not mean finding the
+            // hover toolbar at the far edge of the row.
+            let tex = self.icon_texture(ui.ctx(), "smile-plus");
+            let add = egui::Frame::none()
+                .fill(pal().reaction_bg)
+                .rounding(10.0)
+                .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Image::new(&tex)
+                            .fit_to_exact_size(egui::vec2(14.0, 14.0))
+                            .tint(pal().text_muted),
+                    );
+                })
+                .response
+                .interact(egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t!("gui.add_reaction_hover").to_string());
+            if add.clicked() {
+                self.emoji_popup = Some(EmojiPopup {
+                    toolbar_id: egui::Id::new(("reaction-pill", &m.ts)),
+                    channel: channel.clone(),
+                    ts: m.ts.clone(),
+                    anchor: add.rect,
+                });
+            }
         });
     }
 

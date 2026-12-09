@@ -91,6 +91,9 @@ Under a thread's parent: up to four 20px faces of who replied, the count in
 bold accent, "Last reply …" small and muted (the time today, the date
 otherwise). The whole line opens the thread and takes a hairline on hover.
 
+After a message's reactions comes one more pill of the same shape, the
+`smile-plus` icon in `text_muted`: it opens the emoji picker for that message.
+
 ## Component decisions
 
 - **Modals.** The app's own dialogs — forward, new channel, people pick, remove
