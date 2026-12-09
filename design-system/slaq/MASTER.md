@@ -60,6 +60,13 @@ item spacing `(6,3)`, interact size `≥26px`, one corner radius (8px, windows 1
 no size change between widget states — colour marks state. Type is Noto Sans
 (regular/bold/italic), with Noto Emoji and a Symbols subset as fallback.
 
+Messages, three levels: the author in **Noto Sans Bold** (the real face, not
+`strong()`, which only brightens), the time in *small* and `text_muted`,
+bottom-aligned with the name, the body at 15px. Rows of text (the header, each
+line of a body, a button's label) take their text's height, not the 26px
+`interact_size` meant for controls: the body sits right under the name, and a
+line break reads as a line break, not as a new paragraph.
+
 ## Component decisions
 
 - **Modals.** The app's own dialogs — forward, new channel, people pick, remove

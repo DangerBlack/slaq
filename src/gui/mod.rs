@@ -4101,14 +4101,26 @@ impl Gui {
                         // A continuation of the message above shares its header: no
                         // avatar, no repeated name and time.
                         if !continuation {
-                            ui.horizontal(|ui| {
+                            // A text row, not a row of controls: without this the
+                            // header takes `interact_size.y` (26px, sized for
+                            // buttons) and leaves a gap above the body.
+                            let interact = ui.spacing().interact_size;
+                            ui.spacing_mut().interact_size.y = 0.0;
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Max), |ui| {
+                                ui.spacing_mut().interact_size = interact;
                                 // The name opens the conversation with that person. Bots do
                                 // not have one: there it stays text.
                                 let is_person = self.snap.user_names.contains_key(&m.user);
+                                // The author in real bold, not just the brighter
+                                // colour `strong()` gives: it is what the eye scans
+                                // a conversation by.
+                                let name = egui::RichText::new(&who)
+                                    .strong()
+                                    .family(egui::FontFamily::Name("bold".into()));
                                 if is_person {
                                     let r = ui
                                         .add(
-                                            egui::Label::new(egui::RichText::new(&who).strong())
+                                            egui::Label::new(name)
                                                 .sense(egui::Sense::click())
                                                 .selectable(false),
                                         )
@@ -4118,11 +4130,18 @@ impl Gui {
                                         self.app.open_dm(m.user.clone(), who.clone());
                                     }
                                 } else {
-                                    ui.strong(&who);
+                                    ui.label(name);
                                 }
-                                ui.weak(crate::app::format_ts(&m.ts))
-                                    .on_hover_text(crate::app::format_ts_full(&m.ts));
+                                // Smaller and quieter than the name: the time is
+                                // looked up, not read.
+                                ui.label(
+                                    egui::RichText::new(crate::app::format_ts(&m.ts))
+                                        .small()
+                                        .color(pal().text_muted),
+                                )
+                                .on_hover_text(crate::app::format_ts_full(&m.ts));
                             });
+                            ui.spacing_mut().interact_size = interact;
                         }
                         if !m.text.is_empty() {
                             self.body(ui, &m.text, text_width);
@@ -4289,7 +4308,10 @@ impl Gui {
         let Some(channel) = self.current_channel() else {
             return;
         };
-        ui.horizontal_wrapped(|ui| {
+        // Top-aligned: centred, as `horizontal_wrapped` does, the buttons after
+        // the first sat a few pixels lower.
+        let wrap = egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true);
+        ui.with_layout(wrap, |ui| {
             for a in &m.actions {
                 // `accent` is the primary action (never a status colour);
                 // `danger_fill` is the red that carries white text. The label is
@@ -4312,6 +4334,9 @@ impl Gui {
                         if let Some(c) = ink {
                             ui.visuals_mut().override_text_color = Some(c);
                         }
+                        // The label's height, not a control's: the frame's
+                        // margin already makes the button.
+                        ui.spacing_mut().interact_size.y = 0.0;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             self.spans(ui, &mrkdwn::parse_spans(&a.text));
@@ -6676,7 +6701,15 @@ impl Gui {
         let mut clicked_user: Option<(String, String)> = None;
         let mut clicked_channel: Option<(String, String)> = None;
         let mut clicked_link: Option<(String, String)> = None;
+        // Each line of a message is a wrapped row, and a row is at least
+        // `interact_size.y` (26px, sized for buttons) tall: a short line then
+        // stood further from the next than the wrapped lines of a long one.
+        // Rows of text take their text's height; the controls inside get the
+        // usual size back.
+        let interact = ui.spacing().interact_size;
+        ui.spacing_mut().interact_size.y = 0.0;
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size = interact;
             ui.spacing_mut().item_spacing.x = 0.0;
             self.span_list(
                 ui,
@@ -6687,6 +6720,7 @@ impl Gui {
                 &mut clicked_link,
             );
         });
+        ui.spacing_mut().interact_size = interact;
         if let Some((id, name)) = clicked_user {
             self.app.open_dm(id, name);
         } else if let Some((id, name)) = clicked_channel {
