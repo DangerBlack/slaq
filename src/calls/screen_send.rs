@@ -97,7 +97,8 @@ impl ContentShare {
             "slack-screen".to_string(),
             "slack-screen-id".to_string(),
         ));
-        pc.add_track(track.clone())
+        let video_sender = pc
+            .add_track(track.clone())
             .await
             .context("share add_track failed")?;
 
@@ -180,9 +181,41 @@ impl ContentShare {
             }));
         }
 
+        // A receiver that joins late or lost packets asks for a keyframe
+        // (PLI, or FIR) over RTCP. Answering it is what lets the encoder send
+        // keyframes rarely: on a screen of text each one is hundreds of KB,
+        // and one every two seconds, as before, overran the bitrate (#47).
+        // Reading the sender's RTCP also keeps its interceptors running; the
+        // loop ends when the connection closes.
+        let keyframe_wanted = Arc::new(AtomicBool::new(false));
+        {
+            let keyframe_wanted = keyframe_wanted.clone();
+            tokio::spawn(async move {
+                use webrtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest;
+                use webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
+                while let Ok((packets, _)) = video_sender.read_rtcp().await {
+                    let asked = packets.iter().any(|p| {
+                        let p = p.as_any();
+                        p.is::<PictureLossIndication>() || p.is::<FullIntraRequest>()
+                    });
+                    if asked {
+                        debug!("sharing: keyframe requested by a receiver");
+                        keyframe_wanted.store(true, Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+
         let sharing = Arc::new(AtomicBool::new(true));
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-        crate::calls::video::spawn_capture(track, sharing.clone(), connected, display_id, stop_rx);
+        crate::calls::video::spawn_capture(
+            track,
+            sharing.clone(),
+            connected,
+            keyframe_wanted,
+            display_id,
+            stop_rx,
+        );
         spawn_silent_audio(audio, sharing.clone());
 
         info!("screen sharing started");
