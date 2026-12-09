@@ -77,6 +77,11 @@ DM, presence, name and status), with its actions, Call and Info, on the right.
 The top bar keeps only what is global: search, saved, settings, notifications,
 profile.
 
+Sidebar rows are 28px and clickable across the panel; the open conversation is
+an `accent_tint` band the row's width, hover a `bg_hover` band. A DM shows the
+person's 18px picture with the presence dot on its corner (ringed in
+`bg_panel`); a group DM a tile with its head count; a channel `#`.
+
 ## Component decisions
 
 - **Modals.** The app's own dialogs — forward, new channel, people pick, remove

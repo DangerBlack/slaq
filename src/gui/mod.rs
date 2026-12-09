@@ -172,6 +172,8 @@ const BUTTON_PADDING_X: f32 = 6.0;
 /// Avatar square, and how round its corners are. Shared by the downloaded image
 /// and the initials plate drawn in its place, so the row does not shift.
 const AVATAR_SIZE: f32 = 36.0;
+/// The height of a conversation row in the sidebar.
+const SIDEBAR_ROW_H: f32 = 28.0;
 
 /// The huddle participant tile, in the strip below a shared screen: a 72px
 /// avatar and a one-line name inside a 150px frame. The margins mirror the
@@ -1350,6 +1352,20 @@ fn draw_presence(ui: &mut egui::Ui, p: Presence) {
             }
         }
     }
+}
+
+/// The mark of a group conversation in the sidebar: how many people are in
+/// it, on a small tile the size of a person's picture.
+fn group_badge(ui: &mut egui::Ui, people: usize) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, pal().bg_elevated);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        people.to_string(),
+        egui::FontId::proportional(11.0),
+        pal().text_secondary,
+    );
 }
 
 /// Draws the mark for a huddle in progress: a dot that "broadcasts".
@@ -7745,110 +7761,142 @@ impl Gui {
 
     fn channel_row(&mut self, ui: &mut egui::Ui, i: usize, c: &ChannelRow) {
         let favorited = self.snap.favorites.contains(&c.id);
-        let row = ui.horizontal(|ui| {
-            // DMs are not channels: giving them the hash makes them look like
-            // ones. For a person the symbol's place is taken by the presence, which
-            // says far more: whether writing to them now makes sense.
-            match c.user.as_deref().filter(|_| c.is_dm) {
-                Some(u) => draw_presence(ui, presence_of(&self.snap, u)),
-                None if c.is_dm => draw_presence(ui, Presence::Unknown),
-                None => {
-                    ui.label(egui::RichText::new("#").color(pal().text_muted));
+        let selected = i == self.snap.selected;
+        // The whole row is the target, and the selection a band across the
+        // panel, not a pill hugging the name: the row is allocated first, so
+        // the badges and tooltips drawn inside it stay on top of it.
+        let (rect, row) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), SIDEBAR_ROW_H),
+            egui::Sense::click(),
+        );
+        if selected || row.hovered() {
+            let fill = if selected {
+                pal().accent_tint(0x40)
+            } else {
+                pal().bg_hover
+            };
+            ui.painter().rect_filled(rect, 6.0, fill);
+        }
+        if row.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let mut truncated_name = None;
+        let inner = egui::Rect::from_min_max(rect.min + egui::vec2(6.0, 0.0), rect.max);
+        ui.allocate_new_ui(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                // DMs are not channels: giving them the hash makes them look like
+                // ones. A person gets their picture with the presence on it, which
+                // says far more: who it is, and whether writing now makes sense.
+                // Only a two-party DM: a group conversation's `user` is one of
+                // its members, and their face would read as a DM with them.
+                let direct = c.is_dm && channel_kind(&c.id) == ChannelKind::Direct;
+                match c.user.as_deref().filter(|_| direct) {
+                    Some(u) => self.sidebar_avatar(ui, u),
+                    None if c.is_dm => group_badge(ui, c.name.split(", ").count()),
+                    None => {
+                        ui.label(egui::RichText::new("#").color(pal().text_muted));
+                    }
                 }
-            }
-            // The text has to be truncated here: `SelectableLabel` has no
-            // `truncate`, and a long name would widen the row (and the panel with it).
-            // The limit is dynamic: a fixed one was still too wide for a row with
-            // an avatar and a badge, and a row wider than the panel widened the
-            // side panel's frame, pushing the central panel right and leaving an
-            // unpainted column between them.
-            let max_chars = (((ui.available_width() - 70.0) / 8.6).floor() as usize).clamp(6, 24);
-            let truncated = c.name.chars().count() > max_chars;
-            let name = if truncated {
-                let short: String = c.name.chars().take(max_chars.saturating_sub(1)).collect();
-                format!("{short}\u{2026}")
-            } else {
-                c.name.clone()
-            };
-            let text = egui::RichText::new(name);
-            // Read conversations are muted; an unread is primary and bold (a
-            // real bold face, not just a brighter colour), so the eye lands on
-            // what is new without reading every badge. The open one is primary
-            // too, but not bold unless it also has something new.
-            let text = if c.unread {
-                text.strong()
-                    .family(egui::FontFamily::Name("bold".into()))
-                    .color(pal().text_primary)
-            } else if i == self.snap.selected {
-                text.color(pal().text_primary)
-            } else {
-                text.color(pal().text_secondary)
-            };
-            let sel = selectable(ui, i == self.snap.selected, text);
-            if truncated {
-                // The name is cut to keep the row inside the panel (see above), so
-                // reveal the full one on hover — using `c.name`, not the truncated
-                // string. Only when it was actually cut: a redundant tooltip on a
-                // short name is just noise.
-                sel.clone().on_hover_text(c.name.as_str());
-            }
-            if sel.clicked() {
-                self.close_views();
-                self.app.select_channel(i);
-            }
-            if favorited {
-                ui.label(egui::RichText::new(STAR).small().color(pal().favorite))
-                    .on_hover_text(t!("gui.in_favorites_hover").to_string());
-            }
-            // The badge sits right after the name: aligning it to the right
-            // with `right_to_left` made the row claim all the available width,
-            // and the sidebar grew on every frame.
-            // The status emoji is often worth more than the name: it says they are
-            // in a meeting, on holiday, travelling.
-            if let Some(name) = c
-                .user
-                .as_deref()
-                .and_then(|u| self.snap.user_status.get(u))
-                .map(|st| st.emoji.trim_matches(':').to_string())
-                .filter(|n| !n.is_empty())
-            {
-                let text = c
+                // The text has to be truncated here: `SelectableLabel` has no
+                // `truncate`, and a long name would widen the row (and the panel with it).
+                // The limit is dynamic: a fixed one was still too wide for a row with
+                // an avatar and a badge, and a row wider than the panel widened the
+                // side panel's frame, pushing the central panel right and leaving an
+                // unpainted column between them.
+                let max_chars =
+                    (((ui.available_width() - 70.0) / 8.6).floor() as usize).clamp(6, 24);
+                let truncated = c.name.chars().count() > max_chars;
+                let name = if truncated {
+                    let short: String = c.name.chars().take(max_chars.saturating_sub(1)).collect();
+                    format!("{short}\u{2026}")
+                } else {
+                    c.name.clone()
+                };
+                let text = egui::RichText::new(name);
+                // Read conversations are muted; an unread is primary and bold (a
+                // real bold face, not just a brighter colour), so the eye lands on
+                // what is new without reading every badge. The open one is primary
+                // too, but not bold unless it also has something new.
+                let text = if c.unread {
+                    text.strong()
+                        .family(egui::FontFamily::Name("bold".into()))
+                        .color(pal().text_primary)
+                } else if selected {
+                    text.color(pal().text_primary)
+                } else {
+                    text.color(pal().text_secondary)
+                };
+                ui.add(egui::Label::new(text).selectable(false));
+                if truncated {
+                    truncated_name = Some(c.name.clone());
+                }
+                if favorited {
+                    ui.label(egui::RichText::new(STAR).small().color(pal().favorite))
+                        .on_hover_text(t!("gui.in_favorites_hover").to_string());
+                }
+                // The badge sits right after the name: aligning it to the right
+                // with `right_to_left` made the row claim all the available width,
+                // and the sidebar grew on every frame.
+                // The status emoji is often worth more than the name: it says they are
+                // in a meeting, on holiday, travelling.
+                if let Some(name) = c
                     .user
                     .as_deref()
                     .and_then(|u| self.snap.user_status.get(u))
-                    .map(|st| st.text.clone())
-                    .unwrap_or_default();
-                let r = ui.scope(|ui| self.emoji(ui, &name)).response;
-                if !text.is_empty() {
-                    r.on_hover_text(text);
+                    .map(|st| st.emoji.trim_matches(':').to_string())
+                    .filter(|n| !n.is_empty())
+                {
+                    let text = c
+                        .user
+                        .as_deref()
+                        .and_then(|u| self.snap.user_status.get(u))
+                        .map(|st| st.text.clone())
+                        .unwrap_or_default();
+                    let r = ui.scope(|ui| self.emoji(ui, &name)).response;
+                    if !text.is_empty() {
+                        r.on_hover_text(text);
+                    }
                 }
-            }
-            // A call running in here: it is the only way to notice without
-            // the official client open alongside.
-            if let Some(h) = self.snap.huddles.get(&c.id) {
-                let quante = if h.people() == 1 {
-                    t!("gui.people_one").to_string()
-                } else {
-                    t!("gui.people_many", n = h.people()).to_string()
-                };
-                let testo = if h.ringing {
-                    t!("gui.being_called").to_string()
-                } else {
-                    t!("gui.huddle_ongoing", people = quante).to_string()
-                };
-                draw_huddle(ui, h.ringing).on_hover_text(testo);
-            }
-            if c.mentions > 0 {
-                pill(
-                    ui,
-                    &c.mentions.to_string(),
-                    pal().on_danger,
-                    pal().danger_fill,
-                );
-            }
-        });
+                // A call running in here: it is the only way to notice without
+                // the official client open alongside.
+                if let Some(h) = self.snap.huddles.get(&c.id) {
+                    let quante = if h.people() == 1 {
+                        t!("gui.people_one").to_string()
+                    } else {
+                        t!("gui.people_many", n = h.people()).to_string()
+                    };
+                    let testo = if h.ringing {
+                        t!("gui.being_called").to_string()
+                    } else {
+                        t!("gui.huddle_ongoing", people = quante).to_string()
+                    };
+                    draw_huddle(ui, h.ringing).on_hover_text(testo);
+                }
+                if c.mentions > 0 {
+                    pill(
+                        ui,
+                        &c.mentions.to_string(),
+                        pal().on_danger,
+                        pal().danger_fill,
+                    );
+                }
+            },
+        );
+        // The name is cut to keep the row inside the panel, so the full one is
+        // on hover; only when it was cut, a redundant tooltip is noise.
+        let row = match truncated_name {
+            Some(full) => row.on_hover_text(full),
+            None => row,
+        };
+        if row.clicked() {
+            self.close_views();
+            self.app.select_channel(i);
+        }
         let id = c.id.clone();
-        row.response.context_menu(|ui| {
+        row.context_menu(|ui| {
             let label = if favorited {
                 t!("gui.remove_favorite").to_string()
             } else {
@@ -7859,6 +7907,44 @@ impl Gui {
                 ui.close_menu();
             }
         });
+    }
+
+    /// A person's picture in a sidebar row, with their presence as a dot on
+    /// its corner; their initials until the picture is in.
+    fn sidebar_avatar(&mut self, ui: &mut egui::Ui, user: &str) {
+        const SIZE: f32 = 18.0;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(SIZE, SIZE), egui::Sense::hover());
+        let url = self.snap.avatars.get(user).cloned().unwrap_or_default();
+        match self.texture(ui.ctx(), &url) {
+            Some(tex) => {
+                egui::Image::new(&tex).rounding(4.0).paint_at(ui, rect);
+            }
+            None => {
+                let who = self.snap.user_names.get(user).cloned().unwrap_or_default();
+                paint_initials(ui.painter(), rect, user, &who, 4.0);
+            }
+        }
+        let dot = rect.right_bottom() - egui::vec2(1.0, 1.0);
+        let ring = pal().bg_panel;
+        match presence_of(&self.snap, user) {
+            Presence::Active => {
+                ui.painter().circle_filled(dot, 4.5, ring);
+                ui.painter().circle_filled(dot, 3.0, pal().presence_active);
+            }
+            Presence::Away => {
+                ui.painter().circle_filled(dot, 4.5, ring);
+                ui.painter().circle_stroke(
+                    dot,
+                    2.5,
+                    egui::Stroke::new(1.3_f32, pal().presence_away),
+                );
+            }
+            Presence::Quiet => {
+                ui.painter().circle_filled(dot, 4.5, ring);
+                ui.painter().circle_filled(dot, 3.0, pal().presence_quiet);
+            }
+            Presence::Unknown => {}
+        }
     }
 
     /// The bar above a conversation: what it is (`#name`, or the person with
