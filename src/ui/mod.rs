@@ -351,6 +351,8 @@ pub async fn run(app: &mut App) -> Result<()> {
                                         let mut s = state_clone.write().await;
                                         s.messages.insert(0, MessageEntry {
                                             subtype: String::new(),
+                                            reply_users: Vec::new(),
+                                            latest_reply: String::new(),
                                             user: "me".into(),
                                             text: text.clone(),
                                             ts: resp.ts,
@@ -412,6 +414,8 @@ pub async fn run(app: &mut App) -> Result<()> {
                                         let mut s = state_clone.write().await;
                                         s.thread_messages.push(MessageEntry {
                                             subtype: String::new(),
+                                            reply_users: Vec::new(),
+                                            latest_reply: String::new(),
                                             user: "me".into(),
                                             text: text.clone(),
                                             ts: resp.ts,
