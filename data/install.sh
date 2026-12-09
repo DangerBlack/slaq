@@ -44,16 +44,18 @@ refresh
 
 echo "Installed $("$bin" --version) into $HOME/.local."
 
+login="slaq login"
 case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *)
+        login="~/.local/bin/slaq login"
         echo
-        echo "~/.local/bin is not on your PATH yet, so the menu entry and the 'slaq'"
-        echo "command will not find the program. On most distributions logging out and"
-        echo "back in fixes it (~/.profile adds the folder once it exists)."
+        echo "~/.local/bin is not on your PATH yet: the menu entry works (it names the"
+        echo "program by its full path), but typing 'slaq' in a terminal does not until"
+        echo "you log out and back in (~/.profile adds the folder once it exists)."
         ;;
 esac
 
 echo
 echo "Next: log in once from a terminal, then start slaq from the menu."
-echo "    slaq login"
+echo "    $login"

@@ -1354,6 +1354,17 @@ fn draw_presence(ui: &mut egui::Ui, p: Presence) {
     }
 }
 
+/// In a wrapping row, moves to the next line when an item `width` wide does
+/// not fit in what is left of this one. For items egui cannot measure before
+/// laying them out, such as a `Frame`, which it would let overflow instead.
+fn wrap_before(ui: &mut egui::Ui, width: f32) {
+    let left = ui.available_size_before_wrap().x;
+    let at_start = ui.cursor().min.x <= ui.max_rect().left() + 0.5;
+    if width > left && !at_start {
+        ui.end_row();
+    }
+}
+
 /// The mark of a group conversation in the sidebar: how many people are in
 /// it, on a small tile the size of a person's picture.
 fn group_badge(ui: &mut egui::Ui, people: usize) {
@@ -1827,6 +1838,8 @@ impl Snapshot {
 fn clone_message(m: &MessageEntry) -> MessageEntry {
     MessageEntry {
         subtype: m.subtype.clone(),
+        reply_users: m.reply_users.clone(),
+        latest_reply: m.latest_reply.clone(),
         user: m.user.clone(),
         text: m.text.clone(),
         ts: m.ts.clone(),
@@ -4247,19 +4260,8 @@ impl Gui {
                         self.reactions(ui, m);
                         self.action_buttons(ui, m);
                         let replies = m.reply_count.unwrap_or(0);
-                        if replies > 0 {
-                            let label = if replies == 1 {
-                                t!("gui.reply_one").to_string()
-                            } else {
-                                t!("gui.replies", n = replies).to_string()
-                            };
-                            if ui
-                                .link(label)
-                                .on_hover_text(t!("gui.open_thread_hover").to_string())
-                                .clicked()
-                            {
-                                self.open_thread(m);
-                            }
+                        if replies > 0 && self.replies_row(ui, m, replies) {
+                            self.open_thread(m);
                         }
                     });
                 });
@@ -4354,6 +4356,23 @@ impl Gui {
                 } else {
                     (pal().reaction_bg, egui::Stroke::NONE)
                 };
+                // A frame is laid out in whatever is left of the row, so
+                // `horizontal_wrapped` never moves it to the next one: a
+                // post with a dozen reactions ran past the edge and pushed
+                // the thread panel to its widest. The pill's width is known
+                // beforehand (emoji, gap, count, margins), so the row is
+                // broken by hand.
+                let count = r.count.to_string();
+                let count_w = ui.fonts(|f| {
+                    f.layout_no_wrap(
+                        count.clone(),
+                        egui::TextStyle::Small.resolve(ui.style()),
+                        pal().text_primary,
+                    )
+                    .size()
+                    .x
+                });
+                wrap_before(ui, 18.0 + 3.0 + count_w + 2.0 * 6.0 + 2.0);
                 let resp = egui::Frame::none()
                     .fill(fill)
                     .stroke(stroke)
@@ -4363,7 +4382,7 @@ impl Gui {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             self.emoji(ui, &r.name);
-                            ui.small(format!("{}", r.count));
+                            ui.small(count);
                         });
                     })
                     .response
@@ -4374,6 +4393,34 @@ impl Gui {
                     self.app
                         .toggle_reaction(channel.clone(), m.ts.clone(), r.name.clone(), r.mine);
                 }
+            }
+            // One more, next to the others: a pill of the same shape with the
+            // add-reaction face, so joining in does not mean finding the
+            // hover toolbar at the far edge of the row.
+            let tex = self.icon_texture(ui.ctx(), "smile-plus");
+            wrap_before(ui, 14.0 + 2.0 * 7.0);
+            let add = egui::Frame::none()
+                .fill(pal().reaction_bg)
+                .rounding(10.0)
+                .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Image::new(&tex)
+                            .fit_to_exact_size(egui::vec2(14.0, 14.0))
+                            .tint(pal().text_muted),
+                    );
+                })
+                .response
+                .interact(egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t!("gui.add_reaction_hover").to_string());
+            if add.clicked() {
+                self.emoji_popup = Some(EmojiPopup {
+                    toolbar_id: egui::Id::new(("reaction-pill", &m.ts)),
+                    channel: channel.clone(),
+                    ts: m.ts.clone(),
+                    anchor: add.rect,
+                });
             }
         });
     }
@@ -7982,18 +8029,7 @@ impl Gui {
     /// A person's picture in a sidebar row, with their presence as a dot on
     /// its corner; their initials until the picture is in.
     fn sidebar_avatar(&mut self, ui: &mut egui::Ui, user: &str) {
-        const SIZE: f32 = 18.0;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(SIZE, SIZE), egui::Sense::hover());
-        let url = self.snap.avatars.get(user).cloned().unwrap_or_default();
-        match self.texture(ui.ctx(), &url) {
-            Some(tex) => {
-                egui::Image::new(&tex).rounding(4.0).paint_at(ui, rect);
-            }
-            None => {
-                let who = self.snap.user_names.get(user).cloned().unwrap_or_default();
-                paint_initials(ui.painter(), rect, user, &who, 4.0);
-            }
-        }
+        let rect = self.face(ui, user, 18.0);
         let dot = rect.right_bottom() - egui::vec2(1.0, 1.0);
         let ring = pal().bg_panel;
         match presence_of(&self.snap, user) {
@@ -8015,6 +8051,72 @@ impl Gui {
             }
             Presence::Unknown => {}
         }
+    }
+
+    /// The line under a thread's parent: the faces of who replied, "3
+    /// replies" in bold, when it last moved. The whole line opens the thread,
+    /// and it lights up under the pointer like a button. True when clicked.
+    fn replies_row(&mut self, ui: &mut egui::Ui, m: &MessageEntry, replies: i64) -> bool {
+        let label = if replies == 1 {
+            t!("gui.reply_one").to_string()
+        } else {
+            t!("gui.replies", n = replies).to_string()
+        };
+        let when = crate::app::format_ts_short(&m.latest_reply);
+        ui.add_space(2.0);
+        let row = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_space(4.0);
+            for u in m.reply_users.iter().take(4) {
+                self.face(ui, u, 20.0);
+            }
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(label)
+                        .color(ui.visuals().hyperlink_color)
+                        .family(egui::FontFamily::Name("bold".into())),
+                )
+                .selectable(false),
+            );
+            if !when.is_empty() {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(t!("gui.last_reply", when = when).to_string())
+                            .small()
+                            .color(pal().text_muted),
+                    )
+                    .selectable(false),
+                );
+            }
+            ui.add_space(6.0);
+        });
+        let rect = row.response.rect.expand2(egui::vec2(0.0, 2.0));
+        let r = ui
+            .interact(rect, ui.id().with(("replies", &m.ts)), egui::Sense::click())
+            .on_hover_text(t!("gui.open_thread_hover").to_string())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if r.hovered() {
+            ui.painter()
+                .rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, pal().border_subtle));
+        }
+        r.clicked()
+    }
+
+    /// A person's picture at `size`, rounded; their initials until it loads.
+    fn face(&mut self, ui: &mut egui::Ui, user: &str, size: f32) -> egui::Rect {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+        let url = self.snap.avatars.get(user).cloned().unwrap_or_default();
+        match self.texture(ui.ctx(), &url) {
+            Some(tex) => {
+                egui::Image::new(&tex).rounding(4.0).paint_at(ui, rect);
+            }
+            None => {
+                let who = self.snap.user_names.get(user).cloned().unwrap_or_default();
+                paint_initials(ui.painter(), rect, user, &who, 4.0);
+            }
+        }
+        rect
     }
 
     /// The bar above a conversation: what it is (`#name`, or the person with
@@ -10593,6 +10695,8 @@ mod label_tests {
     fn message(ts: &str, text: &str) -> MessageEntry {
         MessageEntry {
             subtype: String::new(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
             user: "U1".into(),
             text: text.into(),
             ts: ts.into(),
@@ -11223,6 +11327,8 @@ mod snapshot_tests {
             bot_id: None,
             app_id: None,
             subtype: subtype.into(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
         };
         with_state(&gui, |s| {
             s.thread_parent_ts = None;
@@ -11276,6 +11382,8 @@ mod snapshot_tests {
         let (_rt, gui) = demo_gui();
         let entry = |ts: &str, text: &str| MessageEntry {
             subtype: String::new(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
             user: "U_MARCO".into(),
             text: text.into(),
             ts: ts.into(),
@@ -12030,6 +12138,8 @@ mod snapshot_tests {
             s.thread_messages.clear();
             s.messages = vec![MessageEntry {
                 subtype: String::new(),
+                reply_users: Vec::new(),
+                latest_reply: String::new(),
                 user: "U_MARCO".into(),
                 text: format!("```\n{CODE}\n```"),
                 ts: "1700000000.000100".into(),
@@ -12096,6 +12206,8 @@ mod snapshot_tests {
             s.thread_messages.clear();
             s.messages = vec![MessageEntry {
                 subtype: String::new(),
+                reply_users: Vec::new(),
+                latest_reply: String::new(),
                 user: "U_MARCO".into(),
                 text: "```\nmkdir -p ~/.config/bore\nchmod 600 ~/.config/bore/secret\n```\n\
                        Method\n```\nbt 8080 20280\n```\nUsage"
@@ -12231,6 +12343,67 @@ mod snapshot_tests {
             "the scrollbar is at x={bar_x} while the panel ends at x={sidebar_right}: \
              it is drawn beside the text instead of at the panel's edge"
         );
+    }
+
+    /// A post with many reactions wraps them inside the thread panel. They
+    /// are frames, which egui does not wrap by itself: on one line they ran
+    /// past the edge and the panel grew to its widest, squeezing the
+    /// conversation into a sliver.
+    #[test]
+    fn many_reactions_do_not_widen_the_thread_panel() {
+        let heading_x = |many: bool| {
+            let (_rt, gui) = demo_gui();
+            if many {
+                with_state(&gui, |s| {
+                    for m in s.thread_messages.iter_mut() {
+                        m.reactions = (0..14)
+                            .map(|i| crate::app::Reaction {
+                                mine: i % 3 == 0,
+                                name: "tada".into(),
+                                count: 10 + i,
+                                users: Vec::new(),
+                            })
+                            .collect();
+                    }
+                });
+            }
+            let mut h = driven_gui(gui);
+            for _ in 0..20 {
+                h.run();
+            }
+            use egui_kittest::kittest::Queryable;
+            let x = h.get_by_label("Thread").raw_bounds().expect("bounds").x0;
+            if many {
+                snapshot(&h, "thread_many_reactions");
+            }
+            x
+        };
+        let plain = heading_x(false);
+        let many = heading_x(true);
+        assert_eq!(
+            many, plain,
+            "the thread panel starts at x={many} with many reactions, x={plain} without"
+        );
+    }
+
+    /// Under a thread's parent: the faces of who replied, the count in bold,
+    /// when it last moved.
+    #[test]
+    fn replies_row() {
+        let (_rt, gui) = demo_gui();
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        scroll_messages_up(&mut h, 330.0);
+        // The pointer off the list, so no message shows its hover toolbar.
+        h.input_mut()
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(5.0, 810.0)));
+        h.run();
+        snapshot(&h, "replies_row");
     }
 
     /// A link inside a message must be selectable like the text around it.
@@ -13573,6 +13746,8 @@ mod snapshot_tests {
     fn msg(ts: &str, text: &str) -> MessageEntry {
         MessageEntry {
             subtype: String::new(),
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
             user: "U_ANA".into(),
             text: text.into(),
             ts: ts.into(),
