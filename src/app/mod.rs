@@ -1223,6 +1223,9 @@ pub struct Attachment {
 }
 
 pub struct MessageEntry {
+    /// Slack's `subtype` (`channel_join`, `huddle_thread`, …), empty for an
+    /// ordinary message: system notices are drawn as one quiet line.
+    pub subtype: String,
     pub user: String,
     pub text: String,
     pub ts: String,
@@ -2090,6 +2093,11 @@ pub fn parse_message_as(v: &serde_json::Value, me: &str) -> Option<MessageEntry>
         .unwrap_or_default();
 
     Some(MessageEntry {
+        subtype: v
+            .get("subtype")
+            .and_then(|s| s.as_str())
+            .unwrap_or_default()
+            .to_string(),
         author_icon,
         attachments,
         files,

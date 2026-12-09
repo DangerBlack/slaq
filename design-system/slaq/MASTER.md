@@ -67,6 +67,11 @@ line of a body, a button's label) take their text's height, not the 26px
 `interact_size` meant for controls: the body sits right under the name, and a
 line break reads as a line break, not as a new paragraph.
 
+Space goes **above** a new author (8px), never under every message: messages
+grouped under one header sit together. System notices (joins, huddles, topic
+changes, pins) are one muted body-size line with a 14px Lucide icon where the
+avatar goes, and they never group.
+
 ## Component decisions
 
 - **Modals.** The app's own dialogs — forward, new channel, people pick, remove

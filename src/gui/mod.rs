@@ -758,8 +758,30 @@ fn ts_secs(ts: &str) -> Option<i64> {
 /// Whether `cur` continues the message above it: same author, same day, within
 /// [`GROUP_WINDOW_SECS`]. A run like that drops the repeated avatar and name, so
 /// one person's paragraphs read as a block instead of a column of headers.
+/// The icon (a bundled Lucide name) of a system notice (someone joined, a huddle started, the topic
+/// changed…), or `None` for a message someone wrote. Notices are drawn as one
+/// quiet line: with an avatar and a header each, a channel's joins and huddles
+/// took as much room as the conversation.
+fn system_icon(subtype: &str) -> Option<&'static str> {
+    Some(match subtype {
+        "huddle_thread" => "headphones",
+        "channel_join" | "group_join" | "joiner_notification_for_inviter" => "user-plus",
+        "channel_leave" | "group_leave" => "log-out",
+        "channel_topic" | "channel_purpose" | "channel_name" | "group_topic" | "group_purpose"
+        | "group_name" => "pencil",
+        "channel_archive" | "channel_unarchive" | "group_archive" | "group_unarchive" => "archive",
+        "pinned_item" | "unpinned_item" => "pin",
+        "bot_add" | "bot_remove" => "bot",
+        _ => return None,
+    })
+}
+
 fn is_continuation(prev: Option<&MessageEntry>, cur: &MessageEntry) -> bool {
     let Some(prev) = prev else { return false };
+    // A notice neither groups nor is grouped with: it has no header to share.
+    if system_icon(&prev.subtype).is_some() || system_icon(&cur.subtype).is_some() {
+        return false;
+    }
     if cur.user.is_empty() || prev.user != cur.user {
         return false;
     }
@@ -1788,6 +1810,7 @@ impl Snapshot {
 
 fn clone_message(m: &MessageEntry) -> MessageEntry {
     MessageEntry {
+        subtype: m.subtype.clone(),
         user: m.user.clone(),
         text: m.text.clone(),
         ts: m.ts.clone(),
@@ -4053,6 +4076,53 @@ impl Gui {
         }
     }
 
+    /// A system notice on one line: the icon where the avatar goes, the text
+    /// small and muted, then the time. Mentions in it stay clickable.
+    fn system_row(&mut self, ui: &mut egui::Ui, m: &MessageEntry, icon: &'static str) {
+        let text = if m.text.is_empty() && m.subtype == "huddle_thread" {
+            t!("gui.huddle_notice").to_string()
+        } else {
+            m.text.clone()
+        };
+        ui.add_space(4.0);
+        let row_width = ui.available_width();
+        let text_width = (row_width - AVATAR_SIZE - ui.spacing().item_spacing.x - 12.0).max(120.0);
+        let interact = ui.spacing().interact_size;
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.allocate_ui_with_layout(
+            egui::vec2(row_width, 0.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().interact_size = interact;
+                // The icon is painted once the text is laid out, centred on
+                // its first line: the text decides the row's height.
+                let (slot, _) =
+                    ui.allocate_exact_size(egui::vec2(AVATAR_SIZE, 0.0), egui::Sense::hover());
+                let text = ui
+                    .allocate_ui(egui::vec2(text_width, 0.0), |ui| {
+                        ui.visuals_mut().override_text_color = Some(pal().text_muted);
+                        let mut spans = mrkdwn::parse_spans(&text);
+                        spans.push(Span::Text(format!("  {}", crate::app::format_ts(&m.ts))));
+                        self.spans(ui, &spans);
+                    })
+                    .response;
+                let line = ui.text_style_height(&egui::TextStyle::Body);
+                let tex = self.icon_texture(ui.ctx(), icon);
+                ui.painter().image(
+                    tex.id(),
+                    egui::Rect::from_center_size(
+                        egui::pos2(slot.center().x, text.rect.top() + line / 2.0),
+                        egui::vec2(14.0, 14.0),
+                    ),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    pal().text_muted,
+                );
+                text.on_hover_text(crate::app::format_ts_full(&m.ts));
+            },
+        );
+        ui.spacing_mut().interact_size = interact;
+    }
+
     /// Draws a message: avatar, header, formatted body, reactions.
     fn message(
         &mut self,
@@ -4062,6 +4132,15 @@ impl Gui {
         continuation: bool,
         panel: egui::Rect,
     ) {
+        if let Some(icon) = system_icon(&m.subtype) {
+            self.system_row(ui, m, icon);
+            return;
+        }
+        // The air goes above a new author, not under every message: grouped
+        // messages sit together, as lines of one thought.
+        if !continuation {
+            ui.add_space(8.0);
+        }
         let who = self
             .snap
             .user_names
@@ -4250,7 +4329,6 @@ impl Gui {
                 }
             }
         }
-        ui.add_space(8.0);
     }
 
     /// The reaction pills, clickable. An empty row draws nothing: the action
@@ -7052,6 +7130,12 @@ impl Gui {
             "pin" => include_bytes!("data/icons/pin.png"),
             "clock" => include_bytes!("data/icons/clock.png"),
             "copy" => include_bytes!("data/icons/copy.png"),
+            "headphones" => include_bytes!("data/icons/headphones.png"),
+            "user-plus" => include_bytes!("data/icons/user-plus.png"),
+            "log-out" => include_bytes!("data/icons/log-out.png"),
+            "pencil" => include_bytes!("data/icons/pencil.png"),
+            "archive" => include_bytes!("data/icons/archive.png"),
+            "bot" => include_bytes!("data/icons/bot.png"),
             _ => &[],
         };
         let image = image::load_from_memory(bytes)
@@ -10290,6 +10374,7 @@ mod label_tests {
 
     fn message(ts: &str, text: &str) -> MessageEntry {
         MessageEntry {
+            subtype: String::new(),
             user: "U1".into(),
             text: text.into(),
             ts: ts.into(),
@@ -10303,6 +10388,15 @@ mod label_tests {
             bot_id: None,
             app_id: None,
         }
+    }
+
+    #[test]
+    fn a_system_notice_never_groups() {
+        let mut join = message("1700000000.000100", "joined");
+        join.subtype = "channel_join".into();
+        let next = message("1700000010.000100", "ciao");
+        assert!(!is_continuation(Some(&join), &next));
+        assert!(!is_continuation(Some(&next), &join));
     }
 
     #[test]
@@ -10891,12 +10985,58 @@ mod snapshot_tests {
         snapshot(&h, "main_conversation");
     }
 
+    /// System notices (a join, a huddle) are one muted line each, with an icon
+    /// where the avatar goes; the message after them keeps its header.
+    #[test]
+    fn system_notices_are_one_line() {
+        let (_rt, mut gui) = demo_gui();
+        let entry = |user: &str, ts: &str, subtype: &str, text: &str| MessageEntry {
+            user: user.into(),
+            text: text.into(),
+            ts: ts.into(),
+            reactions: Vec::new(),
+            thread_ts: None,
+            reply_count: None,
+            author_icon: String::new(),
+            attachments: Vec::new(),
+            files: Vec::new(),
+            actions: Vec::new(),
+            bot_id: None,
+            app_id: None,
+            subtype: subtype.into(),
+        };
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+            s.messages = vec![
+                entry(
+                    "U_ANA",
+                    "1700000000.000100",
+                    "channel_join",
+                    "<@U_ANA> has joined the channel",
+                ),
+                entry("USLACKBOT", "1700000060.000100", "huddle_thread", ""),
+                entry(
+                    "U_ANA",
+                    "1700000090.000100",
+                    "",
+                    "Eccomi, parto io con la demo",
+                ),
+                entry("U_ANA", "1700000100.000100", "", "e poi passo a Marco"),
+            ];
+        });
+        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        h.run();
+        snapshot(&h, "system_notices");
+    }
+
     /// A grouped message (same author, just after) has no avatar, but its text
     /// starts where the text of the message above does, not 6px to the left.
     #[test]
     fn a_grouped_message_lines_up_with_the_one_above() {
         let (_rt, gui) = demo_gui();
         let entry = |ts: &str, text: &str| MessageEntry {
+            subtype: String::new(),
             user: "U_MARCO".into(),
             text: text.into(),
             ts: ts.into(),
@@ -11632,6 +11772,7 @@ mod snapshot_tests {
             s.thread_parent_ts = None;
             s.thread_messages.clear();
             s.messages = vec![MessageEntry {
+                subtype: String::new(),
                 user: "U_MARCO".into(),
                 text: format!("```\n{CODE}\n```"),
                 ts: "1700000000.000100".into(),
@@ -11697,6 +11838,7 @@ mod snapshot_tests {
             s.thread_parent_ts = None;
             s.thread_messages.clear();
             s.messages = vec![MessageEntry {
+                subtype: String::new(),
                 user: "U_MARCO".into(),
                 text: "```\nmkdir -p ~/.config/bore\nchmod 600 ~/.config/bore/secret\n```\n\
                        Method\n```\nbt 8080 20280\n```\nUsage"
@@ -13171,6 +13313,7 @@ mod snapshot_tests {
     /// A message authored by someone else, for seeding state.
     fn msg(ts: &str, text: &str) -> MessageEntry {
         MessageEntry {
+            subtype: String::new(),
             user: "U_ANA".into(),
             text: text.into(),
             ts: ts.into(),

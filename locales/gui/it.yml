@@ -36,6 +36,7 @@ gui:
   typing_one: "%{who} sta scrivendo…"
   typing_many: "%{who} stanno scrivendo…"
   search_messages_hint: 'Cerca nei messaggi…'
+  huddle_notice: 'È iniziata una huddle'
   search_messages_tip: 'Metti le parole tra "virgolette" per la frase esatta'
   search_hint: "Cerca…"
   edit: "Modifica"
