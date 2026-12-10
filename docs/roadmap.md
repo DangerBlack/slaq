@@ -9,6 +9,25 @@ The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
 
+## Update — 2026-12-10 — 0.13.2
+
+- **0.13.0: incoming calls ring** (#62). An incoming call showed a bar and
+  a desktop notification, and was easy to miss. slaq now plays a soft
+  two-note ringtone, synthesised (no sound file), until the call is
+  answered, ignored or withdrawn, for at most a minute. Settings → "Ring
+  when someone calls me", on by default.
+- **0.13.1: a way back into a huddle you were a guest in** (#61). Invited
+  into a huddle in a conversation that is not yours (a DM between two other
+  people), a dropped call left no way back. A bar now offers to rejoin while
+  the huddle runs. Error toasts are also logged, and every hang-up logs
+  what asked for it, to pin down the early hang-up in the same report.
+- **0.13.2: a huddle's thread is back** (#65). "A huddle started" is the
+  huddle's thread; since 0.12.0 its compact row hid the replies and
+  reactions. They are shown again, with "Reply in thread" when nobody has
+  replied yet.
+- **0.12.0 follow-up**: many reactions wrap inside the thread panel instead
+  of widening it.
+
 ## Update — 2026-12-09 — 0.12.0
 
 - **0.12.0: a design pass over the conversation view.** Nothing new to
