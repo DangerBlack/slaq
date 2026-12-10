@@ -1669,6 +1669,7 @@ struct Snapshot {
     desktop_notifications: bool,
     update_available: Option<(String, String)>,
     update_check: bool,
+    ringtone: bool,
 }
 
 /// A huddle as the window needs it.
@@ -1820,6 +1821,7 @@ impl Snapshot {
         self.desktop_notifications = s.desktop_notifications;
         self.update_available = s.update_available.clone();
         self.update_check = s.update_check;
+        self.ringtone = s.ringtone;
         self.decorations = s.decorations.clone();
         #[cfg(feature = "mods")]
         {
@@ -9861,6 +9863,13 @@ impl Gui {
                 {
                     self.app.set_notifications(on);
                 }
+                let mut ring = self.snap.ringtone;
+                if ui
+                    .checkbox(&mut ring, t!("gui.ringtone_toggle").to_string())
+                    .changed()
+                {
+                    self.app.set_ringtone(ring);
+                }
 
                 ui.separator();
                 ui.label(egui::RichText::new(t!("gui.updates").to_string()).strong());
@@ -10486,6 +10495,7 @@ pub fn run(app: App) -> Result<()> {
         app.spawn_usergroups();
         app.spawn_ws_pump();
         app.spawn_update_check();
+        app.spawn_ringer();
     }
 
     let cookie = app.creds().xoxd.clone();
