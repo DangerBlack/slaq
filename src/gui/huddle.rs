@@ -195,6 +195,7 @@ impl Gui {
             .find(|(_, h)| h.ringing)
             .map(|(id, h)| (id.clone(), h.caller.clone()))
         else {
+            self.rejoin_bar(ctx);
             return;
         };
         let chi = caller
@@ -210,6 +211,47 @@ impl Gui {
                     self.app.start_call_in(Some(channel.clone()));
                 }
                 if ui.button(t!("gui.ignore").to_string()).clicked() {
+                    self.app.dismiss_ring(channel.clone());
+                }
+            });
+            ui.add_space(4.0);
+        });
+    }
+
+    /// The way back into a huddle we were invited to as a guest (#61).
+    ///
+    /// Its conversation is not ours (a DM between two other people), so no
+    /// sidebar row leads to it: once the ring was answered, a dropped call
+    /// left no way back and the others had to call again. The bar stays
+    /// while the huddle runs and we are not in it, until we dismiss it.
+    fn rejoin_bar(&mut self, ctx: &egui::Context) {
+        if self.snap.call.is_some() {
+            return;
+        }
+        let Some((channel, caller)) = self
+            .snap
+            .huddles
+            .iter()
+            .find(|(_, h)| h.guest && !h.ringing)
+            .map(|(id, h)| (id.clone(), h.caller.clone()))
+        else {
+            return;
+        };
+        let who = caller
+            .and_then(|u| self.snap.user_names.get(&u).cloned())
+            .unwrap_or_else(|| t!("gui.someone").to_string());
+        egui::TopBottomPanel::top("rejoin").show(ctx, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                draw_huddle(ui, false);
+                ui.label(t!("gui.guest_huddle", who = who).to_string());
+                if ui.button(t!("gui.rejoin").to_string()).clicked() {
+                    self.app.start_call_in(Some(channel.clone()));
+                }
+                if close_button(ui)
+                    .on_hover_text(t!("gui.rejoin_dismiss_hover").to_string())
+                    .clicked()
+                {
                     self.app.dismiss_ring(channel.clone());
                 }
             });
@@ -252,7 +294,7 @@ impl Gui {
                 self.app.toggle_call_mute();
             }
             if ui.button(t!("gui.hang_up").to_string()).clicked() {
-                self.app.hang_up();
+                self.app.hang_up("call bar button");
             }
         });
         ui.separator();
@@ -361,7 +403,7 @@ impl Gui {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(8.0);
                         if ui.button(t!("gui.log_out").to_string()).clicked() {
-                            self.app.hang_up();
+                            self.app.hang_up("huddle window leave button");
                         }
                     });
                 });
@@ -455,7 +497,7 @@ impl Gui {
             // nobody in it would be a lie, and a call still running with no
             // window would be worse.
             if ctx.input(|i| i.viewport().close_requested()) {
-                self.app.hang_up();
+                self.app.hang_up("huddle window closed");
             }
         });
     }
