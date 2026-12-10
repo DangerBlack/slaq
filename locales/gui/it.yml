@@ -20,6 +20,7 @@ gui:
   update_available: "È disponibile slaq %{version}"
   update_download: "Scarica"
   update_dismiss: "Nascondi"
+  ringtone_toggle: "Suoneria quando qualcuno mi chiama"
   update_check_toggle: "Controlla le nuove versioni (una volta al giorno, GitHub)"
   invite_to_huddle: "Invita nella huddle"
   add_people: "Aggiungi persone"

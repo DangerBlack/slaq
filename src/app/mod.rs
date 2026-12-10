@@ -633,6 +633,9 @@ pub struct ModDialog {
     pub actions: Arc<Vec<(String, String)>>,
 }
 
+/// How long an unanswered call may ring before the ringtone gives up.
+const RING_MAX: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[derive(Default)]
 pub struct AppState {
     /// Bumped by every [`wake`]: the GUI rebuilds its snapshot only when it
@@ -752,6 +755,8 @@ pub struct AppState {
     pub update_available: Option<(String, String)>,
     /// Whether slaq looks for new releases (Settings; on by default).
     pub update_check: bool,
+    /// Whether an incoming call plays a ringtone (Settings, on by default).
+    pub ringtone: bool,
     /// A backward load is in progress: without this, scrolling to the top
     /// would start one on every frame.
     pub loading_older: bool,
@@ -4467,6 +4472,7 @@ impl App {
         state.desktop_notifications = crate::notify::enabled();
         state.update_check =
             store.get_meta("update_check").ok().flatten().as_deref() != Some("off");
+        state.ringtone = store.get_meta("ringtone").ok().flatten().as_deref() != Some("off");
         state.user_names = Arc::new(store.user_names().unwrap_or_default());
         state.usernames = Arc::new(store.username_names().unwrap_or_default());
         state.team_id = if creds.team_id.is_empty() {
@@ -4709,6 +4715,53 @@ impl App {
                 });
             }
             wake(s);
+        });
+    }
+
+    /// Plays the ringtone while a call is ringing and we are in no call (#62).
+    ///
+    /// It watches the state rather than the events: a ring stops for many
+    /// reasons (answered, ignored, the caller gave up, answered on another
+    /// device), and every one of them already clears `ringing`.
+    pub fn spawn_ringer(&self) {
+        let state = self.state.clone();
+        tokio::spawn(async move {
+            let mut ringer: Option<crate::calls::ring::Ringer> = None;
+            let mut since = std::time::Instant::now();
+            loop {
+                let ring = {
+                    let s = state.read().await;
+                    s.ringtone && s.call.is_none() && s.huddles.values().any(|h| h.ringing)
+                };
+                match (ring, ringer.is_some()) {
+                    (true, false) => {
+                        ringer = Some(crate::calls::ring::Ringer::start());
+                        since = std::time::Instant::now();
+                    }
+                    // A ring nobody clears, if Slack never sends the cancel:
+                    // the official client gives up after about a minute.
+                    (true, true) if since.elapsed() > RING_MAX => ringer = None,
+                    (false, true) => ringer = None,
+                    _ => {}
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+        });
+    }
+
+    /// Turns the incoming-call ringtone on or off (Settings).
+    pub fn set_ringtone(&self, on: bool) {
+        update_state(&self.state, move |s| {
+            s.ringtone = on;
+            wake(s);
+        });
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            store
+                .lock()
+                .await
+                .set_meta("ringtone", if on { "on" } else { "off" })
+                .ok();
         });
     }
 
