@@ -8430,12 +8430,28 @@ impl Gui {
                 }
                 _ => {}
             }
+            // The name is cut too, keeping room for the icons: a group's
+            // name lists everyone in it.
             let title = name.strip_prefix('#').unwrap_or(&name).to_string();
-            ui.label(
-                egui::RichText::new(title)
-                    .size(17.0)
-                    .strong()
-                    .family(egui::FontFamily::Name("bold".into())),
+            let room = (ui.available_width() - 200.0).max(60.0);
+            let h = ui.spacing().interact_size.y;
+            ui.allocate_ui_with_layout(
+                egui::vec2(room, h),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_max_width(room);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&title)
+                                .size(17.0)
+                                .strong()
+                                .family(egui::FontFamily::Name("bold".into())),
+                        )
+                        .truncate()
+                        .selectable(false),
+                    )
+                    .on_hover_text(title.clone());
+                },
             );
             if let Some(st) = peer
                 .as_deref()
@@ -8552,8 +8568,26 @@ impl Gui {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading(t!("gui.thread").to_string());
+                    // The conversation's name is cut to the room left before
+                    // the close button: a long group name laid out whole
+                    // widened the panel to its widest.
                     if let Some(id) = self.snap.thread_channel.clone() {
-                        ui.label(egui::RichText::new(self.conversation_name(&id)).weak());
+                        let room = (ui.available_width() - 40.0).max(0.0);
+                        let name = self.conversation_name(&id);
+                        let h = ui.spacing().interact_size.y;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(room, h),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_max_width(room);
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(&name).weak())
+                                        .truncate()
+                                        .selectable(false),
+                                )
+                                .on_hover_text(name);
+                            },
+                        );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if close_button(ui)
@@ -13000,6 +13034,67 @@ mod snapshot_tests {
         assert_eq!(
             many, plain,
             "the thread panel starts at x={many} with many reactions, x={plain} without"
+        );
+    }
+
+    /// A group conversation's name lists everyone in it. Long, it is cut in
+    /// the thread panel's title and in the header, instead of widening the
+    /// panel or running under it.
+    #[test]
+    fn a_long_group_name_does_not_widen_the_thread_panel() {
+        let heading_x = |long: bool| {
+            let (_rt, gui) = demo_gui();
+            with_state(&gui, |s| {
+                if long {
+                    for c in std::sync::Arc::make_mut(&mut s.channels)
+                        .iter_mut()
+                        .filter(|c| c.id == "M_LEAD")
+                    {
+                        c.name = "Waldemar Zielinski, Daniele Baschieri, Lorenzo Cazzoli, \
+                                  Ana Rossi, Marco Bianchi"
+                            .into();
+                        c.user = None;
+                    }
+                }
+                s.thread_channel_id = Some("M_LEAD".to_string());
+                s.selected_channel = s
+                    .channels
+                    .iter()
+                    .position(|c| c.id == "M_LEAD")
+                    .expect("demo group");
+                s.messages_channel = Some("M_LEAD".to_string());
+            });
+            let mut h = driven_gui(gui);
+            for _ in 0..20 {
+                h.run();
+            }
+            use egui_kittest::kittest::Queryable;
+            let x = h.get_by_label("Thread").raw_bounds().expect("bounds").x0;
+            if long {
+                let right = h.ctx.screen_rect().right() as f64;
+                for b in h
+                    .get_all_by_label_contains("Waldemar")
+                    .filter_map(|n| n.raw_bounds())
+                {
+                    // In the header: before the thread panel. In the panel's
+                    // title: before the close button.
+                    let end = if b.x0 < x { x } else { right - 32.0 };
+                    assert!(
+                        b.x1 <= end,
+                        "a title runs from x={} to x={}, past x={end}",
+                        b.x0,
+                        b.x1
+                    );
+                }
+                snapshot(&h, "thread_long_group_name");
+            }
+            x
+        };
+        let plain = heading_x(false);
+        let long = heading_x(true);
+        assert_eq!(
+            long, plain,
+            "the thread panel starts at x={long} with a long group name, x={plain} without"
         );
     }
 
