@@ -17,20 +17,16 @@ The absolute URLs in the `<head>` (`canonical`, `og:url`, `og:image`) assume
 
 The 89% in the headline is (1000 − 113) / 1000 from the README figures; change both together.
 
-Colours come from `design-system/slaq/MASTER.md`. The demo in the page is HTML
-with made-up people, not the app: keep its names in step with the demo data
-used for `docs/screenshot.png`.
+Colours come from `design-system/slaq/MASTER.md`. The terminal preview uses
+the same made-up people as `docs/screenshot.png`.
 
 ## What is live in the page
 
 - **Memory grid.** One square per MiB, with the README's figures (official
   client ~1000 MiB, slaq 113 MiB). Change `MEM` in the script if new
   measurements replace them, and the hero text with it.
-- **Demo window.** Sidebar folders (each with its coloured line) under the
-  "To read" and "Frequent" copies, names in their avatar's colour, a "New"
-  line on opening an unread conversation, reactions, sending (with a canned
-  reply), a huddle on `F2` and the Light theme mod behind a consent dialog.
-  Keep `FOLDERS` in step with the folders of the README screenshot's showcase.
+- **Screenshot.** Not a live demo: `screenshot.webp`, the real window from
+  `docs/screenshot.png`. Redo it whenever that is regenerated.
 - **Mods sandbox.** Grants use the real capability names from
   `docs/mods/capabilities.md`. The LLM host is a placeholder
   (`llm.example.com`).

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>slaq — Slack with 89% less memory</title>
-<meta name="claude:search" content="Landing page for slaq, a native Rust desktop client for Slack. It has an animated memory grid comparing the clients, a clickable demo of the app window with channels, reactions, a huddle and a light theme mod, a sandbox diagram for mods, a terminal UI preview and download steps. Dark slate and indigo product site.">
+<meta name="claude:search" content="Landing page for slaq, a native Rust desktop client for Slack. It has an animated memory grid comparing the clients, a screenshot of the app window, a sandbox diagram for mods, a terminal UI preview and download steps. Dark slate and indigo product site.">
 <meta name="description" content="slaq is a native Slack client written in Rust: messages, threads, huddles and screen sharing with 89% less memory than the official app. Open source, MIT.">
 <link rel="canonical" href="https://slaq.512b.it/">
 <meta name="theme-color" content="#090C12">
@@ -145,158 +145,6 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
 .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s ease, transform .7s ease; }
 .reveal.in { opacity: 1; transform: none; }
 
-/* ---------------- live demo ---------------- */
-.app {
-  --a-panel: var(--panel); --a-base: var(--base); --a-input: var(--input); --a-elev: var(--elev);
-  --a-hover: var(--hover); --a-active: var(--active); --a-line: var(--line); --a-text: var(--text);
-  --a-text-2: var(--text-2); --a-muted: var(--muted); --a-accent: var(--accent); --a-link: var(--link);
-  --a-code: #161B24; --a-badge-bg: #E6EAF2; --a-badge-fg: #14161A;
-  position: relative; border: 1px solid var(--line-2); border-radius: 14px; overflow: hidden;
-  background: var(--a-base); color: var(--a-text); font-size: 14px; line-height: 1.5;
-  box-shadow: 0 50px 120px -50px rgba(110,139,255,0.35), 0 30px 60px -30px rgba(0,0,0,0.9);
-  transition: background .5s, color .5s;
-}
-/* The Light theme mod, applied the way the real one is: by overriding roles. */
-.app.light {
-  --a-panel: #EEF1F6; --a-base: #FFFFFF; --a-input: #F4F6FA; --a-elev: #FFFFFF;
-  --a-hover: #E4E8F0; --a-active: #D9E1FF; --a-line: #D6DCE6; --a-text: #1A2030;
-  --a-text-2: #4A5568; --a-muted: #6B7686; --a-accent: #4462E8; --a-link: #1F6FD1;
-  --a-code: #F0F2F6; --a-badge-bg: #1A2030; --a-badge-fg: #FFFFFF;
-}
-.app * { transition: background-color .5s, border-color .5s, color .5s; }
-.app-top {
-  display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px;
-  background: var(--a-panel); border-bottom: 1px solid var(--a-line);
-}
-.wsname { display: flex; align-items: center; gap: 7px; font-weight: 600; white-space: nowrap; }
-.wsname .p { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-.app-search {
-  flex: 1; max-width: 420px; margin: 0 auto; background: var(--a-input); border: 1px solid var(--a-line);
-  border-radius: 8px; padding: 4px 10px; color: var(--a-muted); font-size: 13px; white-space: nowrap; overflow: hidden;
-}
-.chip {
-  border: 1px solid var(--a-line); background: var(--a-input); color: var(--a-text); border-radius: 8px;
-  padding: 3px 9px; font-size: 13px; cursor: pointer; white-space: nowrap;
-}
-.chip:hover { background: var(--a-hover); }
-.chip.on { background: var(--ok); border-color: var(--ok); color: #06210E; font-weight: 600; }
-.rss { font: 500 12px "JetBrains Mono", monospace; color: var(--a-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.rss b { color: var(--a-accent); font-weight: 700; }
-@media (max-width: 760px) { .app-search, .rss { display: none; } }
-
-.callbar {
-  display: none; align-items: center; gap: 12px; padding: 7px 14px; background: color-mix(in srgb, var(--ok) 14%, var(--a-panel));
-  border-bottom: 1px solid var(--a-line); font-size: 13px;
-}
-.callbar.on { display: flex; }
-.callbar .live { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); animation: pulse 1.4s infinite; }
-@keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(63,185,80,.6); } 50% { box-shadow: 0 0 0 6px rgba(63,185,80,0); } }
-.callbar canvas { width: 160px; height: 24px; }
-.callbar .sp { flex: 1; }
-.callbar .who { color: var(--a-text-2); }
-.callbar .chip.hang { background: var(--danger); border-color: var(--danger); color: #fff; }
-
-.app-body { display: grid; grid-template-columns: 210px 1fr; height: 520px; }
-@media (max-width: 760px) {
-  .app-body { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); height: 560px; }
-  .app .side { display: flex; gap: 4px; overflow-x: auto; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--a-line); scrollbar-width: none; }
-  .side::-webkit-scrollbar { display: none; }
-  .app .side .sec, .app .side .grp { display: contents; }
-  .app .side .hd, .app .side .svc { display: none; }
-  .app .side .row { width: auto; flex: none; white-space: nowrap; }
-  .app .side .row .badge, .app .side .row .hud { margin-left: 4px; }
-  .callbar { flex-wrap: wrap; row-gap: 4px; }
-  .callbar canvas { width: 110px; }
-  .callbar .who { display: none; }
-}
-.side { background: var(--a-panel); border-right: 1px solid var(--a-line); padding: 10px 8px; overflow: auto; }
-.side .hd { font-size: 12px; color: var(--a-muted); margin: 12px 6px 4px; }
-.side .row {
-  display: flex; align-items: center; gap: 7px; padding: 3px 8px; border-radius: 7px; cursor: pointer;
-  color: var(--a-text-2); width: 100%; border: 0; background: none; text-align: left; font-size: 14px;
-}
-.side .row:hover { background: var(--a-hover); }
-.side .row.sel { background: var(--a-active); color: var(--a-text); }
-.side .row.unread { color: var(--a-text); font-weight: 700; }
-.side .row .h { color: var(--a-muted); width: 12px; text-align: center; }
-.side .row .pres { width: 8px; height: 8px; border-radius: 50%; margin: 0 2px; }
-.side .row .badge {
-  margin-left: auto; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700;
-  border-radius: 999px; padding: 0 6px; line-height: 18px;
-}
-.side .row .hud { margin-left: auto; font-size: 12px; }
-.side .hd { display: flex; gap: 6px; align-items: center; cursor: pointer; user-select: none; }
-.side .hd::before { content: '▾'; font-size: 10px; }
-.side .closed > .hd::before { content: '▸'; }
-.side .closed > .grp { display: none; }
-.side .grp { margin-left: 8px; padding-left: 4px; border-left: 2px solid var(--fc, transparent); }
-
-.main { display: flex; flex-direction: column; min-width: 0; }
-.chan-head { padding: 9px 16px; border-bottom: 1px solid var(--a-line); font-weight: 700; display: flex; gap: 10px; align-items: baseline; }
-.chan-head span { font-weight: 400; color: var(--a-muted); font-size: 13px; }
-.chan-head .ic { margin-left: auto; display: flex; gap: 12px; color: var(--a-muted); font-weight: 400; }
-.newline { display: flex; align-items: center; gap: 8px; color: var(--danger); font-size: 12px; font-weight: 600; margin: 4px 16px; }
-.newline::before { content: ''; flex: 1; height: 1px; background: var(--danger); }
-.msgs { flex: 1; overflow-y: auto; padding: 8px 0 12px; scroll-behavior: smooth; }
-.msg { display: grid; grid-template-columns: 36px 1fr; gap: 10px; padding: 6px 16px; }
-.msg:hover { background: color-mix(in srgb, var(--a-hover) 55%, transparent); }
-.av {
-  width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center;
-  font-size: 12.5px; font-weight: 600; color: #14161A;
-}
-.msg .nm { font-weight: 600; }
-.app.light .msg .nm { filter: brightness(.5) saturate(1.6); }
-.msg .ts { color: var(--a-muted); font-size: 12px; margin-left: 6px; }
-.msg .tx { word-wrap: break-word; }
-.msg .tx code { background: var(--a-code); border: 1px solid var(--a-line); border-radius: 5px; padding: 0 4px; font-size: 12.5px; }
-.msg .tx .men { color: var(--gold); font-weight: 600; }
-.reacts { display: flex; gap: 5px; margin-top: 4px; flex-wrap: wrap; }
-.react {
-  border: 1px solid var(--a-line); background: var(--a-hover); border-radius: 999px; padding: 0 8px;
-  font-size: 12.5px; cursor: pointer; line-height: 22px;
-}
-.react.mine { border-color: var(--a-accent); background: color-mix(in srgb, var(--a-accent) 18%, transparent); }
-.note {
-  margin-top: 6px; border-left: 3px solid var(--quiet); padding: 6px 10px; border-radius: 0 8px 8px 0;
-  background: color-mix(in srgb, var(--quiet) 9%, transparent); color: var(--a-text-2); font-style: italic; font-size: 13px;
-}
-.note .src { font-style: normal; color: var(--a-muted); font-size: 12px; margin-top: 4px; }
-.note .tag { font-style: normal; font-weight: 700; color: var(--quiet); font-size: 11.5px; letter-spacing: .03em; }
-.typing { height: 20px; padding: 0 16px; font-size: 12.5px; color: var(--a-muted); }
-.composer { display: flex; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--a-line); }
-.composer input {
-  flex: 1; min-width: 0; background: var(--a-input); border: 1px solid var(--a-line); color: var(--a-text);
-  border-radius: 8px; padding: 8px 11px; font: inherit; outline: none;
-}
-.composer input:focus { border-color: var(--a-accent); }
-.composer button { background: var(--a-accent); color: #fff; border: 0; border-radius: 8px; width: 40px; cursor: pointer; display: grid; place-items: center; }
-.composer button svg { width: 17px; height: 17px; }
-.newmsg { animation: slidein .35s ease; }
-@keyframes slidein { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-
-/* mod consent dialog, inside the demo */
-.scrim {
-  position: absolute; inset: 0; background: rgba(0,0,0,.55); display: none; place-items: center; z-index: 5;
-}
-.scrim.on { display: grid; animation: fade .2s; }
-@keyframes fade { from { opacity: 0; } }
-.dlg {
-  width: min(400px, 92%); background: var(--a-elev); border: 1px solid var(--a-line); border-radius: 10px;
-  padding: 18px 20px; box-shadow: 0 30px 80px rgba(0,0,0,.5);
-}
-.dlg h4 { margin: 0 0 4px; font-size: 16px; }
-.dlg p { margin: 0 0 12px; color: var(--a-text-2); font-size: 13.5px; }
-.dlg .cap { display: flex; gap: 8px; align-items: baseline; font-size: 13px; padding: 4px 0; }
-.dlg .cap code { color: var(--a-accent); font-size: 12px; }
-.dlg .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.dlg .acts .chip.pri { background: var(--a-accent); border-color: var(--a-accent); color: #fff; font-weight: 600; }
-
-.hints { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; color: var(--muted); font-size: 13.5px; }
-.hints span { border: 1px dashed var(--line-2); border-radius: 999px; padding: 4px 12px; }
-.hints kbd { font-family: "JetBrains Mono", monospace; background: var(--elev); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 5px; font-size: 12px; color: var(--text); }
-.hints span.done { border-style: solid; border-color: var(--ok); color: var(--text); }
-.hints span.done::before { content: "✓ "; color: var(--ok); }
-
 /* ---------------- features ---------------- */
 .feats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 @media (max-width: 900px) { .feats { grid-template-columns: 1fr 1fr; } }
@@ -316,7 +164,7 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
 .feat h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.01em; }
 .feat p { margin: 0; color: var(--text-2); font-size: 14.5px; }
 
-.shot { margin-top: 56px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line-2); box-shadow: 0 50px 100px -50px rgba(0,0,0,.95); }
+.shot { border-radius: 14px; overflow: hidden; border: 1px solid var(--line-2); box-shadow: 0 50px 100px -50px rgba(0,0,0,.95); }
 .shot img { display: block; width: 100%; height: auto; }
 .shot-cap { color: var(--muted); font-size: 13.5px; margin-top: 12px; text-align: center; }
 
@@ -416,7 +264,6 @@ footer a { color: var(--text-2); }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .reveal { opacity: 1; transform: none; transition: none; }
-  .newmsg, .callbar .live { animation: none; }
 }
 </style>
 </head>
@@ -426,7 +273,7 @@ footer a { color: var(--text-2); }
   <div class="wrap">
     <a class="brand" href="#top"><img src="favicon.svg" alt="">slaq</a>
     <div class="nav-right">
-      <a class="l" href="#demo">Try it</a>
+      <a class="l" href="#demo">Screenshot</a>
       <a class="l" href="#mods">Mods</a>
       <a class="l" href="https://github.com/DangerBlack/slaq">GitHub</a>
       <a class="btn small" href="#download">Download</a>
@@ -445,7 +292,7 @@ footer a { color: var(--text-2); }
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
           Download for Linux
         </a>
-        <a class="btn ghost" href="#demo">Try it here</a>
+        <a class="btn ghost" href="#demo">See it</a>
       </div>
     </div>
 
@@ -471,59 +318,13 @@ footer a { color: var(--text-2); }
 
 <section id="demo">
   <div class="wrap">
-    <div class="kicker reveal">Live demo</div>
-    <h2 class="reveal">Click around. It's the real layout.</h2>
-    <p class="sec-lede reveal">This is slaq's window rebuilt in a few kilobytes of HTML, with made-up people. Switch channels, react, send a message, start a huddle, install a mod.</p>
-
-    <div class="app reveal" id="app">
-      <div class="app-top">
-        <div class="wsname"><span class="p"></span>Northwind</div>
-        <div class="app-search">Search messages…</div>
-        <span class="rss" title="What the real process uses">RSS <b id="rss">113</b> MiB</span>
-        <button class="chip" id="callbtn">Call (F2)</button>
-        <button class="chip" id="modbtn" title="Mods">Mods</button>
-      </div>
-      <div class="callbar" id="callbar">
-        <span class="live"></span>
-        <b>Huddle</b><span class="who" id="callwho"></span>
-        <canvas id="wave" width="320" height="48"></canvas>
-        <span class="mono" id="calltime">00:00</span>
-        <span class="sp"></span>
-        <button class="chip" id="mutebtn">Mute</button>
-        <button class="chip hang" id="hangbtn">Leave</button>
-      </div>
-      <div class="app-body">
-        <aside class="side" id="side"></aside>
-        <div class="main">
-          <div class="chan-head" id="chead"></div>
-          <div class="msgs" id="msgs" aria-live="polite"></div>
-          <div class="typing" id="typing"></div>
-          <form class="composer" id="composer" autocomplete="off">
-            <input id="input" placeholder="Write a message…  (*bold*, _italic_, `code`, :emoji:)" maxlength="400">
-            <button aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
-          </form>
-        </div>
-      </div>
-      <div class="scrim" id="scrim">
-        <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt">
-          <h4 id="dlgt">Light theme</h4>
-          <p>This mod asks for:</p>
-          <div class="cap"><code>ui.theme</code><span>change the colours of the window</span></div>
-          <p style="margin-top:10px">Nothing else: it cannot read messages or reach the network.</p>
-          <div class="acts">
-            <button class="chip" id="dlgno">Cancel</button>
-            <button class="chip pri" id="dlgok">Grant and enable</button>
-          </div>
-        </div>
-      </div>
-    </div>
-    <div class="hints" id="hints">
-      <span data-h="chan">open another channel</span>
-      <span data-h="react">add a reaction</span>
-      <span data-h="send">send a message</span>
-      <span data-h="call">press <kbd>F2</kbd> for a huddle</span>
-      <span data-h="mod">install the Light theme mod</span>
-    </div>
+    <div class="kicker reveal">The window</div>
+    <h2 class="reveal">It looks like Slack, it weighs like a text editor.</h2>
+    <p class="sec-lede reveal">Your sidebar folders, threads, reactions, colour emoji and custom emoji, in a native window.</p>
+    <figure class="shot reveal" style="margin:0">
+      <img src="screenshot.webp" width="1440" height="1040" loading="lazy" alt="slaq: a channel with colour emoji and reactions, a bot message with buttons, a note added by a mod under a question, and a thread open on the right">
+    </figure>
+    <p class="shot-cap">The real window, with demo data. Under Tom's question: an answer a mod added, with its sources.</p>
   </div>
 </section>
 
@@ -564,10 +365,6 @@ footer a { color: var(--text-2); }
         <p>The session lives in the system keyring, never in a config file. No telemetry. The only call home is an optional once-a-day check for new releases.</p>
       </div>
     </div>
-    <figure class="shot reveal" style="margin-left:0;margin-right:0">
-      <img src="screenshot.webp" width="1440" height="1040" loading="lazy" alt="slaq: a channel with colour emoji and reactions, a bot message with buttons, a note added by a mod under a question, and a thread open on the right">
-    </figure>
-    <p class="shot-cap">The real window, with demo data. Under Tom's question: an answer a mod added, with its sources.</p>
   </div>
 </section>
 
@@ -746,222 +543,11 @@ else {
   setTimeout(() => autoplay && setWho('slack'), 500);
   setTimeout(() => autoplay && setWho('slaq'), 3600);
 }
-/* ---------------- live demo ---------------- */
-const AV = ['#F2B8A0', '#C8B6F2', '#A8D8C8', '#F2D49B', '#A9C7F0', '#F0B3C8', '#BFD99A', '#D9C2A7'];
+/* people of the TUI preview */
 const people = {
-  maya: { n: 'Maya Chen', c: AV[0], p: 'on' }, leo: { n: 'Leo Park', c: AV[1], p: 'on' },
-  priya: { n: 'Priya Nair', c: AV[2], p: 'away' }, tom: { n: 'Tom Becker', c: AV[5], p: 'on' },
-  sam: { n: 'Sam Rivera', c: AV[4], p: 'quiet' }, bot: { n: 'ci-bot', c: AV[3], p: 'on' },
-  me: { n: 'You', c: AV[6], p: 'on' },
+  maya: { n: 'Maya Chen' }, leo: { n: 'Leo Park' }, priya: { n: 'Priya Nair' },
+  tom: { n: 'Tom Becker' }, sam: { n: 'Sam Rivera' }, bot: { n: 'ci-bot' }, me: { n: 'You' },
 };
-const initials = n => n.split(/[\s-]+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
-const EMO = { tada: '🎉', rocket: '🚀', fire: '🔥', eyes: '👀', heart: '❤️', thumbsup: '👍', wave: '👋', crab: '🦀', zap: '⚡', white_check_mark: '✅', thinking_face: '🤔', sparkles: '✨', coffee: '☕', ok_hand: '👌', '100': '💯' };
-const chans = [
-  { id: 'launch', kind: '#', name: 'launch', topic: 'Shipping 2.0 on Thursday', msgs: [
-    { u: 'maya', t: '09:20', x: 'Morning team :wave: Release candidate *2.0-rc.3* is live on staging.', r: { rocket: 5, tada: 3 } },
-    { u: 'leo', t: '09:30', x: 'Ran the full smoke suite on it: 142/142 green :white_check_mark: Cold start is down to *0.8 s* :zap:', r: { fire: 4 } },
-    { u: 'bot', t: '09:40', x: 'Build #2048 passed · branch `release/2.0` · coverage *87%*' },
-    { u: 'tom', t: '10:20', x: 'Are we still on track to ship on Thursday? :thinking_face:',
-      note: { a: 'Yes: the release plan targets Thursday 10:00 [1], and the last blocker, the upload retry, was fixed on Tuesday [2].', s: '[1] #launch · 12 Oct · Maya Chen   [2] code src/upload/retry.rs:88' } },
-    { u: 'leo', t: '10:50', x: 'Memory check before the freeze: `ps -o rss= -C slaq` → *113284* :crab:', r: { '100': 3 } },
-  ] },
-  { id: 'engineering', kind: '#', name: 'engineering', topic: 'Builds, reviews, outages', unread: 2, msgs: [
-    { u: 'sam', t: '08:55', x: 'Code freeze tonight at 18:00. Ping me if anything still needs to land.', r: { thumbsup: 4 } },
-    { u: 'priya', t: '09:12', x: 'Reviewing the retry PR now :eyes:' },
-    { u: 'tom', t: '09:47', x: 'Who broke the staging DNS? _asking for a friend_', r: { fire: 2 } },
-  ] },
-  { id: 'design', kind: '#', name: 'design', topic: 'Pixels and opinions', msgs: [
-    { u: 'priya', t: '10:00', x: 'The new onboarding illustrations are in :sparkles: Huge thanks to <@tom> for the late-night polish', r: { heart: 6 } },
-  ] },
-  { id: 'random', kind: '#', name: 'random', topic: 'Anything goes', msgs: [
-    { u: 'maya', t: '08:30', x: 'Coffee machine on 3 is fixed :coffee:', r: { tada: 9 } },
-  ] },
-  { id: 'dm-leo', kind: 'dm', who: 'leo', name: 'Leo Park', unread: 1, msgs: [
-    { u: 'leo', t: '10:52', x: 'Got a minute for a huddle about the release notes?' },
-  ] },
-  { id: 'dm-maya', kind: 'dm', who: 'maya', name: 'Maya Chen', msgs: [
-    { u: 'maya', t: 'Mon', x: 'Thanks for the review!' },
-  ] },
-];
-const replies = [
-  ['leo', 'Nice. Shipping it :rocket:'],
-  ['maya', 'Agreed, adding it to the release notes.'],
-  ['priya', 'Looks good to me :ok_hand:'],
-  ['tom', 'Wait, this thing runs in 113 MiB? :eyes:'],
-  ['sam', 'Noted. Freeze is still at 18:00.'],
-  ['leo', 'Ha, fair :100:'],
-];
-let ri = 0, cur = chans[0];
-
-function mrkdwn(s) {
-  let h = esc(s);
-  h = h.replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:])/g, '$1<b>$2</b>')
-    .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s).,!?:])/g, '$1<i>$2</i>')
-    .replace(/&lt;@(\w+)&gt;/g, (m, id) => people[id] ? `<span class="men">@${people[id].n}</span>` : m)
-    .replace(/:([a-z0-9_+-]+):/g, (m, k) => EMO[k] || m);
-  return h;
-}
-const FOLDERS = [
-  { n: 'Release', c: AV[4], ids: ['launch', 'engineering', 'dm-leo'] },
-  { n: 'Team', c: AV[2], ids: ['design', 'random', 'dm-maya'] },
-];
-const closed = {};
-const PRES = { on: 'var(--ok)', away: 'transparent', quiet: 'var(--quiet)' };
-function renderSide() {
-  const side = $('#side');
-  const row = c => {
-    const sel = c === cur ? ' sel' : '', un = c.unread ? ' unread' : '';
-    const lead = c.kind === '#'
-      ? '<span class="h">#</span>'
-      : `<span class="pres" style="background:${PRES[people[c.who].p]};${people[c.who].p === 'away' ? 'border:1.5px solid var(--a-muted)' : ''}"></span>`;
-    const tail = c.unread ? `<span class="badge">${c.unread}</span>` : (huddle && huddle.chan === c ? '<span class="hud">🎧</span>' : '');
-    return `<button class="row${sel}${un}" data-id="${c.id}">${lead}<span>${esc(c.name)}</span>${tail}</button>`;
-  };
-  // Channels first, then people, each A–Z: the order of every folder.
-  const order = ids => ids.map(id => chans.find(c => c.id === id))
-    .sort((a, b) => (a.kind === '#' ? 0 : 1) - (b.kind === '#' ? 0 : 1) || a.name.localeCompare(b.name));
-  const sec = (key, name, list, colour, copy) => list.length
-    ? `<div class="sec${copy ? ' svc' : ''}${closed[key] ? ' closed' : ''}" data-sec="${key}"><div class="hd">${name}</div>`
-      + `<div class="grp" style="--fc:${colour || 'transparent'}">${list.map(row).join('')}</div></div>` : '';
-  // "To read" and "Frequent" are copies: every conversation stays in its folder.
-  side.innerHTML = sec('unread', 'To read', order(chans.filter(c => c.unread).map(c => c.id)), '', true)
-    + sec('frequent', 'Frequent', order(['launch', 'dm-maya', 'engineering']), '', true)
-    + FOLDERS.map(f => sec(f.n, f.n, order(f.ids), f.c, false)).join('');
-}
-function msgHTML(m, i, fresh) {
-  const p = people[m.u];
-  const reacts = m.r ? `<div class="reacts">${Object.entries(m.r).map(([k, n]) =>
-    `<button class="react${m.mine && m.mine[k] ? ' mine' : ''}" data-i="${i}" data-k="${k}">${EMO[k] || k} ${n}</button>`).join('')}
-    <button class="react" data-i="${i}" data-k="+" title="Add reaction">＋</button></div>`
-    : `<div class="reacts"><button class="react" data-i="${i}" data-k="+" title="Add reaction" style="opacity:.55">＋</button></div>`;
-  const note = m.note ? `<div class="note"><span class="tag">MOD NOTE</span> ${esc(m.note.a)}<div class="src">${esc(m.note.s)}</div></div>` : '';
-  return `<div class="msg${fresh ? ' newmsg' : ''}"><div class="av" style="background:${p.c}">${initials(p.n)}</div>
-    <div><div><span class="nm" style="color:${p.c}">${esc(p.n)}</span><span class="ts">${m.t}</span></div><div class="tx">${mrkdwn(m.x)}</div>${note}${reacts}</div></div>`;
-}
-function renderMsgs(freshLast) {
-  const box = $('#msgs');
-  box.innerHTML = cur.msgs.map((m, i) => (i === cur.newFrom ? '<div class="newline">New</div>' : '')
-    + msgHTML(m, i, freshLast && i === cur.msgs.length - 1)).join('');
-  box.scrollTop = box.scrollHeight;
-  $('#chead').innerHTML = cur.kind === '#'
-    ? `# ${esc(cur.name)} <span>👥 ${cur.members || 12} · ${esc(cur.topic)}</span><span class="ic" aria-hidden="true">📞 ⓘ</span>`
-    : `${esc(cur.name)} <span>direct message</span><span class="ic" aria-hidden="true">📞 ⓘ</span>`;
-  $('#input').placeholder = `Message ${cur.kind === '#' ? '#' + cur.name : cur.name}  (*bold*, _italic_, \`code\`, :emoji:)`;
-}
-function open(id) {
-  const c = chans.find(c => c.id === id);
-  if (!c || c === cur) return;
-  // The "New" line sits above the first message that was unread.
-  c.newFrom = c.unread ? c.msgs.length - c.unread : -1;
-  cur = c; c.unread = 0; done('chan');
-  renderSide(); renderMsgs(false); $('#typing').textContent = '';
-}
-$('#side').addEventListener('click', e => {
-  const h = e.target.closest('.hd');
-  if (h) { const k = h.parentElement.dataset.sec; closed[k] = !closed[k]; renderSide(); return; }
-  const b = e.target.closest('.row'); if (b) open(b.dataset.id);
-});
-const PICK = ['thumbsup', 'tada', 'heart', 'eyes', 'rocket', 'crab'];
-$('#msgs').addEventListener('click', e => {
-  const b = e.target.closest('.react'); if (!b) return;
-  const m = cur.msgs[+b.dataset.i]; m.r = m.r || {}; m.mine = m.mine || {};
-  let k = b.dataset.k;
-  if (k === '+') { k = PICK.find(p => !m.mine[p]) || 'thumbsup'; }
-  if (m.mine[k]) { m.r[k]--; delete m.mine[k]; if (!m.r[k]) delete m.r[k]; }
-  else { m.r[k] = (m.r[k] || 0) + 1; m.mine[k] = true; }
-  done('react');
-  const top = $('#msgs').scrollTop; renderMsgs(false); $('#msgs').scrollTop = top;
-});
-const now = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
-let typingTimer = 0;
-$('#composer').addEventListener('submit', e => {
-  e.preventDefault();
-  const inp = $('#input'), x = inp.value.trim();
-  if (!x) return;
-  inp.value = '';
-  cur.msgs.push({ u: 'me', t: now(), x }); renderMsgs(true); done('send');
-  const chan = cur;
-  const [u, txt] = chan.kind === 'dm' ? [chan.who, replies[ri % replies.length][1]] : replies[ri % replies.length];
-  ri++;
-  clearTimeout(typingTimer);
-  typingTimer = setTimeout(() => {
-    if (cur === chan) $('#typing').textContent = `${people[u].n} is typing…`;
-    typingTimer = setTimeout(() => {
-      chan.msgs.push({ u, t: now(), x: txt });
-      if (cur === chan) { $('#typing').textContent = ''; renderMsgs(true); }
-      else { chan.unread = (chan.unread || 0) + 1; renderSide(); }
-    }, 1400);
-  }, 700);
-});
-
-/* huddle: a call bar with a timer and the voices drawn as a waveform */
-let huddle = null;
-const wave = $('#wave'), wg = wave.getContext('2d');
-function startCall() {
-  if (huddle) return;
-  const others = cur.kind === 'dm' ? [cur.who] : ['maya', 'leo', 'priya'].slice(0, 2 + (cur.id.length % 2));
-  huddle = { chan: cur, t0: performance.now(), muted: false, others };
-  $('#callwho').textContent = `in ${cur.kind === '#' ? '#' + cur.name : cur.name} · ${others.map(o => people[o].n.split(' ')[0]).join(', ')} and you`;
-  $('#callbar').classList.add('on'); $('#callbtn').classList.add('on'); $('#callbtn').textContent = 'In call';
-  $('#mutebtn').textContent = 'Mute';
-  done('call'); renderSide(); tickCall();
-}
-function stopCall() {
-  if (!huddle) return;
-  huddle = null; $('#callbar').classList.remove('on'); $('#callbtn').classList.remove('on'); $('#callbtn').textContent = 'Call (F2)';
-  renderSide();
-}
-function tickCall() {
-  if (!huddle) return;
-  const t = (performance.now() - huddle.t0) / 1000;
-  $('#calltime').textContent = String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.floor(t % 60)).padStart(2, '0');
-  const w = wave.width, h = wave.height;
-  wg.clearRect(0, 0, w, h);
-  // whoever "speaks" changes every couple of seconds
-  const spk = Math.floor(t / 2.3) % (huddle.others.length + 1);
-  const bars = 40, bw = w / bars;
-  for (let i = 0; i < bars; i++) {
-    const talking = spk < huddle.others.length || !huddle.muted;
-    const env = talking ? (0.35 + 0.65 * Math.abs(Math.sin(t * 3.1 + i * 0.35) * Math.sin(t * 1.7 + i * 0.11))) : 0.06;
-    const bh = Math.max(2, env * h * (0.55 + 0.45 * Math.sin(i * 1.3 + t * 9)));
-    wg.fillStyle = spk === huddle.others.length ? (huddle.muted ? '#7E8A9B' : '#6E8BFF') : '#3FB950';
-    wg.fillRect(i * bw + 1, (h - bh) / 2, bw - 2, bh);
-  }
-  requestAnimationFrame(tickCall);
-}
-$('#callbtn').addEventListener('click', () => huddle ? stopCall() : startCall());
-$('#hangbtn').addEventListener('click', stopCall);
-$('#mutebtn').addEventListener('click', () => { if (!huddle) return; huddle.muted = !huddle.muted; $('#mutebtn').textContent = huddle.muted ? 'Unmute' : 'Mute'; });
-let demoVisible = false;
-new IntersectionObserver(es => es.forEach(e => demoVisible = e.isIntersecting), { threshold: 0.3 }).observe($('#app'));
-addEventListener('keydown', e => {
-  if (e.key === 'F2' && demoVisible) { e.preventDefault(); huddle ? stopCall() : startCall(); }
-  if (e.key === 'Escape') closeDlg();
-});
-
-/* the Light theme mod: consent first, then the palette roles change */
-function closeDlg() { $('#scrim').classList.remove('on'); }
-$('#modbtn').addEventListener('click', () => {
-  const app = $('#app');
-  if (app.classList.contains('light')) { app.classList.remove('light'); $('#modbtn').textContent = 'Mods'; return; }
-  $('#scrim').classList.add('on'); $('#dlgok').focus();
-});
-$('#dlgno').addEventListener('click', closeDlg);
-$('#scrim').addEventListener('click', e => { if (e.target.id === 'scrim') closeDlg(); });
-$('#dlgok').addEventListener('click', () => {
-  closeDlg(); $('#app').classList.add('light'); $('#modbtn').textContent = 'Light theme ✓';
-  done('mod');
-});
-
-/* RSS ticks a little, like a real process does */
-setInterval(() => {
-  const base = 111 + (huddle ? 6 : 0) + ($('#app').classList.contains('light') ? 1 : 0);
-  $('#rss').textContent = base + Math.floor(Math.random() * 4);
-}, 1500);
-
-function done(h) { const el = document.querySelector(`#hints [data-h="${h}"]`); if (el) el.classList.add('done'); }
-renderSide(); renderMsgs(false);
 
 /* ---------------- mods sandbox ----------------
    Around the mod: everything a mod could reach. A mod's manifest asks for
