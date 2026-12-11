@@ -757,6 +757,9 @@ pub struct AppState {
     pub update_check: bool,
     /// Whether an incoming call plays a ringtone (Settings, on by default).
     pub ringtone: bool,
+    /// Whether authors' names take their avatar's colour (Settings, on by
+    /// default).
+    pub colored_names: bool,
     /// A backward load is in progress: without this, scrolling to the top
     /// would start one on every frame.
     pub loading_older: bool,
@@ -1214,6 +1217,10 @@ pub struct ChannelEntry {
     pub last_read: String,
     /// A space shared with another organisation.
     pub external: bool,
+    /// The channel's topic, shown muted next to its name in the header.
+    pub topic: String,
+    /// How many people are in it, as Slack counted them in the list.
+    pub members: i64,
 }
 
 /// A file shared in a conversation.
@@ -1233,6 +1240,10 @@ pub struct FileEntry {
     /// The file's page on Slack, to open in the browser.
     pub permalink: String,
     pub size: i64,
+    /// The image's size in pixels, when Slack gives it: the space reserved
+    /// while the thumbnail downloads has the image's shape.
+    pub width: i64,
+    pub height: i64,
 }
 
 impl FileEntry {
@@ -2174,6 +2185,8 @@ pub fn parse_message_as(v: &serde_json::Value, me: &str) -> Option<MessageEntry>
                             .to_string(),
                         permalink: get("permalink"),
                         size: f.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
+                        width: f.get("original_w").and_then(|v| v.as_i64()).unwrap_or(0),
+                        height: f.get("original_h").and_then(|v| v.as_i64()).unwrap_or(0),
                     }
                 })
                 .collect()
@@ -2641,6 +2654,8 @@ fn ensure_channel(
         user: peer,
         last_read: String::new(),
         external: false,
+        topic: String::new(),
+        members: 0,
     });
     s.channels.len() - 1
 }
@@ -2713,6 +2728,8 @@ fn entry_from_info(
         user: if ch.is_im { ch.user.clone() } else { None },
         last_read: String::new(),
         external: ch.is_ext_shared,
+        topic: ch.topic.value.clone().unwrap_or_default(),
+        members: ch.num_members,
     }
 }
 
@@ -4491,6 +4508,8 @@ impl App {
         state.update_check =
             store.get_meta("update_check").ok().flatten().as_deref() != Some("off");
         state.ringtone = store.get_meta("ringtone").ok().flatten().as_deref() != Some("off");
+        state.colored_names =
+            store.get_meta("colored_names").ok().flatten().as_deref() != Some("off");
         state.user_names = Arc::new(store.user_names().unwrap_or_default());
         state.usernames = Arc::new(store.username_names().unwrap_or_default());
         state.team_id = if creds.team_id.is_empty() {
@@ -4530,6 +4549,8 @@ impl App {
                             user,
                             last_read: String::new(),
                             external: ch.is_ext_shared,
+                            topic: ch.topic.clone(),
+                            members: ch.num_members,
                         }
                     })
                     .collect();
@@ -4764,6 +4785,22 @@ impl App {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
+        });
+    }
+
+    /// Turns the coloured author names on or off (Settings).
+    pub fn set_colored_names(&self, on: bool) {
+        update_state(&self.state, move |s| {
+            s.colored_names = on;
+            wake(s);
+        });
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            store
+                .lock()
+                .await
+                .set_meta("colored_names", if on { "on" } else { "off" })
+                .ok();
         });
     }
 
@@ -7300,6 +7337,8 @@ impl App {
                             let last_read = reads.get(&ch.id).cloned().unwrap_or_default();
                             ChannelEntry {
                                 external: ch.is_ext_shared,
+                                topic: ch.topic.value.clone().unwrap_or_default(),
+                                members: ch.num_members,
                                 id: ch.id,
                                 name,
                                 is_dm,
@@ -7445,6 +7484,8 @@ impl App {
                             user: Some(user_id.clone()),
                             last_read: String::new(),
                             external: false,
+                            topic: String::new(),
+                            members: 0,
                         });
                         // The folders index the list: appending at the end leaves
                         // them valid.
@@ -7521,6 +7562,8 @@ impl App {
                         user,
                         last_read: String::new(),
                         external: false,
+                        topic: String::new(),
+                        members: 0,
                     });
                     s.channels.len() - 1
                 }
@@ -9143,6 +9186,8 @@ mod huddle_state_tests {
             user: Some("U_CHIAMA".into()),
             last_read: String::new(),
             external: false,
+            topic: String::new(),
+            members: 0,
         });
         App::apply_huddle(&st, invite()).await;
         assert!(!st.read().await.huddles["D1"].guest);
@@ -9254,6 +9299,8 @@ mod reaction_event_tests {
             user: None,
             last_read: String::new(),
             external: false,
+            topic: String::new(),
+            members: 0,
         });
         st.messages = vec![
             parse_message_as(
@@ -9952,6 +9999,8 @@ mod membership_tests {
             user: None,
             last_read: String::new(),
             external: false,
+            topic: String::new(),
+            members: 0,
         }
     }
 

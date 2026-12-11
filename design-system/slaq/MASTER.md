@@ -115,6 +115,24 @@ After a message's reactions comes one more pill of the same shape, the
   = `text_primary`.
 - **Message grouping**: same author, same *local* day, within 5 minutes share one
   header; a grouped message keeps its time on hover.
+- **"New" line**: a 1px `danger` rule with "Nuovi"/"New" at its right end,
+  above the first message (not ours) newer than the read marker the
+  conversation had when it was opened. It also starts a fresh author group.
+- **Back to the latest**: scrolled back, a 40px round `bg_elevated` button with
+  a chevron over the list's bottom-right corner; an `accent` pill beside it
+  counts what arrived meanwhile. Painted in place, never allocated.
+- **Composer**: one bar, `bg_input`, 1px `border_strong`, radius 10. Attach on
+  the left; emoji, schedule and send (accent square) inside on the right; the
+  field itself is frameless. The thread composer is the same bar.
+- **Conversation header**: name in bold, then muted "· N members · topic",
+  truncated to one line. Call and Info are 32px frameless Lucide icons;
+  "Join" (accent) and "Hang up" (danger) stay words, since they say state.
+- **Sidebar "Unread"** is a foldable section like the folders (arrow, name,
+  count); a conversation listed there is left out of its folder below.
+- **Author names** take their avatar plate's colour (hash of the user id, so
+  one colour per person everywhere), dark theme only; Settings can turn it off.
+- **Image loading**: a `bg_elevated` box with the image's own proportions
+  (`original_w`/`original_h`) and its name and size inside, so nothing jumps.
 - **Icons** are painted PNGs (Lucide, ISC). Emoji are used only where the emoji
   *is* the content (body, status, reaction, picker categories).
 - **Snapshots**: the test harness zeroes `animation_time` so a capture is the

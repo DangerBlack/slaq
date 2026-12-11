@@ -1175,6 +1175,14 @@ fn avatar_color(id: &str) -> egui::Color32 {
     palette[(h.finish() as usize) % palette.len()]
 }
 
+/// The colour of an author's name: their avatar plate's, picked by a hash of
+/// their id, so a person has one colour everywhere. Only on a dark theme,
+/// where the pastel palette reads; `None` means the default text colour.
+fn name_color(enabled: bool, user: &str) -> Option<egui::Color32> {
+    let dark = pal().bg_base.r() < 0x80;
+    (enabled && dark && !user.is_empty()).then(|| avatar_color(user))
+}
+
 /// Paints a plate with a person's initials.
 ///
 /// The fallback shown while their avatar image has not arrived, or when there
@@ -1422,7 +1430,7 @@ fn draw_huddle(ui: &mut egui::Ui, ringing: bool) -> egui::Response {
 }
 
 /// A channel as the sidebar needs it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct ChannelRow {
     id: String,
     name: String,
@@ -1432,6 +1440,9 @@ struct ChannelRow {
     /// The other side, for a two-party conversation: needed to find their
     /// presence and status.
     user: Option<String>,
+    /// The topic and the member count, for the conversation header.
+    topic: String,
+    members: i64,
 }
 
 /// The `ts` of the messages whose text contains `query`, case-insensitively,
@@ -1696,6 +1707,7 @@ struct Snapshot {
     update_available: Option<(String, String)>,
     update_check: bool,
     ringtone: bool,
+    colored_names: bool,
 }
 
 /// A huddle as the window needs it.
@@ -1761,6 +1773,8 @@ impl Snapshot {
                 user: c.user.clone(),
                 unread: c.unread,
                 mentions: c.mentions,
+                topic: c.topic.clone(),
+                members: c.members,
             })
             .collect();
         self.selected = s.selected_channel;
@@ -1852,6 +1866,7 @@ impl Snapshot {
         self.update_available = s.update_available.clone();
         self.update_check = s.update_check;
         self.ringtone = s.ringtone;
+        self.colored_names = s.colored_names;
         self.decorations = s.decorations.clone();
         #[cfg(feature = "mods")]
         {
@@ -2318,6 +2333,11 @@ struct Gui {
     viewing: Option<(String, String, String)>,
     /// True when reading back: it suspends the anchoring to the bottom.
     scrolled_back: bool,
+    /// The "Unread" section at the top of the sidebar is folded.
+    shortcuts_collapsed: bool,
+    /// The conversations listed in that section this frame: the folders below
+    /// skip them, so a conversation is listed once.
+    shortcut_ids: std::collections::HashSet<String>,
     /// The newest message when the list was scrolled back: what arrived after
     /// it is counted on the "back to the latest" button.
     back_last_ts: Option<String>,
@@ -3252,6 +3272,9 @@ impl Gui {
                     if self.snap.folders.is_empty() {
                         let channels = self.snap.channels.clone();
                         for (i, c) in channels.iter().enumerate() {
+                            if self.shortcut_ids.contains(&c.id) {
+                                continue;
+                            }
                             let r = ui.scope(|ui| self.channel_row(ui, i, c)).response.rect;
                             self.note_unread(r, c.unread, c.mentions > 0);
                         }
@@ -3268,7 +3291,11 @@ impl Gui {
                         let hidden: Vec<_> = if open {
                             Vec::new()
                         } else {
-                            f.channels.iter().filter_map(|&i| channels.get(i)).collect()
+                            f.channels
+                                .iter()
+                                .filter_map(|&i| channels.get(i))
+                                .filter(|c| !self.shortcut_ids.contains(&c.id))
+                                .collect()
                         };
                         let hidden_unread = hidden.iter().any(|c| c.unread);
                         let hidden_mentions: i64 = hidden.iter().map(|c| c.mentions).sum();
@@ -3323,7 +3350,10 @@ impl Gui {
                         }
                         if open {
                             for &i in &f.channels {
-                                if let Some(c) = channels.get(i) {
+                                if let Some(c) = channels
+                                    .get(i)
+                                    .filter(|c| !self.shortcut_ids.contains(&c.id))
+                                {
                                     let r = ui
                                         .horizontal(|ui| {
                                             ui.add_space(10.0);
@@ -4118,6 +4148,8 @@ impl Gui {
             emoji_popup: None,
             viewing: None,
             scrolled_back: false,
+            shortcuts_collapsed: false,
+            shortcut_ids: Default::default(),
             back_last_ts: None,
             jump_target: None,
             jump_attempts: 0,
@@ -4347,6 +4379,10 @@ impl Gui {
                                 let name = egui::RichText::new(&who)
                                     .strong()
                                     .family(egui::FontFamily::Name("bold".into()));
+                                let name = match name_color(self.snap.colored_names, &m.user) {
+                                    Some(c) => name.color(c),
+                                    None => name,
+                                };
                                 if is_person {
                                     let r = ui
                                         .add(
@@ -6702,9 +6738,40 @@ impl Gui {
                 }
                 return;
             }
-            // Not downloaded yet: the space is reserved so the text does
-            // not jump when it arrives.
-            ui.add_sized([120.0, 90.0], egui::Label::new("…"));
+            // Not downloaded yet: a box the size the image will have (its
+            // proportions when Slack gives them), so nothing jumps when it
+            // arrives, with its name and size inside.
+            let max = egui::vec2(w.min(420.0), 300.0);
+            let (iw, ih) = if f.width > 0 && f.height > 0 {
+                (f.width as f32, f.height as f32)
+            } else {
+                (360.0, 240.0)
+            };
+            let k = (max.x / iw).min(max.y / ih).min(1.0);
+            let size = egui::vec2((iw * k).max(120.0), (ih * k).max(60.0));
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let p = ui.painter();
+            p.rect(
+                rect,
+                6.0,
+                pal().bg_elevated,
+                egui::Stroke::new(1.0_f32, pal().border_subtle),
+            );
+            let mut label = f.name.clone();
+            if f.width > 0 && f.height > 0 {
+                label = format!("{label} · {}×{}", f.width, f.height);
+            }
+            let galley = p.layout(
+                label,
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                pal().text_muted,
+                (rect.width() - 16.0).max(20.0),
+            );
+            p.galley(
+                rect.center() - galley.size() / 2.0,
+                galley,
+                pal().text_muted,
+            );
             return;
         }
 
@@ -7393,6 +7460,8 @@ impl Gui {
             "pencil" => include_bytes!("data/icons/pencil.png"),
             "archive" => include_bytes!("data/icons/archive.png"),
             "bot" => include_bytes!("data/icons/bot.png"),
+            "phone" => include_bytes!("data/icons/phone.png"),
+            "info" => include_bytes!("data/icons/info.png"),
             _ => &[],
         };
         let image = image::load_from_memory(bytes)
@@ -7937,9 +8006,9 @@ impl Gui {
         });
     }
 
-    /// Shortcuts to the conversations with unread activity, at the top of the
-    /// sidebar. They are a copy: the conversation also stays where the user put
-    /// it, and a shortcut disappears once it has been read.
+    /// The conversations with unread activity, at the top of the sidebar.
+    /// While listed here they are left out of their folder below, so each
+    /// shows once; once read they go back to their place.
     fn notif_shortcuts(&mut self, ui: &mut egui::Ui) {
         let mut rows: Vec<(usize, ChannelRow)> = self
             .snap
@@ -7949,6 +8018,7 @@ impl Gui {
             .filter(|(_, c)| c.unread || c.mentions > 0)
             .map(|(i, c)| (i, c.clone()))
             .collect();
+        self.shortcut_ids.clear();
         if rows.is_empty() {
             return;
         }
@@ -7958,15 +8028,38 @@ impl Gui {
                 .cmp(&a.mentions)
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
+        // A folder header like the others: the arrow and the name fold it,
+        // the count stays visible when folded.
+        let open = !self.shortcuts_collapsed;
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(t!("gui.notif_shortcuts").to_string()).strong())
+            let dir = if open { Dir::Down } else { Dir::Right };
+            let a = triangle(ui, dir, pal().text_muted);
+            let name = ui
+                .add(
+                    egui::Label::new(
+                        egui::RichText::new(t!("gui.notif_shortcuts").to_string())
+                            .strong()
+                            .color(pal().text_secondary),
+                    )
+                    .sense(egui::Sense::click())
+                    .selectable(false),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(t!("gui.notif_shortcuts_tip").to_string());
             ui.label(
-                egui::RichText::new(t!("gui.notif_shortcuts_hint").to_string())
+                egui::RichText::new(rows.len().to_string())
                     .small()
-                    .weak(),
+                    .color(pal().text_muted),
             );
+            if a.clicked() || name.clicked() {
+                self.shortcuts_collapsed = !self.shortcuts_collapsed;
+            }
         });
+        if !open {
+            ui.add_space(4.0);
+            return;
+        }
+        self.shortcut_ids = rows.iter().map(|(_, c)| c.id.clone()).collect();
         for (i, c) in &rows {
             let r = ui
                 .horizontal(|ui| {
@@ -8305,10 +8398,33 @@ impl Gui {
                     ui.label(egui::RichText::new(st.text).color(pal().text_muted));
                 }
             }
+            // What else there is to know, muted after the name: how many are
+            // in it and its topic. The topic is cut to the room left, never
+            // wrapped: the header stays one line.
+            let mut sub: Vec<String> = Vec::new();
+            if let Some(r) = row.as_ref().filter(|r| !r.is_dm) {
+                if r.members > 0 {
+                    sub.push(t!("gui.header_members", n = r.members).to_string());
+                }
+                if !r.topic.trim().is_empty() {
+                    sub.push(r.topic.trim().replace('\n', " "));
+                }
+            }
+            // The icons take 2 × 32 plus a join/hang-up label at most.
+            let room = (ui.available_width() - 200.0).max(0.0);
+            if !sub.is_empty() && room > 60.0 {
+                let text = format!("· {}", sub.join(" · "));
+                let r = ui.add(
+                    egui::Label::new(egui::RichText::new(&text).color(pal().text_muted))
+                        .truncate()
+                        .selectable(false),
+                );
+                let _ = r.on_hover_text(text);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
-                let info_btn = ui
-                    .button(t!("gui.info").to_string())
+                let info_btn = self
+                    .header_icon(ui, "info")
                     .on_hover_text(t!("gui.channel_info_hover").to_string());
                 if info_btn.clicked() {
                     self.app.open_channel_info(id.clone());
@@ -8318,14 +8434,24 @@ impl Gui {
                 // is the difference between opening a new room and reaching the
                 // one the others are already talking in.
                 let joinable = !in_call && self.snap.huddles.contains_key(&id);
-                let label = if in_call {
-                    t!("gui.hang_up_f2").to_string()
+                // Calling is an icon; joining a running huddle or hanging up
+                // keep their words, since they say what state you are in.
+                let clicked = if in_call {
+                    ui.button(
+                        egui::RichText::new(t!("gui.hang_up_f2").to_string()).color(pal().danger),
+                    )
+                    .clicked()
                 } else if joinable {
-                    t!("gui.join_f2").to_string()
+                    ui.button(
+                        egui::RichText::new(t!("gui.join_f2").to_string()).color(pal().accent),
+                    )
+                    .clicked()
                 } else {
-                    t!("gui.call_f2").to_string()
+                    self.header_icon(ui, "phone")
+                        .on_hover_text(t!("gui.call_f2").to_string())
+                        .clicked()
                 };
-                if ui.button(label).clicked() {
+                if clicked {
                     self.toggle_call();
                 }
             });
@@ -8333,6 +8459,21 @@ impl Gui {
         ui.spacing_mut().interact_size = interact;
         ui.add_space(4.0);
         ui.separator();
+    }
+
+    /// A square icon button for the conversation header, frameless until
+    /// hovered, in the muted text colour.
+    fn header_icon(&mut self, ui: &mut egui::Ui, icon: &'static str) -> egui::Response {
+        let tex = self.icon_texture(ui.ctx(), icon);
+        ui.add_sized(
+            [32.0, 32.0],
+            egui::Button::image(
+                egui::Image::new(&tex)
+                    .fit_to_exact_size(egui::vec2(18.0, 18.0))
+                    .tint(pal().text_secondary),
+            )
+            .frame(false),
+        )
     }
 
     /// Side panel with the open thread's replies.
@@ -10081,6 +10222,13 @@ impl Gui {
                     }
                 });
 
+                let mut coloured = self.snap.colored_names;
+                if ui
+                    .checkbox(&mut coloured, t!("gui.colored_names_toggle").to_string())
+                    .changed()
+                {
+                    self.app.set_colored_names(coloured);
+                }
                 ui.separator();
                 ui.label(egui::RichText::new(t!("gui.notifications_desktop").to_string()).strong());
                 let mut on = self.snap.desktop_notifications;
@@ -10926,6 +11074,7 @@ mod label_tests {
             unread: false,
             mentions: 0,
             user: user.map(str::to_string),
+            ..Default::default()
         }
     }
 
@@ -11163,6 +11312,7 @@ mod channel_mention_tests {
             unread: false,
             mentions: 0,
             user: None,
+            ..Default::default()
         }
     }
 
@@ -12428,6 +12578,29 @@ mod snapshot_tests {
     /// Scrolls the message list up by `points`, with the wheel over it: the
     /// conversation opens at the bottom, and the tests that reach for an
     /// older message bring it fully into view first.
+    /// Scrolls the message list until the node labelled `label` sits well
+    /// inside it (below the header, above the composer), however much the
+    /// rows above or below it weigh: a fixed distance broke every time a row
+    /// changed height.
+    fn scroll_into_view(h: &mut egui_kittest::Harness<'_, Gui>, label: &str) {
+        use egui_kittest::kittest::Queryable;
+        for _ in 0..30 {
+            let b = h
+                .get_by_label_contains(label)
+                .raw_bounds()
+                .expect("the node has bounds");
+            let delta = if b.y0 < 140.0 {
+                60.0
+            } else if b.y1 > 700.0 {
+                -60.0
+            } else {
+                return;
+            };
+            scroll_messages_up(h, delta);
+        }
+        panic!("{label} never came into view");
+    }
+
     fn scroll_messages_up(h: &mut egui_kittest::Harness<'_, Gui>, points: f32) {
         // Over the text column, left of where a row's hover toolbar opens: a
         // wheel over the toolbar scrolls nothing.
@@ -12631,6 +12804,8 @@ mod snapshot_tests {
                     user: None,
                     last_read: String::new(),
                     external: false,
+                    topic: String::new(),
+                    members: 0,
                 });
             }
             s.channels = Arc::new(list);
@@ -12768,7 +12943,7 @@ mod snapshot_tests {
         // A link that is actually on screen: the conversation opens scrolled to
         // the bottom, and a node above the viewport has coordinates no pointer
         // can reach.
-        scroll_messages_up(&mut h, 160.0);
+        scroll_into_view(&mut h, "Deploy #128");
         use egui_kittest::kittest::Queryable;
         let (from, to) = span_ends(&h.get_by_label_contains("Deploy #128"));
         drag_across(&mut h, from, to);
@@ -12802,7 +12977,7 @@ mod snapshot_tests {
         let (_rt, gui) = demo_gui();
         let mut h = driven_gui(gui);
         h.run();
-        scroll_messages_up(&mut h, 160.0);
+        scroll_into_view(&mut h, "Deploy #128");
 
         use egui_kittest::kittest::Queryable;
         let (from, _) = span_ends(&h.get_by_label_contains("Deploy #128"));
@@ -13278,6 +13453,7 @@ mod snapshot_tests {
             unread: false,
             mentions: 0,
             user: None,
+            ..Default::default()
         };
         let mut h = harness(move |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
