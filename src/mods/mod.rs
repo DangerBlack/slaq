@@ -44,6 +44,10 @@ pub mod sql;
 pub mod store;
 
 use capability::{Capability, ReadScope, Requested};
+
+/// The most avatar colours a theme may carry. Kept here, not in `theme`,
+/// because mods build without the GUI; the palette checks it matches.
+pub(crate) const MAX_THEME_AVATARS: usize = 24;
 use consent::{Consent, Grants};
 
 /// Cap on the manifest file: a package-controlled blob read before any wasmtime
@@ -456,7 +460,7 @@ fn parse_theme(v: Option<&serde_json::Value>) -> Theme {
                 .map(|a| {
                     a.iter()
                         .filter_map(|v| v.as_str().and_then(normalize_hex))
-                        .take(crate::theme::MAX_AVATARS)
+                        .take(MAX_THEME_AVATARS)
                         .collect()
                 })
                 .unwrap_or_default();
@@ -6085,7 +6089,7 @@ mod tests {
         let many: Vec<String> = (0..40).map(|i| format!("#0000{i:02x}")).collect();
         let t = super::parse_theme(Some(&serde_json::json!({ "avatars": many })));
         let n = t.entries[0].1.split(',').count();
-        assert_eq!(n, crate::theme::MAX_AVATARS);
+        assert_eq!(n, super::MAX_THEME_AVATARS);
         let t = super::parse_theme(Some(&serde_json::json!({ "avatars": "#aa0000" })));
         assert!(t.entries.is_empty(), "a single string is not a list");
     }

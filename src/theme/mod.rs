@@ -110,6 +110,8 @@ pub struct Palette {
 /// The most avatar colours a palette holds. A theme listing more keeps the
 /// first ones.
 pub const MAX_AVATARS: usize = 24;
+#[cfg(feature = "mods")]
+const _: () = assert!(MAX_AVATARS == crate::mods::MAX_THEME_AVATARS);
 
 /// `colours` as a palette's avatar list: padded, truncated to
 /// [`MAX_AVATARS`]. Empty keeps nothing, so the caller keeps its default.
