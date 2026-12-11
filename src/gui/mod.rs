@@ -33,11 +33,60 @@ fn pal() -> Palette {
 fn palette_from(theme: &[(String, String)]) -> Palette {
     let mut p = Palette::DARK;
     for (role, hex) in theme {
-        if let (Some(r), Some(c)) = (crate::theme::Role::from_name(role), parse_hex(hex)) {
+        if role == "avatars" {
+            // A list, carried as comma-separated hex: as many as the theme
+            // gives. One that parses to nothing keeps the default.
+            let colours: Vec<_> = hex.split(',').filter_map(parse_hex).collect();
+            if !colours.is_empty() {
+                (p.avatars, p.avatar_count) = crate::theme::avatar_list(&colours);
+            }
+        } else if let (Some(r), Some(c)) = (crate::theme::Role::from_name(role), parse_hex(hex)) {
             r.set(&mut p, c);
         }
     }
     p
+}
+
+#[cfg(all(test, feature = "mods"))]
+mod palette_from_tests {
+    use super::*;
+
+    /// The light theme's own avatar list replaces the dark one, and with it
+    /// both the names (on the page) and the initials (on the plate) read.
+    #[test]
+    fn the_light_theme_brings_readable_avatars() {
+        let raw: serde_json::Value = serde_json::from_str(include_str!(
+            "../../docs/mods/examples/light-theme/manifest.json"
+        ))
+        .unwrap();
+        let theme: Vec<(String, String)> = raw["ui"]["theme"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| match v.as_array() {
+                Some(a) => (
+                    k.clone(),
+                    a.iter()
+                        .map(|c| c.as_str().unwrap().trim_start_matches('#'))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                None => (k.clone(), v.as_str().unwrap().to_string()),
+            })
+            .collect();
+        let p = palette_from(&theme);
+        assert_eq!(p.avatars().len(), 12);
+        for &c in p.avatars() {
+            assert!(crate::theme::contrast(c, p.bg_base) >= 4.5, "name {c:?}");
+            assert!(
+                crate::theme::contrast(p.initials_on(c), c) >= 4.5,
+                "initials {c:?}"
+            );
+        }
+        // A theme without the list keeps the dark identity's.
+        let p = palette_from(&[("accent".into(), "4f6bed".into())]);
+        assert_eq!(p.avatars(), Palette::DARK.avatars());
+    }
 }
 
 fn human_size(bytes: i64) -> String {
@@ -1171,8 +1220,9 @@ fn avatar_color(id: &str) -> egui::Color32 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     id.hash(&mut h);
-    let palette = crate::theme::AVATAR;
-    palette[(h.finish() as usize) % palette.len()]
+    let palette = pal();
+    let colours = palette.avatars();
+    colours[(h.finish() as usize) % colours.len()]
 }
 
 /// The colour of an author's name: their avatar plate's, picked by a hash of
@@ -1190,13 +1240,14 @@ fn name_color(enabled: bool, user: &str) -> Option<egui::Color32> {
 /// is none: a coloured plate reads as a person, an empty grey square does not.
 /// `rounding` is `height/2` for a circle, smaller for a rounded square.
 fn paint_initials(painter: &egui::Painter, rect: egui::Rect, id: &str, name: &str, rounding: f32) {
-    painter.rect_filled(rect, rounding, avatar_color(id));
+    let fill = avatar_color(id);
+    painter.rect_filled(rect, rounding, fill);
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         initials_of(name),
         egui::FontId::proportional(rect.height() * 0.42),
-        pal().ink,
+        pal().initials_on(fill),
     );
 }
 
@@ -8411,21 +8462,32 @@ impl Gui {
                     sub.push(r.topic.trim().replace('\n', " "));
                 }
             }
-            // The icons take 2 × 32 plus a join/hang-up label at most.
+            // The icons take 2 × 32 plus a join/hang-up label at most. The
+            // label is laid out in a box that wide: `truncate` cuts at the
+            // width it is given, and a horizontal row would give it all of it,
+            // running the topic under the icons.
             let room = (ui.available_width() - 200.0).max(0.0);
             if !sub.is_empty() && room > 60.0 {
                 let text = format!("· {}", sub.join(" · "));
-                let r = ui.add(
-                    egui::Label::new(egui::RichText::new(&text).color(pal().text_muted))
-                        .truncate()
-                        .selectable(false),
+                let h = ui.spacing().interact_size.y;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(room, h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_max_width(room);
+                        let r = ui.add(
+                            egui::Label::new(egui::RichText::new(&text).color(pal().text_muted))
+                                .truncate()
+                                .selectable(false),
+                        );
+                        let _ = r.on_hover_text(text);
+                    },
                 );
-                let _ = r.on_hover_text(text);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
                 let info_btn = self
-                    .header_icon(ui, "info")
+                    .header_icon(ui, "info", &t!("gui.info"))
                     .on_hover_text(t!("gui.channel_info_hover").to_string());
                 if info_btn.clicked() {
                     self.app.open_channel_info(id.clone());
@@ -8448,7 +8510,7 @@ impl Gui {
                     )
                     .clicked()
                 } else {
-                    self.header_icon(ui, "phone")
+                    self.header_icon(ui, "phone", &t!("gui.call_f2"))
                         .on_hover_text(t!("gui.call_f2").to_string())
                         .clicked()
                 };
@@ -8463,10 +8525,11 @@ impl Gui {
     }
 
     /// A square icon button for the conversation header, frameless until
-    /// hovered, in the muted text colour.
-    fn header_icon(&mut self, ui: &mut egui::Ui, icon: &'static str) -> egui::Response {
+    /// hovered, in the muted text colour. `name` is what a screen reader (and
+    /// a test) calls it.
+    fn header_icon(&mut self, ui: &mut egui::Ui, icon: &'static str, name: &str) -> egui::Response {
         let tex = self.icon_texture(ui.ctx(), icon);
-        ui.add_sized(
+        let r = ui.add_sized(
             [32.0, 32.0],
             egui::Button::image(
                 egui::Image::new(&tex)
@@ -8474,7 +8537,10 @@ impl Gui {
                     .tint(pal().text_secondary),
             )
             .frame(false),
-        )
+        );
+        let enabled = ui.is_enabled();
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
+        r
     }
 
     /// Side panel with the open thread's replies.
@@ -11779,6 +11845,35 @@ mod snapshot_tests {
         let mut h = app_harness(move |ctx| gui.draw(ctx));
         h.run();
         snapshot(&h, "dm_header");
+    }
+
+    /// A topic longer than the header is cut before the Call and Info icons,
+    /// never drawn under them.
+    #[test]
+    fn a_long_topic_stops_before_the_header_icons() {
+        let (_rt, gui) = demo_gui();
+        with_state(&gui, |s| {
+            for c in std::sync::Arc::make_mut(&mut s.channels)
+                .iter_mut()
+                .filter(|c| c.id == "C_ENG")
+            {
+                c.topic = "Company-wide announcements and work-based matters, ".repeat(6);
+            }
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        use egui_kittest::kittest::Queryable;
+        let topic = h
+            .get_by_label_contains("Company-wide")
+            .bounding_box()
+            .unwrap();
+        let info = h.get_by_label("Info").bounding_box().unwrap();
+        assert!(
+            topic.x1 <= info.x0,
+            "the topic ends at {} but Info starts at {}",
+            topic.x1,
+            info.x0
+        );
     }
 
     /// A grouped message (same author, just after) has no avatar, but its text

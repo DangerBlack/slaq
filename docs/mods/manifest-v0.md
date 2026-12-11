@@ -390,6 +390,17 @@ unknown role or a malformed value is ignored, so a partial theme is fine, and th
 host does not police contrast — a theme that makes the app unreadable is the
 user's to remove.
 
+One key is a list: `avatars`, the fills of the people's avatar plates, as many
+as the theme likes (the host keeps the first 24). Each person gets one of them,
+picked by a hash of their user id, and their name in messages takes the same
+colour. A theme without it keeps the default list; a light theme should bring
+its own, darker one (the initials switch to `text_on_accent` when that reads
+better on the plate). Older hosts ignore the key.
+
+```json
+"avatars": ["#c2410c", "#be185d", "#7e22ce", "#1d4ed8", "#047857"]
+```
+
 Declaring a non-empty `settings` array requires `ui.settings` (the tab that
 renders it). The host rejects a manifest that contributes UI, or settings,
 without the matching capability.

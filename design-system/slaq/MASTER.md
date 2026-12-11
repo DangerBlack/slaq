@@ -129,8 +129,14 @@ After a message's reactions comes one more pill of the same shape, the
   "Join" (accent) and "Hang up" (danger) stay words, since they say state.
 - **Sidebar "Unread"** is a foldable section like the folders (arrow, name,
   count); a conversation listed there is left out of its folder below.
-- **Author names** take their avatar plate's colour (hash of the user id, so
-  one colour per person everywhere), dark theme only; Settings can turn it off.
+- **Avatar colours** are part of the palette: a list of any length
+  (`Palette::avatars`, up to 24; the dark identity has 12 pastels). A person
+  gets one by a hash of their user id; their initials take `ink` or
+  `text_on_accent`, whichever reads better on it. A theme brings its own list
+  (`ui.theme.avatars`); the light theme's is darker.
+- **Author names** take their avatar's colour, so a person has one colour
+  everywhere; on a theme whose list does not read on its page the name is
+  darkened (or lightened) to 4.5:1. Settings can turn it off.
 - **Image loading**: a `bg_elevated` box with the image's own proportions
   (`original_w`/`original_h`) and its name and size inside, so nothing jumps.
 - **Icons** are painted PNGs (Lucide, ISC). Emoji are used only where the emoji

@@ -100,9 +100,68 @@ pub struct Palette {
     // A full-screen dim behind modals/lightboxes, and the error-toast fill.
     pub scrim: Color32,
     pub danger_bg: Color32,
+    // People: the fills of the avatar plates (and the colour of their names),
+    // one picked per person by a hash of their id. A theme sets as many as it
+    // likes, up to [`MAX_AVATARS`]; only the first `avatar_count` are used.
+    pub avatars: [Color32; MAX_AVATARS],
+    pub avatar_count: u8,
 }
 
+/// The most avatar colours a palette holds. A theme listing more keeps the
+/// first ones.
+pub const MAX_AVATARS: usize = 24;
+
+/// `colours` as a palette's avatar list: padded, truncated to
+/// [`MAX_AVATARS`]. Empty keeps nothing, so the caller keeps its default.
+pub const fn avatar_list(colours: &[Color32]) -> ([Color32; MAX_AVATARS], u8) {
+    let mut out = [Color32::TRANSPARENT; MAX_AVATARS];
+    let mut i = 0;
+    while i < colours.len() && i < MAX_AVATARS {
+        out[i] = colours[i];
+        i += 1;
+    }
+    (out, i as u8)
+}
+
+/// The dark identity's avatar fills: muted pastels that sit calmly on the
+/// dark surface, under dark initials.
+const DARK_AVATARS: [Color32; 12] = [
+    rgb(0xE8, 0xA0, 0x7A),
+    rgb(0xD9, 0x8F, 0xB0),
+    rgb(0xB2, 0x9D, 0xE0),
+    rgb(0x8F, 0xB8, 0xE0),
+    rgb(0x8F, 0xD0, 0xB6),
+    rgb(0xE0, 0xCB, 0x8A),
+    rgb(0xE0, 0x9A, 0x9A),
+    rgb(0x9A, 0xC4, 0xD9),
+    rgb(0xB5, 0xD6, 0x8F),
+    rgb(0xD8, 0xA8, 0xE0),
+    rgb(0xC9, 0xB8, 0x9A),
+    rgb(0x8F, 0xC9, 0xC4),
+];
+const DARK_AVATAR_LIST: ([Color32; MAX_AVATARS], u8) = avatar_list(&DARK_AVATARS);
+
 impl Palette {
+    /// The avatar colours in force: never empty (an emptied list falls back
+    /// to the dark identity's).
+    pub fn avatars(&self) -> &[Color32] {
+        match self.avatar_count as usize {
+            0 => &DARK_AVATARS,
+            n => &self.avatars[..n.min(MAX_AVATARS)],
+        }
+    }
+
+    /// The text colour for initials on an avatar plate of colour `fill`:
+    /// whichever of `ink` and `text_on_accent` stands out more on it, so a
+    /// dark plate from a light theme gets light initials.
+    pub fn initials_on(&self, fill: Color32) -> Color32 {
+        if contrast(self.ink, fill) >= contrast(self.text_on_accent, fill) {
+            self.ink
+        } else {
+            self.text_on_accent
+        }
+    }
+
     /// The dark identity. See the module docs; the contrast test guards it.
     pub const DARK: Palette = Palette {
         bg_base: rgb(0x0B, 0x0E, 0x14),
@@ -149,6 +208,8 @@ impl Palette {
 
         scrim: rgb(0x00, 0x00, 0x00),
         danger_bg: rgb(0x3A, 0x1E, 0x1E),
+        avatars: DARK_AVATAR_LIST.0,
+        avatar_count: DARK_AVATAR_LIST.1,
     };
 
     /// A translucent tint of the accent, for selection and highlight fills.
@@ -315,21 +376,6 @@ roles! {
     DangerBg => danger_bg,
 }
 
-/// Avatar fills, chosen per user by a hash of the id.
-///
-/// Muted pastels that sit calmly on the dark surface; the initials are drawn in
-/// a dark ink over them, so each must stay light.
-pub const AVATAR: [Color32; 8] = [
-    rgb(0xE8, 0xA0, 0x7A),
-    rgb(0xD9, 0x8F, 0xB0),
-    rgb(0xB2, 0x9D, 0xE0),
-    rgb(0x8F, 0xB8, 0xE0),
-    rgb(0x8F, 0xD0, 0xB6),
-    rgb(0xE0, 0xCB, 0x8A),
-    rgb(0xE0, 0x9A, 0x9A),
-    rgb(0x9A, 0xC4, 0xD9),
-];
-
 /// WCAG 2.1 relative luminance of an sRGB colour.
 pub fn luminance(c: Color32) -> f32 {
     fn lin(v: u8) -> f32 {
@@ -371,12 +417,24 @@ pub fn readable_on(c: Color32, bg: Color32, min: f32) -> Color32 {
 mod tests {
     use super::*;
 
+    /// The dark identity's plates carry readable initials, and its colours
+    /// read as names on its page without any adjustment.
+    #[test]
+    fn dark_avatars_read_as_plates_and_names() {
+        let p = Palette::DARK;
+        assert!(p.avatars().len() >= 8);
+        for &c in p.avatars() {
+            assert!(contrast(p.initials_on(c), c) >= 4.5, "initials on {c:?}");
+            assert!(contrast(c, p.bg_base) >= 4.5, "name {c:?}");
+        }
+    }
+
     /// Every avatar colour, used as a name colour, reads on both themes'
     /// backgrounds once passed through `readable_on`.
     #[test]
     fn name_colours_read_on_dark_and_light() {
         for bg in [Palette::DARK.bg_base, Color32::WHITE, rgb(0xF6, 0xF7, 0xF9)] {
-            for c in AVATAR {
+            for &c in Palette::DARK.avatars() {
                 let r = readable_on(c, bg, 4.5);
                 assert!(contrast(r, bg) >= 4.5, "{c:?} on {bg:?} gives {r:?}");
             }

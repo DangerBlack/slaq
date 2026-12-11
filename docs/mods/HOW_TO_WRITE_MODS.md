@@ -145,7 +145,7 @@ only `get`/`set` — a mod can't free space yet, so don't let it grow unbounded.
 | `ui.composer_action` | `ui-set-composer-text` (needs `messages.read`) → `on-composer-action` | `ui.composerActions: [{id,label}]` |
 | `ui.view` | `set-view-content(view, blocks)` in a sidebar view | `ui.views: [{id,label}]` |
 | `ui.dialog` | `ui-show-dialog` / `ui-close-dialog` → `on-dialog-action` | — (call at runtime) |
-| `ui.theme` | role → `#rrggbb` palette overrides | `ui.theme: {"accent":"#ff0066", …}` |
+| `ui.theme` | role → `#rrggbb` palette overrides, plus an `avatars` list | `ui.theme: {"accent":"#ff0066", "avatars":["#c2410c", …], …}` |
 | `ui.settings` | renders the `settings` form tab | — (required if `settings` non-empty) |
 | `notify` | `notify-post(title, body)` desktop notification | — |
 
