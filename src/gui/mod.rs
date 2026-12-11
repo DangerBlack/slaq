@@ -1176,11 +1176,12 @@ fn avatar_color(id: &str) -> egui::Color32 {
 }
 
 /// The colour of an author's name: their avatar plate's, picked by a hash of
-/// their id, so a person has one colour everywhere. Only on a dark theme,
-/// where the pastel palette reads; `None` means the default text colour.
+/// their id, so a person has one colour everywhere. On a light theme the
+/// pastel is darkened until it reads (AA, 4.5:1); `None` means the default
+/// text colour.
 fn name_color(enabled: bool, user: &str) -> Option<egui::Color32> {
-    let dark = pal().bg_base.r() < 0x80;
-    (enabled && dark && !user.is_empty()).then(|| avatar_color(user))
+    (enabled && !user.is_empty())
+        .then(|| crate::theme::readable_on(avatar_color(user), pal().bg_base, 4.5))
 }
 
 /// Paints a plate with a person's initials.
@@ -11916,7 +11917,6 @@ mod snapshot_tests {
         for _ in 0..3 {
             h.run();
         }
-        use egui_kittest::kittest::Queryable;
         assert!(
             h.state().scrolled_back,
             "the list should still be reading back"

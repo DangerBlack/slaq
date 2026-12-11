@@ -330,27 +330,57 @@ pub const AVATAR: [Color32; 8] = [
     rgb(0x9A, 0xC4, 0xD9),
 ];
 
+/// WCAG 2.1 relative luminance of an sRGB colour.
+pub fn luminance(c: Color32) -> f32 {
+    fn lin(v: u8) -> f32 {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+/// WCAG 2.1 contrast ratio between two colours (1 to 21).
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (x, y) = (luminance(a), luminance(b));
+    let (hi, lo) = if x > y { (x, y) } else { (y, x) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// `c`, darkened on a light background or lightened on a dark one in small
+/// steps until it reaches `min` contrast with `bg`: the same hue, readable on
+/// either theme.
+pub fn readable_on(c: Color32, bg: Color32, min: f32) -> Color32 {
+    let toward = if luminance(bg) > 0.5 { 0.0 } else { 255.0 };
+    let mut out = c;
+    for step in 1..=20 {
+        if contrast(out, bg) >= min {
+            break;
+        }
+        let k = step as f32 / 20.0;
+        let mix = |v: u8| (v as f32 + (toward - v as f32) * k).round() as u8;
+        out = Color32::from_rgb(mix(c.r()), mix(c.g()), mix(c.b()));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// WCAG 2.1 relative luminance of an sRGB colour.
-    fn luminance(c: Color32) -> f32 {
-        fn lin(v: u8) -> f32 {
-            let v = v as f32 / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
+    /// Every avatar colour, used as a name colour, reads on both themes'
+    /// backgrounds once passed through `readable_on`.
+    #[test]
+    fn name_colours_read_on_dark_and_light() {
+        for bg in [Palette::DARK.bg_base, Color32::WHITE, rgb(0xF6, 0xF7, 0xF9)] {
+            for c in AVATAR {
+                let r = readable_on(c, bg, 4.5);
+                assert!(contrast(r, bg) >= 4.5, "{c:?} on {bg:?} gives {r:?}");
             }
         }
-        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
-    }
-
-    fn contrast(a: Color32, b: Color32) -> f32 {
-        let (x, y) = (luminance(a), luminance(b));
-        let (hi, lo) = if x > y { (x, y) } else { (y, x) };
-        (hi + 0.05) / (lo + 0.05)
     }
 
     /// Every pair a reader actually meets, with the ratio AA asks for.
