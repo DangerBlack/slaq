@@ -818,6 +818,10 @@ pub struct AppState {
     /// applies to what is on screen, so a shifted sidebar index cannot make it
     /// page the wrong conversation.
     pub messages_channel: Option<String>,
+    /// Where the "New" line goes: the conversation and how far it had been
+    /// read when it was opened. Taken before `conversations.mark` moves the
+    /// marker, or the line would vanish the moment the conversation opens.
+    pub new_since: Option<(String, String)>,
     /// The loaded mods, if the `mods` feature is on and any are installed.
     /// The mod host, shared as `Arc<Host>` (not `Arc<Mutex<Host>>`): its dispatch
     /// methods take `&self` and lock only their own small cache, so mods run
@@ -6926,6 +6930,9 @@ impl App {
             channels[index].mentions = 0;
             let id = s.channels[index].id.clone();
             let changed = prev.as_deref() != Some(id.as_str());
+            if changed {
+                s.new_since = Some((id.clone(), s.channels[index].last_read.clone()));
+            }
             (id, changed)
         };
         #[cfg(not(feature = "mods"))]
@@ -7527,6 +7534,14 @@ impl App {
             if let Some(c) = Arc::make_mut(&mut s.channels).get_mut(index) {
                 c.unread = false;
                 c.mentions = 0;
+            }
+            if s.new_since.as_ref().map(|(c, _)| c.as_str()) != Some(id.as_str()) {
+                let read = s
+                    .channels
+                    .get(index)
+                    .map(|c| c.last_read.clone())
+                    .unwrap_or_default();
+                s.new_since = Some((id.clone(), read));
             }
             wake(&s);
         }

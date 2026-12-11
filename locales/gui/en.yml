@@ -273,3 +273,7 @@ gui:
   mods_secrets_keep: "Keep for this version"
   mods_secrets_forget: "Forget"
   mods_secrets_later: "Not now"
+  new_messages: "New"
+  to_latest: "Back to the latest messages"
+  new_count: "%{n} new"
+  composer_emoji_hover: "Emoji"

@@ -900,6 +900,29 @@ mod sidebar_persist_tests {
     }
 }
 
+/// The "New" line above the first message that arrived after the
+/// conversation was last read: a rule in the danger colour with the label on
+/// the right, as in the official client. One exact-width allocation, for the
+/// same reason as [`day_divider`].
+fn new_divider(ui: &mut egui::Ui) {
+    ui.add_space(6.0);
+    let font = egui::FontId::new(11.0, egui::FontFamily::Proportional);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(t!("gui.new_messages").to_string(), font, pal().danger);
+    let sz = galley.size();
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), sz.y), egui::Sense::hover());
+    let tx = rect.right() - sz.x;
+    ui.painter().hline(
+        rect.left()..=(tx - 8.0).max(rect.left()),
+        rect.center().y,
+        egui::Stroke::new(1.0_f32, pal().danger),
+    );
+    ui.painter()
+        .galley(egui::pos2(tx, rect.top()), galley, pal().danger);
+}
+
 /// A date header between two days in the conversation, like the official
 /// client: a muted, centred label with a hairline rule on each side. The label
 /// is `today`/`yesterday`/the full date (`app::format_day`).
@@ -1634,6 +1657,9 @@ struct Snapshot {
     jump_channel: Option<String>,
     /// The conversation the loaded messages belong to, by id.
     messages_channel: Option<String>,
+    /// The conversation and its read marker when it was opened: where the
+    /// "New" line goes.
+    new_since: Option<(String, String)>,
     /// Mod decorations to render under messages, by channel and then `ts`.
     decorations: Arc<HashMap<String, HashMap<String, Vec<String>>>>,
     /// The mods' message actions, for the hover toolbar.
@@ -1819,6 +1845,7 @@ impl Snapshot {
         self.jump_ts = s.jump_to_ts.clone();
         self.jump_channel = s.jump_channel.clone();
         self.messages_channel = s.messages_channel.clone();
+        self.new_since = s.new_since.clone();
         self.ui_scale = s.ui_scale;
         self.sidebar_width = s.sidebar_width;
         self.desktop_notifications = s.desktop_notifications;
@@ -2291,6 +2318,9 @@ struct Gui {
     viewing: Option<(String, String, String)>,
     /// True when reading back: it suspends the anchoring to the bottom.
     scrolled_back: bool,
+    /// The newest message when the list was scrolled back: what arrived after
+    /// it is counted on the "back to the latest" button.
+    back_last_ts: Option<String>,
     /// The jump target the counters below refer to; resetting it is what makes
     /// a repeated jump to the same `ts` start its budget over.
     jump_target: Option<String>,
@@ -3427,160 +3457,198 @@ impl Gui {
                     App::invoke_mod_composer_action(self.app.state().clone(), mid, aid, ch, draft);
                 }
             }
-            ui.horizontal(|ui| {
-                // The box width, estimated *before* the buttons, so the wrapped
-                // height — and so the height the buttons anchor to — is known when
-                // they are placed.
-                let est = (ui.available_width()
-                    - 3.0 * COMPOSER_BTN_W
-                    - 3.0 * ui.spacing().item_spacing.x
-                    - 8.0)
-                    .max(80.0);
-                let (h, bounded) = composer_box(ui, &self.input, est);
-                // A file can also be dragged onto the window, but without a
-                // button that is not discoverable. It is the same Lucide set as
-                // the other composer icons — not an emoji, which renders in
-                // whatever colour the font has.
-                let attach_tex = self.icon_texture(ui.ctx(), "paperclip");
-                let attach_icon = egui::Image::new(&attach_tex)
-                    .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                    .tint(ui.visuals().text_color());
-                if composer_button(ui, h, |ui| {
-                    ui.add_sized(
-                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                        egui::Button::image(attach_icon),
-                    )
-                    .on_hover_text(t!("gui.attach_file_hover").to_string())
-                    .clicked()
-                }) {
-                    self.pick_file(None);
-                }
-                let width = (ui.available_width()
-                    - 2.0 * COMPOSER_BTN_W
-                    - 2.0 * ui.spacing().item_spacing.x
-                    - 8.0)
-                    .max(80.0);
-                // The completion keys have to be taken **before** the
-                // `TextEdit` sees them: otherwise Enter sends the message,
-                // Tab moves the focus and neither of them picks the entry.
-                self.handle_paste(ui, None);
-                let owner = main_composer_id();
-                let action = self.completion_keys(ui, owner);
+            // One rounded bar holding the field and its buttons, as in most
+            // chat apps: the parts read as one control, not a form.
+            egui::Frame::none()
+                .fill(pal().bg_input)
+                .stroke(egui::Stroke::new(1.0_f32, pal().border_strong))
+                .rounding(10.0)
+                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        // The box width, estimated *before* the buttons, so the wrapped
+                        // height — and so the height the buttons anchor to — is known when
+                        // they are placed.
+                        let est = (ui.available_width()
+                            - 4.0 * COMPOSER_BTN_W
+                            - 4.0 * ui.spacing().item_spacing.x
+                            - 8.0)
+                            .max(80.0);
+                        let (h, bounded) = composer_box(ui, &self.input, est);
+                        // A file can also be dragged onto the window, but without a
+                        // button that is not discoverable. It is the same Lucide set as
+                        // the other composer icons — not an emoji, which renders in
+                        // whatever colour the font has.
+                        let attach_tex = self.icon_texture(ui.ctx(), "paperclip");
+                        let attach_icon = egui::Image::new(&attach_tex)
+                            .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                            .tint(ui.visuals().text_color());
+                        if composer_button(ui, h, |ui| {
+                            ui.add_sized(
+                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                egui::Button::image(attach_icon).frame(false),
+                            )
+                            .on_hover_text(t!("gui.attach_file_hover").to_string())
+                            .clicked()
+                        }) {
+                            self.pick_file(None);
+                        }
+                        let width = (ui.available_width()
+                            - 3.0 * COMPOSER_BTN_W
+                            - 3.0 * ui.spacing().item_spacing.x
+                            - 8.0)
+                            .max(80.0);
+                        // The completion keys have to be taken **before** the
+                        // `TextEdit` sees them: otherwise Enter sends the message,
+                        // Tab moves the focus and neither of them picks the entry.
+                        self.handle_paste(ui, None);
+                        let owner = main_composer_id();
+                        let action = self.completion_keys(ui, owner);
 
-                // A `TextEdit` gets only a *floor* from `min_size`: left alone it
-                // grows to fit all the text, making the row (and the panel) as tall
-                // as the post — the buttons, which anchor to the row's bottom, then
-                // went off the panel. Past the row cap (`composer_box`), bound it and
-                // scroll inside; up to the cap the rendering is unchanged.
-                let lock = self.complete_owner == Some(owner) && !self.complete_items.is_empty();
-                // Who the message goes to, in the field itself ("Message
-                // #general", "Message Ana Rossi"): the key hint for a new line
-                // moved to the field's hover text.
-                let hint = match self.current_channel() {
-                    Some(id) => {
-                        t!("gui.composer_hint_to", to = self.conversation_name(&id)).to_string()
-                    }
-                    None => t!("gui.composer_hint").to_string(),
-                };
-                let mut text_edit = |ui: &mut egui::Ui| {
-                    egui::TextEdit::multiline(&mut self.input)
-                        // A **fixed** id, not the auto one: rows can appear and
-                        // disappear *above* the composer (the "X is typing…"
-                        // line, the edit banner, a mod's action row), and every
-                        // widget after them shifts down a slot. The auto id
-                        // moves with the slot, so egui took the typed-in field
-                        // for a new one and dropped the focus mid-sentence. A
-                        // global `Id::new` and not `id_salt`: past the row cap
-                        // the field moves inside a `ScrollArea`, whose extra `Ui`
-                        // layer would re-salt it.
-                        .id(owner)
-                        .desired_rows(1)
-                        .desired_width(width)
-                        // With the popup open Tab has to pick the entry, not move
-                        // the focus: egui intercepts it at the start of the frame,
-                        // before it can be consumed, and `lock_focus` is the only way
-                        // to stop it.
-                        .lock_focus(lock)
-                        .min_size(egui::vec2(width, h))
-                        .hint_text(hint.as_str())
-                        .show(ui)
-                };
-                let (out, viewport) = if bounded {
-                    let area = egui::ScrollArea::vertical()
-                        .id_salt("composer_scroll")
-                        .max_height(h)
-                        .show(ui, |ui| text_edit(ui));
-                    (area.inner, area.inner_rect)
-                } else {
-                    let out = text_edit(ui);
-                    let rect = out.response.rect;
-                    (out, rect)
-                };
-                // The new-line key, for whoever looks for it, on the empty field.
-                let resp = if self.input.is_empty() {
-                    out.response
-                        .on_hover_text(t!("gui.composer_newline_tip").to_string())
-                } else {
-                    out.response
-                };
-                // Anchor the mention popup and the drop zone to the box (a scroll
-                // area's **viewport**, not its possibly taller content).
-                self.composer_rect = viewport;
-                self.composer_id = Some(resp.id);
-                // The conversation was just opened: take the caret, and put it
-                // **after** whatever is already in the box. A `TextEdit` that
-                // gains focus while empty stores a caret at 0, and the
-                // conversation's saved draft is restored right after: without
-                // this you would be typing at the start of your own draft.
-                if self.composer_focus {
-                    resp.request_focus();
-                    self.set_cursor(ui.ctx(), self.input.chars().count());
-                    self.composer_focus = false;
-                }
+                        // A `TextEdit` gets only a *floor* from `min_size`: left alone it
+                        // grows to fit all the text, making the row (and the panel) as tall
+                        // as the post — the buttons, which anchor to the row's bottom, then
+                        // went off the panel. Past the row cap (`composer_box`), bound it and
+                        // scroll inside; up to the cap the rendering is unchanged.
+                        let lock =
+                            self.complete_owner == Some(owner) && !self.complete_items.is_empty();
+                        // Who the message goes to, in the field itself ("Message
+                        // #general", "Message Ana Rossi"): the key hint for a new line
+                        // moved to the field's hover text.
+                        let hint = match self.current_channel() {
+                            Some(id) => {
+                                t!("gui.composer_hint_to", to = self.conversation_name(&id))
+                                    .to_string()
+                            }
+                            None => t!("gui.composer_hint").to_string(),
+                        };
+                        let mut text_edit = |ui: &mut egui::Ui| {
+                            egui::TextEdit::multiline(&mut self.input)
+                                // A **fixed** id, not the auto one: rows can appear and
+                                // disappear *above* the composer (the "X is typing…"
+                                // line, the edit banner, a mod's action row), and every
+                                // widget after them shifts down a slot. The auto id
+                                // moves with the slot, so egui took the typed-in field
+                                // for a new one and dropped the focus mid-sentence. A
+                                // global `Id::new` and not `id_salt`: past the row cap
+                                // the field moves inside a `ScrollArea`, whose extra `Ui`
+                                // layer would re-salt it.
+                                .id(owner)
+                                .desired_rows(1)
+                                .desired_width(width)
+                                // With the popup open Tab has to pick the entry, not move
+                                // the focus: egui intercepts it at the start of the frame,
+                                // before it can be consumed, and `lock_focus` is the only way
+                                // to stop it.
+                                .lock_focus(lock)
+                                .min_size(egui::vec2(width, h))
+                                .hint_text(hint.as_str())
+                                // The bar around it is the frame.
+                                .frame(false)
+                                .show(ui)
+                        };
+                        let (out, viewport) = if bounded {
+                            let area = egui::ScrollArea::vertical()
+                                .id_salt("composer_scroll")
+                                .max_height(h)
+                                .show(ui, |ui| text_edit(ui));
+                            (area.inner, area.inner_rect)
+                        } else {
+                            let out = text_edit(ui);
+                            let rect = out.response.rect;
+                            (out, rect)
+                        };
+                        // The new-line key, for whoever looks for it, on the empty field.
+                        let resp = if self.input.is_empty() {
+                            out.response
+                                .on_hover_text(t!("gui.composer_newline_tip").to_string())
+                        } else {
+                            out.response
+                        };
+                        // Anchor the mention popup and the drop zone to the box (a scroll
+                        // area's **viewport**, not its possibly taller content).
+                        self.composer_rect = viewport;
+                        self.composer_id = Some(resp.id);
+                        // The conversation was just opened: take the caret, and put it
+                        // **after** whatever is already in the box. A `TextEdit` that
+                        // gains focus while empty stores a caret at 0, and the
+                        // conversation's saved draft is restored right after: without
+                        // this you would be typing at the start of your own draft.
+                        if self.composer_focus {
+                            resp.request_focus();
+                            self.set_cursor(ui.ctx(), self.input.chars().count());
+                            self.composer_focus = false;
+                        }
 
-                let cursor = out
-                    .cursor_range
-                    .map(|c| c.primary.ccursor.index)
-                    .unwrap_or_else(|| self.input.chars().count());
-                self.completion_update(ui, owner, cursor, resp.has_focus());
-                let consumed = self.completion_draw(ui, owner, action);
+                        let cursor = out
+                            .cursor_range
+                            .map(|c| c.primary.ccursor.index)
+                            .unwrap_or_else(|| self.input.chars().count());
+                        self.completion_update(ui, owner, cursor, resp.has_focus());
+                        let consumed = self.completion_draw(ui, owner, action);
 
-                let clock_clicked = composer_button(ui, h, |ui| {
-                    let tex = self.icon_texture(ui.ctx(), "clock");
-                    ui.add_sized(
-                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                        egui::Button::image(
-                            egui::Image::new(&tex)
-                                .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                                .tint(ui.visuals().text_color()),
-                        ),
-                    )
-                    .on_hover_text(t!("gui.schedule_hover").to_string())
-                    .clicked()
+                        let emoji = composer_button(ui, h, |ui| {
+                            let tex = self.icon_texture(ui.ctx(), "smile-plus");
+                            ui.add_sized(
+                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                egui::Button::image(
+                                    egui::Image::new(&tex)
+                                        .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                                        .tint(ui.visuals().text_color()),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(t!("gui.composer_emoji_hover").to_string())
+                        });
+                        if emoji.clicked() {
+                            // An empty `ts` makes the picker type into the composer
+                            // instead of reacting to a message.
+                            self.emoji_popup = Some(EmojiPopup {
+                                toolbar_id: egui::Id::new("composer-emoji"),
+                                channel: self.current_channel().unwrap_or_default(),
+                                ts: String::new(),
+                                anchor: emoji.rect,
+                            });
+                        }
+                        let clock_clicked = composer_button(ui, h, |ui| {
+                            let tex = self.icon_texture(ui.ctx(), "clock");
+                            ui.add_sized(
+                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                egui::Button::image(
+                                    egui::Image::new(&tex)
+                                        .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                                        .tint(ui.visuals().text_color()),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(t!("gui.schedule_hover").to_string())
+                            .clicked()
+                        });
+                        if clock_clicked && !self.input.trim().is_empty() {
+                            self.schedule_open = true;
+                        }
+                        let send_tex = self.icon_texture(ui.ctx(), "send");
+                        let send_icon = egui::Image::new(&send_tex)
+                            .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                            .tint(pal().text_on_accent);
+                        let send_clicked = composer_button(ui, h, |ui| {
+                            ui.add_sized(
+                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                egui::Button::image(send_icon)
+                                    .fill(pal().accent)
+                                    .rounding(8.0),
+                            )
+                            .on_hover_text(t!("gui.send_hover").to_string())
+                            .clicked()
+                        });
+                        if (send_clicked || (!consumed && sent(&resp, ui)))
+                            && !self.input.trim().is_empty()
+                        {
+                            self.send();
+                            resp.request_focus();
+                        }
+                    });
                 });
-                if clock_clicked && !self.input.trim().is_empty() {
-                    self.schedule_open = true;
-                }
-                let send_tex = self.icon_texture(ui.ctx(), "send");
-                let send_icon = egui::Image::new(&send_tex)
-                    .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                    .tint(pal().text_on_accent);
-                let send_clicked = composer_button(ui, h, |ui| {
-                    ui.add_sized(
-                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                        egui::Button::image(send_icon)
-                            .fill(pal().accent)
-                            .rounding(8.0),
-                    )
-                    .on_hover_text(t!("gui.send_hover").to_string())
-                    .clicked()
-                });
-                if (send_clicked || (!consumed && sent(&resp, ui))) && !self.input.trim().is_empty()
-                {
-                    self.send();
-                    resp.request_focus();
-                }
-            });
             ui.add_space(4.0);
         });
 
@@ -3713,8 +3781,28 @@ impl Gui {
                         .inner_margin(egui::Margin::symmetric(12.0, 8.0))
                         .show(ui, |ui| {
                             let mut prev: Option<&MessageEntry> = None;
+                            // The first message newer than the read marker the
+                            // conversation had when it was opened, not ours.
+                            let new_from = self
+                                .snap
+                                .new_since
+                                .as_ref()
+                                .filter(|(c, read)| {
+                                    Some(c) == self.snap.messages_channel.as_ref()
+                                        && !read.is_empty()
+                                })
+                                .and_then(|(_, read)| {
+                                    messages
+                                        .iter()
+                                        .find(|m| {
+                                            m.user != self.snap.me
+                                                && crate::app::is_newer(&m.ts, read)
+                                        })
+                                        .map(|m| m.ts.clone())
+                                });
                             for m in &messages {
-                                let continuation = is_continuation(prev, m);
+                                let is_new = new_from.as_deref() == Some(m.ts.as_str());
+                                let continuation = is_continuation(prev, m) && !is_new;
                                 // A date header before the first message and at
                                 // every local-day change, like the official client.
                                 let new_day =
@@ -3724,6 +3812,9 @@ impl Gui {
                                     };
                                 if new_day {
                                     day_divider(ui, &m.ts);
+                                }
+                                if is_new {
+                                    new_divider(ui);
                                 }
                                 let rect = ui
                                     .scope(|ui| {
@@ -3842,6 +3933,11 @@ impl Gui {
             let scrollable = out.content_size.y > out.inner_rect.height();
             self.scrolled_back = scrollable
                 && out.state.offset.y + out.inner_rect.height() < out.content_size.y - 40.0;
+            if self.scrolled_back && jump.is_none() {
+                self.to_latest_button(ui, &out);
+            } else {
+                self.back_last_ts = None;
+            }
 
             // The previous stretch has arrived: we move down by however much the
             // content grew, so the same message stays under your eyes.
@@ -4022,6 +4118,7 @@ impl Gui {
             emoji_popup: None,
             viewing: None,
             scrolled_back: false,
+            back_last_ts: None,
             jump_target: None,
             jump_attempts: 0,
             jump_frames: 0,
@@ -4532,6 +4629,23 @@ impl Gui {
         });
     }
 
+    /// What picking an emoji in the picker does: with a message `ts` it
+    /// toggles that reaction; with none (opened from the composer) it types
+    /// `:name:` into the draft, after a space when one is needed.
+    fn emoji_pick(&mut self, channel: &str, ts: &str, name: impl Into<String>) {
+        let name = name.into();
+        if ts.is_empty() {
+            if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
+                self.input.push(' ');
+            }
+            self.input.push_str(&format!(":{name}: "));
+            self.composer_focus = true;
+        } else {
+            self.app
+                .toggle_reaction(channel.to_string(), ts.to_string(), name, false);
+        }
+    }
+
     /// The emoji picker: the most used emoji, plus a search across all of them.
     ///
     /// It is the body of the standalone emoji popup. Picking one toggles the
@@ -4549,12 +4663,7 @@ impl Gui {
         ui.horizontal_wrapped(|ui| {
             for name in QUICK_REACTIONS {
                 if self.emoji_button(ui, name) {
-                    self.app.toggle_reaction(
-                        channel.to_string(),
-                        ts.to_string(),
-                        name.to_string(),
-                        false,
-                    );
+                    self.emoji_pick(channel, ts, name.to_string());
                 }
             }
         });
@@ -4592,12 +4701,7 @@ impl Gui {
                                 None => false,
                             };
                             if clicked {
-                                self.app.toggle_reaction(
-                                    channel.to_string(),
-                                    ts.to_string(),
-                                    name,
-                                    false,
-                                );
+                                self.emoji_pick(channel, ts, name);
                             }
                         }
                         let found: Vec<String> = mrkdwn::all_emoji()
@@ -4607,12 +4711,7 @@ impl Gui {
                             .collect();
                         for name in found {
                             if self.emoji_button(ui, &name) {
-                                self.app.toggle_reaction(
-                                    channel.to_string(),
-                                    ts.to_string(),
-                                    name,
-                                    false,
-                                );
+                                self.emoji_pick(channel, ts, name);
                             }
                         }
                     });
@@ -8265,114 +8364,123 @@ impl Gui {
                 let msgs = std::mem::take(&mut self.snap.thread_messages);
                 egui::TopBottomPanel::bottom("thread_input").show_inside(ui, |ui| {
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        // See the main composer: the height comes from the **wrapped**
-                        // text, measured with the box width estimated before the
-                        // buttons (which anchor to it).
-                        let est = (ui.available_width()
-                            - 2.0 * COMPOSER_BTN_W
-                            - 2.0 * ui.spacing().item_spacing.x
-                            - 8.0)
-                            .max(60.0);
-                        let (h, bounded) = composer_box(ui, &self.thread_input, est);
-                        // The thread wants its own button too: without it, an
-                        // attachment could not end up in there by any means.
-                        self.handle_paste(ui, self.snap.thread_parent.clone());
-                        let attach_tex = self.icon_texture(ui.ctx(), "paperclip");
-                        let attach_icon = egui::Image::new(&attach_tex)
-                            .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                            .tint(ui.visuals().text_color());
-                        if composer_button(ui, h, |ui| {
-                            ui.add_sized(
-                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                                egui::Button::image(attach_icon),
-                            )
-                            .on_hover_text(t!("gui.attach_to_thread_hover").to_string())
-                            .clicked()
-                        }) {
-                            let parent = self.snap.thread_parent.clone();
-                            self.pick_file(parent);
-                        }
-                        let w = (ui.available_width()
-                            - COMPOSER_BTN_W
-                            - ui.spacing().item_spacing.x
-                            - 8.0)
-                            .max(60.0);
-                        // Same mention (`@`) and channel (`#`) completion as the
-                        // main composer: the keys are taken before the TextEdit
-                        // so Enter/Tab pick an entry instead of sending.
-                        let owner = thread_composer_id();
-                        let action = self.completion_keys(ui, owner);
-                        // Bound the box past the row cap (see the main composer):
-                        // the thread panel is narrow, so a long reply wraps into
-                        // more lines and used to make the row taller than the panel,
-                        // pushing Send off it. A normal reply is unchanged.
-                        let lock =
-                            self.complete_owner == Some(owner) && !self.complete_items.is_empty();
-                        let hint = t!("gui.reply_in_thread_hint").to_string();
-                        let mut text_edit = |ui: &mut egui::Ui| {
-                            egui::TextEdit::multiline(&mut self.thread_input)
-                                // Fixed id: see the main composer. The thread
-                                // composer shares the frame with it, so the two
-                                // must not collide.
-                                .id(owner)
-                                .desired_rows(1)
-                                .desired_width(w)
-                                .lock_focus(lock)
-                                .min_size(egui::vec2(w, h))
-                                .hint_text(hint.as_str())
-                                .show(ui)
-                        };
-                        let (out, viewport) = if bounded {
-                            let area = egui::ScrollArea::vertical()
-                                .id_salt("thread_composer_scroll")
-                                .max_height(h)
-                                .show(ui, |ui| text_edit(ui));
-                            (area.inner, area.inner_rect)
-                        } else {
-                            let out = text_edit(ui);
-                            let rect = out.response.rect;
-                            (out, rect)
-                        };
-                        let resp = out.response;
-                        self.composer_rect = viewport;
-                        self.composer_id = Some(resp.id);
-                        // The thread was just opened: take the caret, after the
-                        // existing text (see the main composer). Drawn after it,
-                        // so when a jump opens both at once the thread — the
-                        // thing asked for — wins.
-                        if self.thread_focus {
-                            resp.request_focus();
-                            self.set_cursor(ui.ctx(), self.thread_input.chars().count());
-                            self.thread_focus = false;
-                        }
-                        let cursor = out
-                            .cursor_range
-                            .map(|c| c.primary.ccursor.index)
-                            .unwrap_or_else(|| self.thread_input.chars().count());
-                        self.completion_update(ui, owner, cursor, resp.has_focus());
-                        let consumed = self.completion_draw(ui, owner, action);
-                        let send_tex = self.icon_texture(ui.ctx(), "send");
-                        let send_icon = egui::Image::new(&send_tex)
-                            .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                            .tint(pal().text_on_accent);
-                        let send_clicked = composer_button(ui, h, |ui| {
-                            ui.add_sized(
-                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                                egui::Button::image(send_icon)
-                                    .fill(pal().accent)
-                                    .rounding(8.0),
-                            )
-                            .on_hover_text(t!("gui.send_hover").to_string())
-                            .clicked()
+                    // The same single bar as the main composer.
+                    egui::Frame::none()
+                        .fill(pal().bg_input)
+                        .stroke(egui::Stroke::new(1.0_f32, pal().border_strong))
+                        .rounding(10.0)
+                        .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                // See the main composer: the height comes from the **wrapped**
+                                // text, measured with the box width estimated before the
+                                // buttons (which anchor to it).
+                                let est = (ui.available_width()
+                                    - 2.0 * COMPOSER_BTN_W
+                                    - 2.0 * ui.spacing().item_spacing.x
+                                    - 8.0)
+                                    .max(60.0);
+                                let (h, bounded) = composer_box(ui, &self.thread_input, est);
+                                // The thread wants its own button too: without it, an
+                                // attachment could not end up in there by any means.
+                                self.handle_paste(ui, self.snap.thread_parent.clone());
+                                let attach_tex = self.icon_texture(ui.ctx(), "paperclip");
+                                let attach_icon = egui::Image::new(&attach_tex)
+                                    .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                                    .tint(ui.visuals().text_color());
+                                if composer_button(ui, h, |ui| {
+                                    ui.add_sized(
+                                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                        egui::Button::image(attach_icon).frame(false),
+                                    )
+                                    .on_hover_text(t!("gui.attach_to_thread_hover").to_string())
+                                    .clicked()
+                                }) {
+                                    let parent = self.snap.thread_parent.clone();
+                                    self.pick_file(parent);
+                                }
+                                let w = (ui.available_width()
+                                    - COMPOSER_BTN_W
+                                    - ui.spacing().item_spacing.x
+                                    - 8.0)
+                                    .max(60.0);
+                                // Same mention (`@`) and channel (`#`) completion as the
+                                // main composer: the keys are taken before the TextEdit
+                                // so Enter/Tab pick an entry instead of sending.
+                                let owner = thread_composer_id();
+                                let action = self.completion_keys(ui, owner);
+                                // Bound the box past the row cap (see the main composer):
+                                // the thread panel is narrow, so a long reply wraps into
+                                // more lines and used to make the row taller than the panel,
+                                // pushing Send off it. A normal reply is unchanged.
+                                let lock = self.complete_owner == Some(owner)
+                                    && !self.complete_items.is_empty();
+                                let hint = t!("gui.reply_in_thread_hint").to_string();
+                                let mut text_edit = |ui: &mut egui::Ui| {
+                                    egui::TextEdit::multiline(&mut self.thread_input)
+                                        // Fixed id: see the main composer. The thread
+                                        // composer shares the frame with it, so the two
+                                        // must not collide.
+                                        .id(owner)
+                                        .desired_rows(1)
+                                        .desired_width(w)
+                                        .lock_focus(lock)
+                                        .min_size(egui::vec2(w, h))
+                                        .hint_text(hint.as_str())
+                                        .frame(false)
+                                        .show(ui)
+                                };
+                                let (out, viewport) = if bounded {
+                                    let area = egui::ScrollArea::vertical()
+                                        .id_salt("thread_composer_scroll")
+                                        .max_height(h)
+                                        .show(ui, |ui| text_edit(ui));
+                                    (area.inner, area.inner_rect)
+                                } else {
+                                    let out = text_edit(ui);
+                                    let rect = out.response.rect;
+                                    (out, rect)
+                                };
+                                let resp = out.response;
+                                self.composer_rect = viewport;
+                                self.composer_id = Some(resp.id);
+                                // The thread was just opened: take the caret, after the
+                                // existing text (see the main composer). Drawn after it,
+                                // so when a jump opens both at once the thread — the
+                                // thing asked for — wins.
+                                if self.thread_focus {
+                                    resp.request_focus();
+                                    self.set_cursor(ui.ctx(), self.thread_input.chars().count());
+                                    self.thread_focus = false;
+                                }
+                                let cursor = out
+                                    .cursor_range
+                                    .map(|c| c.primary.ccursor.index)
+                                    .unwrap_or_else(|| self.thread_input.chars().count());
+                                self.completion_update(ui, owner, cursor, resp.has_focus());
+                                let consumed = self.completion_draw(ui, owner, action);
+                                let send_tex = self.icon_texture(ui.ctx(), "send");
+                                let send_icon = egui::Image::new(&send_tex)
+                                    .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                                    .tint(pal().text_on_accent);
+                                let send_clicked = composer_button(ui, h, |ui| {
+                                    ui.add_sized(
+                                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                        egui::Button::image(send_icon)
+                                            .fill(pal().accent)
+                                            .rounding(8.0),
+                                    )
+                                    .on_hover_text(t!("gui.send_hover").to_string())
+                                    .clicked()
+                                });
+                                if (send_clicked || (!consumed && sent(&resp, ui)))
+                                    && !self.thread_input.trim().is_empty()
+                                {
+                                    self.reply();
+                                    resp.request_focus();
+                                }
+                            });
                         });
-                        if (send_clicked || (!consumed && sent(&resp, ui)))
-                            && !self.thread_input.trim().is_empty()
-                        {
-                            self.reply();
-                            resp.request_focus();
-                        }
-                    });
                     ui.add_space(4.0);
                 });
 
@@ -8740,6 +8848,87 @@ impl Gui {
             .to_string();
         let text = self.resolve_mentions(&raw);
         self.app.send_message(channel, text, Some(parent));
+    }
+
+    /// The round "back to the latest" button over the bottom-right corner of
+    /// the list, shown while it is scrolled back, with a pill counting the
+    /// messages that arrived meanwhile. Painted and hit-tested in place, with
+    /// no allocation, so it never shifts the list.
+    fn to_latest_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        out: &egui::scroll_area::ScrollAreaOutput<()>,
+    ) {
+        if self.back_last_ts.is_none() {
+            self.back_last_ts = self.snap.messages.last().map(|m| m.ts.clone());
+        }
+        let fresh = self.back_last_ts.as_deref().map_or(0, |b| {
+            self.snap
+                .messages
+                .iter()
+                .filter(|m| crate::app::is_newer(&m.ts, b))
+                .count()
+        });
+        let r = out.inner_rect;
+        let btn = egui::Rect::from_center_size(
+            egui::pos2(r.right() - 34.0, r.bottom() - 30.0),
+            egui::vec2(40.0, 40.0),
+        );
+        let mut resp = ui
+            .interact(btn, ui.id().with("to_latest"), egui::Sense::click())
+            .on_hover_text(t!("gui.to_latest").to_string());
+        let p = ui.painter();
+        let fill = if resp.hovered() {
+            pal().bg_hover
+        } else {
+            pal().bg_elevated
+        };
+        p.circle(
+            btn.center(),
+            20.0,
+            fill,
+            egui::Stroke::new(1.0_f32, pal().border_strong),
+        );
+        let c = btn.center();
+        let chevron = egui::Stroke::new(2.0_f32, pal().text_primary);
+        p.line_segment(
+            [c + egui::vec2(-6.0, -3.0), c + egui::vec2(0.0, 3.0)],
+            chevron,
+        );
+        p.line_segment(
+            [c + egui::vec2(0.0, 3.0), c + egui::vec2(6.0, -3.0)],
+            chevron,
+        );
+        if fresh > 0 {
+            let font = egui::FontId::new(12.0, egui::FontFamily::Proportional);
+            let galley = p.layout_no_wrap(
+                t!("gui.new_count", n = fresh).to_string(),
+                font,
+                pal().text_on_accent,
+            );
+            let sz = galley.size() + egui::vec2(20.0, 8.0);
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(btn.left() - 8.0 - sz.x, c.y - sz.y / 2.0),
+                sz,
+            );
+            p.rect_filled(pill, sz.y / 2.0, pal().accent);
+            p.galley(
+                pill.min + egui::vec2(10.0, 4.0),
+                galley,
+                pal().text_on_accent,
+            );
+            resp =
+                resp.union(ui.interact(pill, ui.id().with("to_latest_pill"), egui::Sense::click()));
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            self.msg_scroll_to = Some((out.content_size.y - r.height()).max(0.0));
+            self.scrolled_back = false;
+            self.back_last_ts = None;
+            ui.ctx().request_repaint();
+        }
     }
 
     fn current_channel(&self) -> Option<String> {
@@ -11522,6 +11711,69 @@ mod snapshot_tests {
         snapshot(&h, "day_divider");
     }
 
+    /// The "New" line sits above the first message newer than the read
+    /// marker the conversation had when it was opened, and only there.
+    #[test]
+    fn new_line_above_the_first_unread() {
+        let (_rt, mut gui) = demo_gui();
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+            s.messages_channel = Some("C_ENG".to_string());
+            s.new_since = Some(("C_ENG".to_string(), "1700000060.000100".to_string()));
+            s.messages = vec![
+                msg("1700000000.000100", "Già letto."),
+                msg("1700000060.000100", "Letto anche questo."),
+                msg("1700000120.000100", "Questo è nuovo."),
+                msg("1700000180.000100", "E anche questo."),
+            ];
+        });
+        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        h.run();
+        // The line is painted, not a widget: the snapshot shows it. What a
+        // query can check is its effect on the rows: the first new message
+        // starts a fresh group (author and time again) though it follows the
+        // same author a minute later.
+        use egui_kittest::kittest::Queryable;
+        let gap = |a: &str, b: &str| {
+            let a = h.get_by_label(a).raw_bounds().unwrap();
+            let b = h.get_by_label(b).raw_bounds().unwrap();
+            b.y0 - a.y1
+        };
+        assert!(
+            gap("Letto anche questo.", "Questo è nuovo.")
+                > gap("Questo è nuovo.", "E anche questo.") + 20.0
+        );
+        snapshot(&h, "new_line");
+    }
+
+    /// Scrolled back, the list offers a way down, counting what arrived since.
+    #[test]
+    fn back_to_latest_counts_what_arrived() {
+        let (_rt, gui) = demo_gui();
+        let mut h = driven_gui(gui);
+        h.run();
+        scroll_messages_up(&mut h, 300.0);
+        // Two messages arrive while reading back.
+        with_state(h.state(), |s| {
+            let last = s.messages.last().map(|m| m.ts.clone()).unwrap_or_default();
+            let secs: f64 = last.parse().unwrap_or(0.0);
+            for i in 1..=2 {
+                s.messages
+                    .push(msg(&format!("{:.6}", secs + i as f64), "Appena arrivato."));
+            }
+        });
+        for _ in 0..3 {
+            h.run();
+        }
+        use egui_kittest::kittest::Queryable;
+        assert!(
+            h.state().scrolled_back,
+            "the list should still be reading back"
+        );
+        snapshot(&h, "to_latest");
+    }
+
     /// No message body may spill past the right edge of its column, whatever
     /// the body: a long line, a mention followed by more text, a long
     /// inline-code run, a long link. Each is rendered into a fixed-width column
@@ -12177,9 +12429,11 @@ mod snapshot_tests {
     /// conversation opens at the bottom, and the tests that reach for an
     /// older message bring it fully into view first.
     fn scroll_messages_up(h: &mut egui_kittest::Harness<'_, Gui>, points: f32) {
+        // Over the text column, left of where a row's hover toolbar opens: a
+        // wheel over the toolbar scrolls nothing.
         h.input_mut()
             .events
-            .push(egui::Event::PointerMoved(egui::pos2(700.0, 400.0)));
+            .push(egui::Event::PointerMoved(egui::pos2(420.0, 400.0)));
         h.run();
         h.input_mut().events.push(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
