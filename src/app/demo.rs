@@ -32,6 +32,11 @@ pub fn seed(s: &mut AppState) {
     seed_threads(s);
     seed_mentions(s);
     seed_scheduled(s);
+    s.frequent = std::sync::Arc::new(vec![
+        "D_MARCO".to_string(),
+        "C_GEN".to_string(),
+        "C_ENG".to_string(),
+    ]);
 }
 
 /// Two messages queued to be sent later (fixed times, so snapshots are stable).

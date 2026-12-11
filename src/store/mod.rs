@@ -599,6 +599,23 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// The conversations `user` has written in most since `since` (a Slack
+    /// ts in seconds), most first, at most `limit`. Only their own messages
+    /// count (thread replies included), not what others sent them, and not
+    /// system messages (joins, huddles). It reads what the cache holds, so a
+    /// conversation never opened on this machine is not counted.
+    pub fn most_written(&self, user: &str, since: f64, limit: u32) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT channel_id FROM messages
+             WHERE user = ?1 AND ts_num >= ?2 AND subtype = ''
+             GROUP BY channel_id
+             ORDER BY COUNT(*) DESC, MAX(ts_num) DESC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![user, since, limit], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     pub fn message_count(&self, channel_id: &str) -> Result<i64> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM messages WHERE channel_id = ?1",
@@ -645,6 +662,47 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].text, "a", "the oldest must come first");
         assert_eq!(got[1].text, "b");
+    }
+
+    /// Where I write most: my own messages only, recent ones only, system
+    /// messages left out; ties go to the more recent.
+    #[test]
+    fn most_written_counts_my_recent_messages() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mine = |ts: &str| json!({ "ts": ts, "user": "ME", "text": "x" });
+        let theirs = |ts: &str| json!({ "ts": ts, "user": "U9", "text": "x" });
+        s.upsert_messages("C_A", &[mine("2000.0"), mine("2001.0"), theirs("2002.0")])
+            .unwrap();
+        // Many messages, but from someone else: not mine.
+        s.upsert_messages(
+            "C_B",
+            &[
+                theirs("2000.0"),
+                theirs("2001.0"),
+                theirs("2003.0"),
+                mine("2004.0"),
+            ],
+        )
+        .unwrap();
+        // Old: before the window.
+        s.upsert_messages("C_OLD", &[mine("10.0"), mine("11.0"), mine("12.0")])
+            .unwrap();
+        // A join is not writing.
+        s.upsert_messages(
+            "C_JOIN",
+            &[json!({ "ts": "2005.0", "user": "ME", "subtype": "channel_join", "text": "" })],
+        )
+        .unwrap();
+        // Same count as C_B, but more recent.
+        s.upsert_messages("D_X", &[mine("2010.0")]).unwrap();
+        assert_eq!(
+            s.most_written("ME", 1000.0, 10).unwrap(),
+            vec!["C_A".to_string(), "D_X".into(), "C_B".into()]
+        );
+        assert_eq!(
+            s.most_written("ME", 1000.0, 1).unwrap(),
+            vec!["C_A".to_string()]
+        );
     }
 
     #[test]

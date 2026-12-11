@@ -1751,6 +1751,7 @@ struct Snapshot {
     folders: Arc<Vec<crate::app::sections::Folder>>,
     collapsed: Arc<std::collections::HashSet<String>>,
     favorites: Arc<std::collections::HashSet<String>>,
+    frequent: Arc<Vec<String>>,
     loading_older: bool,
     reached_start: bool,
     search_results: Arc<Vec<crate::api::client::SearchHit>>,
@@ -1931,6 +1932,7 @@ impl Snapshot {
         self.folders = s.folders.clone();
         self.collapsed = s.collapsed.clone();
         self.favorites = s.favorites.clone();
+        self.frequent = s.frequent.clone();
         self.search_results = s.search_results.clone();
         self.searching = s.searching;
         self.pins = s.pins.iter().map(clone_message).collect();
@@ -2478,9 +2480,8 @@ struct Gui {
     scrolled_back: bool,
     /// The "Unread" section at the top of the sidebar is folded.
     shortcuts_collapsed: bool,
-    /// The conversations listed in that section this frame: the folders below
-    /// skip them, so a conversation is listed once.
-    shortcut_ids: std::collections::HashSet<String>,
+    /// The "Frequent" section is folded.
+    frequent_collapsed: bool,
     /// The newest message when the list was scrolled back: what arrived after
     /// it is counted on the "back to the latest" button.
     back_last_ts: Option<String>,
@@ -3408,19 +3409,21 @@ impl Gui {
                     self.mentions_entry(ui);
                     self.scheduled_entry(ui);
                     self.notif_shortcuts(ui);
+                    self.frequent_section(ui);
                     self.favorites_section(ui);
-                    self.agents_section(ui);
                     // Until the folders have arrived the flat list is shown: better
                     // channels now than an empty sidebar.
+                    //
+                    // The sections above are copies: a conversation listed in
+                    // them is still in its folder. Where a chat lives never
+                    // changes.
                     if self.snap.folders.is_empty() {
                         let channels = self.snap.channels.clone();
                         for (i, c) in channels.iter().enumerate() {
-                            if self.shortcut_ids.contains(&c.id) {
-                                continue;
-                            }
                             let r = ui.scope(|ui| self.channel_row(ui, i, c)).response.rect;
                             self.note_unread(r, c.unread, c.mentions > 0);
                         }
+                        self.agents_section(ui);
                         return;
                     }
                     let folders = self.snap.folders.clone();
@@ -3434,11 +3437,7 @@ impl Gui {
                         let hidden: Vec<_> = if open {
                             Vec::new()
                         } else {
-                            f.channels
-                                .iter()
-                                .filter_map(|&i| channels.get(i))
-                                .filter(|c| !self.shortcut_ids.contains(&c.id))
-                                .collect()
+                            f.channels.iter().filter_map(|&i| channels.get(i)).collect()
                         };
                         let hidden_unread = hidden.iter().any(|c| c.unread);
                         let hidden_mentions: i64 = hidden.iter().map(|c| c.mentions).sum();
@@ -3503,10 +3502,7 @@ impl Gui {
                             };
                             let mut span: Option<egui::Rect> = None;
                             for i in folder_order(&channels, &f.channels) {
-                                if let Some(c) = channels
-                                    .get(i)
-                                    .filter(|c| !self.shortcut_ids.contains(&c.id))
-                                {
+                                if let Some(c) = channels.get(i) {
                                     let r = ui
                                         .horizontal(|ui| {
                                             ui.add_space(indent);
@@ -3535,6 +3531,8 @@ impl Gui {
                         }
                         ui.add_space(4.0);
                     }
+                    // The bots and apps last: rarely what one is looking for.
+                    self.agents_section(ui);
                 });
 
                 self.unread_strip(ui, false);
@@ -4317,7 +4315,7 @@ impl Gui {
             viewing: None,
             scrolled_back: false,
             shortcuts_collapsed: false,
-            shortcut_ids: Default::default(),
+            frequent_collapsed: false,
             back_last_ts: None,
             jump_target: None,
             jump_attempts: 0,
@@ -8081,6 +8079,57 @@ impl Gui {
         }
     }
 
+    /// The conversations the user writes in most, A to Z. Shortcuts like
+    /// "Unread": each stays in its folder too.
+    fn frequent_section(&mut self, ui: &mut egui::Ui) {
+        let mut rows: Vec<(usize, ChannelRow)> = self
+            .snap
+            .channels
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| self.snap.frequent.contains(&c.id))
+            .map(|(i, c)| (i, c.clone()))
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        rows.sort_by_cached_key(|(_, c)| c.name.trim_start_matches('#').to_lowercase());
+        let open = !self.frequent_collapsed;
+        ui.horizontal(|ui| {
+            let dir = if open { Dir::Down } else { Dir::Right };
+            let a = triangle(ui, dir, pal().text_muted);
+            let name = ui
+                .add(
+                    egui::Label::new(
+                        egui::RichText::new(t!("gui.frequent").to_string())
+                            .strong()
+                            .color(pal().text_secondary),
+                    )
+                    .sense(egui::Sense::click())
+                    .selectable(false),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t!("gui.frequent_tip").to_string());
+            if a.clicked() || name.clicked() {
+                self.frequent_collapsed = !self.frequent_collapsed;
+            }
+        });
+        if open {
+            for (i, c) in &rows {
+                let r = ui
+                    .horizontal(|ui| {
+                        ui.add_space(FOLDER_INDENT);
+                        self.channel_row(ui, *i, c);
+                    })
+                    .response
+                    .rect;
+                self.note_unread(r, c.unread, c.mentions > 0);
+            }
+        }
+        ui.add_space(4.0);
+        ui.separator();
+    }
+
     fn favorites_section(&mut self, ui: &mut egui::Ui) {
         if self.snap.favorites.is_empty() {
             return;
@@ -8175,8 +8224,8 @@ impl Gui {
     }
 
     /// The conversations with unread activity, at the top of the sidebar.
-    /// While listed here they are left out of their folder below, so each
-    /// shows once; once read they go back to their place.
+    /// Shortcuts: each stays in its folder too, and leaves this list once
+    /// read.
     fn notif_shortcuts(&mut self, ui: &mut egui::Ui) {
         let mut rows: Vec<(usize, ChannelRow)> = self
             .snap
@@ -8186,7 +8235,6 @@ impl Gui {
             .filter(|(_, c)| c.unread || c.mentions > 0)
             .map(|(i, c)| (i, c.clone()))
             .collect();
-        self.shortcut_ids.clear();
         if rows.is_empty() {
             return;
         }
@@ -8227,7 +8275,6 @@ impl Gui {
             ui.add_space(4.0);
             return;
         }
-        self.shortcut_ids = rows.iter().map(|(_, c)| c.id.clone()).collect();
         for (i, c) in &rows {
             let r = ui
                 .horizontal(|ui| {
@@ -12054,14 +12101,54 @@ mod snapshot_tests {
                 .filter_map(|n| n.raw_bounds())
                 .filter(|b| b.x0 < 230.0)
                 .map(|b| b.y0)
-                .fold(f64::MAX, f64::min)
+                .fold(f64::MIN, f64::max)
         };
-        // Inside Working: general, random (channels), then Marco (a person),
-        // then the group.
+        // Inside Working (the lowest copy of each name): general, random
+        // (channels), then Marco (a person), then the group.
         snapshot(&h, "sidebar_folders");
         assert!(y("general") < y("random"));
-        assert!(y("random") < y("Marco Bianchi"));
-        assert!(y("Marco Bianchi") < y("Ana Rossi, M"));
+        // Exact for Marco: the group's name contains his too.
+        let marco = h
+            .get_all_by_label("Marco Bianchi")
+            .filter_map(|n| n.raw_bounds())
+            .filter(|b| b.x0 < 230.0)
+            .map(|b| b.y0)
+            .fold(f64::MIN, f64::max);
+        assert!(y("random") < marco);
+        assert!(marco < y("Ana Rossi, M"));
+        // The service sections are copies: "engineering" is unread (in "To
+        // read") and frequent, and still in its folder; "general" is frequent
+        // and still in Working.
+        let in_sidebar = |label: &str| {
+            h.get_all_by_label(label)
+                .filter_map(|n| n.raw_bounds())
+                .filter(|b| b.x0 < 230.0)
+                .count()
+        };
+        assert_eq!(
+            in_sidebar("engineering"),
+            3,
+            "to read, frequent, its folder"
+        );
+        assert_eq!(in_sidebar("general"), 2, "frequent, and Working");
+        // "Frequent" is A to Z, whatever the counts: engineering, general,
+        // then Marco.
+        let ys = |label: &str| {
+            let mut v: Vec<f64> = h
+                .get_all_by_label(label)
+                .filter_map(|n| n.raw_bounds())
+                .filter(|b| b.x0 < 230.0)
+                .map(|b| b.y0)
+                .collect();
+            v.sort_by(f64::total_cmp);
+            v
+        };
+        let (eng, general, marco) = (ys("engineering"), ys("general"), ys("Marco Bianchi"));
+        assert!(
+            eng[1] < general[0] && general[0] < marco[0],
+            "Frequent is A to Z"
+        );
+        // Agents and apps, when there are any, come after the folders.
         // A short name is not cut when there is room for it.
         assert!(
             h.get_all_by_label("Marco Bianchi")

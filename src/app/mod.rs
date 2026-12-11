@@ -636,6 +636,11 @@ pub struct ModDialog {
 /// How long an unanswered call may ring before the ringtone gives up.
 const RING_MAX: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How many conversations the "Frequent" shortcuts hold.
+pub const FREQUENT_MAX: u32 = 10;
+/// How far back "frequent" looks.
+const FREQUENT_WINDOW_SECS: f64 = 30.0 * 24.0 * 3600.0;
+
 #[derive(Default)]
 pub struct AppState {
     /// Bumped by every [`wake`]: the GUI rebuilds its snapshot only when it
@@ -682,6 +687,10 @@ pub struct AppState {
     /// Conversations the user has starred, by channel id. It is persisted in
     /// the store's `meta` table under `"favorites"`, so it survives a restart.
     pub favorites: Arc<std::collections::HashSet<String>>,
+    /// The conversations the user writes in most (their own messages in the
+    /// last 30 days, from the local cache), at most [`FREQUENT_MAX`]. The
+    /// sidebar lists them A to Z as shortcuts; refreshed hourly.
+    pub frequent: Arc<Vec<String>>,
     /// emoji name -> URL, for the workspace's custom emoji only.
     pub emoji: Arc<HashMap<String, String>>,
     /// User groups by id (`S099… -> "devs"`), to render a group mention that
@@ -7173,6 +7182,42 @@ impl App {
         }
     }
 
+    /// Keeps `frequent` up to date: once our own id is known, then every
+    /// hour. Not on every message: the list would reshuffle under the cursor.
+    fn spawn_frequent(&self) {
+        let state = self.state.clone();
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            loop {
+                let me = state.read().await.my_user_id.clone();
+                if me.is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    continue;
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0);
+                let ids = store
+                    .lock()
+                    .await
+                    .most_written(&me, now - FREQUENT_WINDOW_SECS, FREQUENT_MAX)
+                    .unwrap_or_else(|e| {
+                        tracing::warn!("frequent conversations not computed: {e}");
+                        Vec::new()
+                    });
+                {
+                    let mut s = state.write().await;
+                    if *s.frequent != ids {
+                        s.frequent = Arc::new(ids);
+                        wake(&s);
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            }
+        });
+    }
+
     /// Starts the initial load: team id, users, channels and the first
     /// channel's messages. It returns at once, the state fills itself in.
     pub fn spawn_bootstrap(&self) {
@@ -7182,6 +7227,7 @@ impl App {
         // The scheduled-message queue is client-side: the loop that sends it
         // starts with the rest of the background work.
         self.spawn_scheduler();
+        self.spawn_frequent();
         let me = self.clone();
         let bg_state = self.state.clone();
         let bg_api = self.api_client.clone();
