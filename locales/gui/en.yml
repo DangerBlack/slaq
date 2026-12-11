@@ -54,6 +54,7 @@ gui:
   go_to_channel: "Go to #%{name}"
   reply_one: "1 reply"
   replies: "%{n} replies"
+  reply_in_thread_link: "Reply in thread"
   last_reply: "Last reply %{when}"
   threads: "Threads"
   threads_empty: "No threads yet."

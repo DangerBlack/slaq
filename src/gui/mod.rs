@@ -4140,6 +4140,41 @@ impl Gui {
             },
         );
         ui.spacing_mut().interact_size = interact;
+        // A huddle's notice is the huddle's thread: people post notes and
+        // links in it during the call. Compact as it is, it keeps what leads
+        // to that thread: its reactions, its replies, and a way to reply when
+        // nobody has yet (#65). Under the text, past the icon's column.
+        let replies = m.reply_count.unwrap_or(0);
+        let threadable = m.subtype == "huddle_thread";
+        if m.reactions.is_empty() && replies == 0 && !threadable {
+            return;
+        }
+        ui.horizontal_top(|ui| {
+            ui.allocate_exact_size(egui::vec2(AVATAR_SIZE, 0.0), egui::Sense::hover());
+            ui.vertical(|ui| {
+                self.reactions(ui, m);
+                if replies > 0 {
+                    if self.replies_row(ui, m, replies) {
+                        self.open_thread(m);
+                    }
+                } else if threadable
+                    && ui
+                        .add(
+                            egui::Label::new(
+                                egui::RichText::new(t!("gui.reply_in_thread_link").to_string())
+                                    .small()
+                                    .color(ui.visuals().hyperlink_color),
+                            )
+                            .selectable(false)
+                            .sense(egui::Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                {
+                    self.open_thread(m);
+                }
+            });
+        });
     }
 
     /// Draws a message: avatar, header, formatted body, reactions.
@@ -11354,6 +11389,19 @@ mod snapshot_tests {
                     "<@U_ANA> has joined the channel",
                 ),
                 entry("USLACKBOT", "1700000060.000100", "huddle_thread", ""),
+                MessageEntry {
+                    thread_ts: Some("1700000070.000100".into()),
+                    reply_count: Some(2),
+                    reply_users: vec!["U_ANA".into(), "U_MARCO".into()],
+                    latest_reply: "1700000080.000100".into(),
+                    reactions: vec![crate::app::Reaction {
+                        mine: false,
+                        name: "tada".into(),
+                        count: 3,
+                        users: Vec::new(),
+                    }],
+                    ..entry("USLACKBOT", "1700000070.000100", "huddle_thread", "")
+                },
                 entry(
                     "U_ANA",
                     "1700000090.000100",
@@ -11365,6 +11413,11 @@ mod snapshot_tests {
         });
         let mut h = app_harness(move |ctx| gui.draw(ctx));
         h.run();
+        // A huddle's notice is its thread (#65): with replies it shows them,
+        // without, a way to start one.
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("2 risposte");
+        h.get_by_label("Rispondi nel thread");
         snapshot(&h, "system_notices");
     }
 
