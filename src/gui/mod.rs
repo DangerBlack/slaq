@@ -9310,16 +9310,15 @@ impl Gui {
         let Some(root) = m.thread_ts.as_deref() else {
             return;
         };
+        // Its text on one line, with people by name: it often opens with
+        // a mention, and an id says nothing.
+        let names = &self.snap.user_names;
         let parent = around
             .iter()
             .find(|p| p.ts == root)
-            .map(|p| mrkdwn::to_plain(&p.text))
-            .and_then(|t| {
-                t.lines()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                    .map(str::to_string)
-            });
+            .map(|p| mrkdwn::to_plain_with(&p.text, &|u| display_name(names, u)))
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|t| !t.is_empty());
         let text = match parent {
             Some(p) => format!("{}: {p}", t!("gui.replied_to_thread")),
             None => t!("gui.replied_to_thread").to_string(),
@@ -13461,7 +13460,7 @@ mod snapshot_tests {
             s.thread_parent_ts = None;
             s.thread_messages.clear();
             s.messages = vec![
-                entry("", root, root, "Rilascio *venerdì*, chi c'è?"),
+                entry("", root, root, "<@U_ANA>\nRilascio *venerdì*, chi c'è?"),
                 entry(
                     "thread_broadcast",
                     reply,
@@ -13474,7 +13473,9 @@ mod snapshot_tests {
         h.run();
         snapshot(&h, "broadcast_reply");
         use egui_kittest::kittest::Queryable;
-        let link = h.get_by_label_contains("ha risposto a un thread: Rilascio venerdì");
+        // The parent opens with a mention: it reads as the name, and its
+        // lines run on as one.
+        let link = h.get_by_label_contains("ha risposto a un thread: @Ana Rossi Rilascio venerdì");
         link.click();
         h.run();
         let _g = rt.enter();

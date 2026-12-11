@@ -500,6 +500,12 @@ fn before_pipe(s: &str) -> &str {
 
 /// Renders a message as plain text, for notifications and the status bar.
 pub fn to_plain(text: &str) -> String {
+    to_plain_with(text, &|u| u.to_string())
+}
+
+/// [`to_plain`], with `user` turning a user id into the name to show:
+/// `@U0AEG847HED` says nothing to a reader.
+pub fn to_plain_with(text: &str, user: &dyn Fn(&str) -> String) -> String {
     let mut out = String::new();
     for b in parse(text) {
         let spans = match b {
@@ -510,24 +516,26 @@ pub fn to_plain(text: &str) -> String {
             }
             Block::Paragraph(s) | Block::Quote(s) => s,
         };
-        out.push_str(&plain_spans(spans));
+        out.push_str(&plain_spans(spans, user));
         out.push('\n');
     }
     out.trim_end().to_string()
 }
 
 /// The textual rendering of a list of spans, emphasis included.
-fn plain_spans(spans: Vec<Span>) -> String {
+fn plain_spans(spans: Vec<Span>, user: &dyn Fn(&str) -> String) -> String {
     let mut out = String::new();
     {
         for s in spans {
             match s {
                 Span::Text(t) | Span::Code(t) => out.push_str(&t),
-                Span::Bold(v) | Span::Italic(v) | Span::Strike(v) => out.push_str(&plain_spans(v)),
+                Span::Bold(v) | Span::Italic(v) | Span::Strike(v) => {
+                    out.push_str(&plain_spans(v, user))
+                }
                 Span::Link { text, .. } => out.push_str(&text),
                 Span::User(u) => {
                     out.push('@');
-                    out.push_str(&u);
+                    out.push_str(&user(&u));
                 }
                 Span::Channel { label, .. } => {
                     out.push('#');
@@ -783,6 +791,21 @@ mod tests {
                 Span::Text("\n".into()),
                 Span::Text("b".into()),
             ])]
+        );
+    }
+
+    #[test]
+    fn plain_text_can_name_the_users() {
+        let names = |u: &str| {
+            if u == "U1" {
+                "Giuseppe Russo".into()
+            } else {
+                u.to_string()
+            }
+        };
+        assert_eq!(
+            to_plain_with("<@U1> e <@U2>", &names),
+            "@Giuseppe Russo e @U2"
         );
     }
 
