@@ -1070,6 +1070,21 @@ pub fn mark_thread_notifications_read(state: &mut AppState, channel_id: &str, ro
     }
 }
 
+/// Marks read the notifications of a conversation that is now open: its
+/// messages, not the replies in its threads, which are read by opening the
+/// thread. Opening a conversation cleared its badge in the sidebar but left
+/// the bell counting the same messages.
+pub fn mark_channel_notifications_read(state: &mut AppState, channel_id: &str) -> bool {
+    let mut changed = false;
+    for n in state.notifications.iter_mut() {
+        if n.channel_id == channel_id && n.thread_ts.is_none() && !n.read {
+            n.read = true;
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub fn push_notification(state: &mut AppState, entry: NotifEntry) {
     // Slack re-delivers events (a reconnect resends them): a notification the
     // user already read must not come back unread just because it arrived twice.
@@ -1084,8 +1099,14 @@ pub fn push_notification(state: &mut AppState, entry: NotifEntry) {
     let in_open_thread = entry.thread_ts.is_some()
         && state.thread_channel_id.as_deref() == Some(entry.channel_id.as_str())
         && state.thread_parent_ts == entry.thread_ts;
+    // So is a message landing in the conversation on screen.
+    let in_open_channel = entry.thread_ts.is_none()
+        && state
+            .channels
+            .get(state.selected_channel)
+            .is_some_and(|c| c.id == entry.channel_id);
     let mut entry = entry;
-    if was_read || in_open_thread {
+    if was_read || in_open_thread || in_open_channel {
         entry.read = true;
     }
     state.notifications.insert(0, entry);
@@ -6975,6 +6996,8 @@ impl App {
             channels[index].unread = false;
             channels[index].mentions = 0;
             let id = s.channels[index].id.clone();
+            // And so does the bell, for the same messages.
+            mark_channel_notifications_read(&mut s, &id);
             let changed = prev.as_deref() != Some(id.as_str());
             if changed {
                 s.new_since = Some((id.clone(), s.channels[index].last_read.clone()));
@@ -9640,6 +9663,55 @@ mod notification_center_tests {
             .map(|n| (n.channel_id.as_str(), n.ts.as_str()))
             .collect();
         assert_eq!(unread, vec![("C2", "101.1"), ("C1", "201.1")]);
+    }
+
+    fn open(s: &mut AppState, id: &str) {
+        let info: crate::api::client::ChannelInfo =
+            serde_json::from_value(serde_json::json!({ "id": id, "name": id })).unwrap();
+        Arc::make_mut(&mut s.channels).push(entry_from_info(&info, &HashMap::new()));
+        s.selected_channel = s.channels.len() - 1;
+    }
+
+    #[test]
+    fn opening_a_conversation_reads_its_messages_not_its_threads() {
+        let mut s = AppState::default();
+        push_notification(&mut s, entry("C1", "100.1"));
+        push_notification(&mut s, reply("C1", "201.1", "200.1"));
+        push_notification(&mut s, entry("C2", "100.1"));
+        assert!(mark_channel_notifications_read(&mut s, "C1"));
+        let unread: Vec<_> = s
+            .notifications
+            .iter()
+            .filter(|n| !n.read)
+            .map(|n| (n.channel_id.as_str(), n.ts.as_str()))
+            .collect();
+        assert_eq!(unread, vec![("C2", "100.1"), ("C1", "201.1")]);
+        assert!(
+            !mark_channel_notifications_read(&mut s, "C1"),
+            "nothing left to read"
+        );
+    }
+
+    #[test]
+    fn a_message_in_the_open_conversation_arrives_read() {
+        let mut s = AppState::default();
+        open(&mut s, "C1");
+        push_notification(&mut s, entry("C1", "100.1"));
+        push_notification(&mut s, reply("C1", "201.1", "200.1"));
+        push_notification(&mut s, entry("C2", "100.1"));
+        let read = |s: &AppState, c: &str, ts: &str| {
+            s.notifications
+                .iter()
+                .find(|n| n.channel_id == c && n.ts == ts)
+                .unwrap()
+                .read
+        };
+        assert!(read(&s, "C1", "100.1"));
+        assert!(
+            !read(&s, "C1", "201.1"),
+            "a thread reply waits for its thread"
+        );
+        assert!(!read(&s, "C2", "100.1"));
     }
 
     #[test]

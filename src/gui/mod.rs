@@ -10797,7 +10797,9 @@ impl Gui {
                                 } else if !n.channel_name.is_empty()
                                     && n.channel_name != n.channel_id
                                 {
-                                    format!("#{}", n.channel_name)
+                                    // The name may already carry its `#` (Slack's
+                                    // notification heading does): one, not two.
+                                    format!("#{}", n.channel_name.trim_start_matches('#'))
                                 } else {
                                     // An empty name must not leave the bare id:
                                     // resolve it.
