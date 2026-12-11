@@ -1044,6 +1044,16 @@ pub const NOTIFICATIONS_MAX: usize = 200;
 /// has no "stopped typing" event, so it is a timestamp that goes stale.
 pub const TYPING_TTL: std::time::Duration = std::time::Duration::from_secs(6);
 
+/// Marks read the notifications an open thread answers: a reply in it, or its
+/// root (a mention in the message that started the thread).
+pub fn mark_thread_notifications_read(state: &mut AppState, channel_id: &str, root: &str) {
+    for n in state.notifications.iter_mut() {
+        if n.channel_id == channel_id && (n.thread_ts.as_deref() == Some(root) || n.ts == root) {
+            n.read = true;
+        }
+    }
+}
+
 pub fn push_notification(state: &mut AppState, entry: NotifEntry) {
     // Slack re-delivers events (a reconnect resends them): a notification the
     // user already read must not come back unread just because it arrived twice.
@@ -1054,8 +1064,12 @@ pub fn push_notification(state: &mut AppState, entry: NotifEntry) {
     state
         .notifications
         .retain(|n| !(n.channel_id == entry.channel_id && n.ts == entry.ts));
+    // A reply landing in the thread on screen is read as it arrives.
+    let in_open_thread = entry.thread_ts.is_some()
+        && state.thread_channel_id.as_deref() == Some(entry.channel_id.as_str())
+        && state.thread_parent_ts == entry.thread_ts;
     let mut entry = entry;
-    if was_read {
+    if was_read || in_open_thread {
         entry.read = true;
     }
     state.notifications.insert(0, entry);
@@ -5886,8 +5900,26 @@ impl App {
                 n = s.thread_messages.len().saturating_sub(1)
             )
             .to_string();
+            let root = s.thread_parent_ts.clone().unwrap_or_default();
+            mark_thread_notifications_read(&mut s, &channel_id, &root);
+            let newest = s
+                .thread_messages
+                .iter()
+                .map(|m| m.ts.as_str())
+                .fold(None::<&str>, |acc, ts| match acc {
+                    Some(a) if !is_newer(ts, a) => Some(a),
+                    _ => Some(ts),
+                })
+                .map(String::from);
             wake(&s);
             drop(s);
+            // Tell Slack too, or the thread stays unread in the "Threads"
+            // inbox and on the other devices.
+            if let Some(newest) = newest {
+                if let Err(e) = api.thread_mark(&channel_id, &root, &newest).await {
+                    tracing::debug!("subscriptions.thread.mark failed: {e}");
+                }
+            }
             #[cfg(feature = "mods")]
             Self::run_mods(&state, &channel_id).await;
         });
@@ -9475,6 +9507,62 @@ mod notification_center_tests {
         s.notifications[0].read = true;
         push_notification(&mut s, entry("C1", "100.1"));
         assert!(s.notifications[0].read);
+    }
+
+    fn reply(channel: &str, ts: &str, root: &str) -> NotifEntry {
+        NotifEntry {
+            thread_ts: Some(root.to_string()),
+            ..entry(channel, ts)
+        }
+    }
+
+    #[test]
+    fn opening_a_thread_reads_its_replies_and_its_root() {
+        let mut s = AppState::default();
+        push_notification(&mut s, reply("C1", "101.1", "100.1"));
+        push_notification(&mut s, reply("C1", "102.1", "100.1"));
+        push_notification(&mut s, entry("C1", "100.1")); // a mention in the root
+        push_notification(&mut s, reply("C1", "201.1", "200.1")); // another thread
+        push_notification(&mut s, reply("C2", "101.1", "100.1")); // same ts elsewhere
+        mark_thread_notifications_read(&mut s, "C1", "100.1");
+        let unread: Vec<_> = s
+            .notifications
+            .iter()
+            .filter(|n| !n.read)
+            .map(|n| (n.channel_id.as_str(), n.ts.as_str()))
+            .collect();
+        assert_eq!(unread, vec![("C2", "101.1"), ("C1", "201.1")]);
+    }
+
+    #[test]
+    fn a_reply_in_the_open_thread_arrives_read() {
+        let mut s = AppState::default();
+        s.thread_channel_id = Some("C1".into());
+        s.thread_parent_ts = Some("100.1".into());
+        push_notification(&mut s, reply("C1", "101.1", "100.1"));
+        push_notification(&mut s, reply("C1", "201.1", "200.1"));
+        push_notification(&mut s, entry("C1", "300.1"));
+        assert!(
+            s.notifications
+                .iter()
+                .find(|n| n.ts == "101.1")
+                .unwrap()
+                .read
+        );
+        assert!(
+            !s.notifications
+                .iter()
+                .find(|n| n.ts == "201.1")
+                .unwrap()
+                .read
+        );
+        assert!(
+            !s.notifications
+                .iter()
+                .find(|n| n.ts == "300.1")
+                .unwrap()
+                .read
+        );
     }
 }
 
