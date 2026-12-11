@@ -22,9 +22,9 @@ so a change to the mod system that breaks it fails the build.
 From a release (every GitHub release since 0.11.0 carries it):
 
 ```sh
-slaq mods install https://github.com/DangerBlack/slaq/releases/download/v0.11.0/light-theme-0.1.1.zip --grant
+slaq mods install https://github.com/DangerBlack/slaq/releases/download/v0.14.0/light-theme-0.1.2.zip --grant
 # optional: pin the exact archive (its .sha256 is published next to it)
-#   --sha256 cfe5090fd7f4040f446259fee5f552394056062069e3c3e8fed71bc0a0c5046d
+#   --sha256 32c4552d2167e469d1489a656c2933088425b7fffd4b90abc8cf53facdba715c
 slaq gui
 ```
 

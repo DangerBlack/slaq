@@ -26,7 +26,15 @@ and saving for later or pinning a message to its channel — both synced with
 Slack, the saved ones listed in their own view, the pinned ones in the channel
 info panel. `@` and `#` autocompletion. Paste a
 screenshot straight from the clipboard with `Ctrl+V`. Full mrkdwn rendering
-with avatars, colour emoji and workspace custom emoji.
+with avatars, colour emoji and workspace custom emoji. Each person's name
+takes their avatar's colour, the same everywhere. A "New" line marks where
+the unread messages start, and a button brings you back to the latest. A
+reply "also sent to the channel" shows the thread it answers.
+
+**Sidebar.** Your Slack folders, each with its own coloured line, its
+conversations sorted channels → people → groups. "To read" and "Frequent"
+(the ten conversations you write in most) sit on top as copies: a
+conversation never leaves its folder.
 
 **Presence.** Who is online, away, or in quiet hours, plus their chosen status
 emoji — all live over the WebSocket.
@@ -38,7 +46,8 @@ sidebar shows which conversations have a huddle running. Screen sharing is
 native: you send with VP8 and receive with AV1.
 
 **Notifications.** Desktop notifications for direct messages, mentions and
-broadcasts, matching Slack's own defaults.
+broadcasts, matching Slack's own defaults. The bell lists them; opening the
+conversation or the thread marks them read, here and on Slack.
 
 **Mods.** Extensions you install yourself: sandboxed WebAssembly components,
 each on its own thread, that can do only what you allow.
