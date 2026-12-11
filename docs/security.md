@@ -14,8 +14,9 @@ You do not need to be a security expert. Follow the steps.
 Push. CI (`.github/workflows/security.yml`) runs every check below on each push
 to `main` and each pull request. It fails when something is *really* wrong: a
 secret, a known vulnerable library, a denied licence, a CRITICAL/HIGH CVE. The
-**pre-push hook** (`scripts/install-hooks.sh`, once) runs the same checks
-locally first (`scripts/security-check.sh`), so you find out before pushing.
+**pre-push hook** (`scripts/install-hooks.sh`, once) runs the fast ones
+locally first (`scripts/security-check.sh --quick`: format, clippy, secrets),
+so a slip is caught in a minute and a secret never leaves the machine.
 
 ## The local version
 
