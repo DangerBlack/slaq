@@ -633,6 +633,9 @@ pub struct ModDialog {
     pub actions: Arc<Vec<(String, String)>>,
 }
 
+/// How long an unanswered call may ring before the ringtone gives up.
+const RING_MAX: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[derive(Default)]
 pub struct AppState {
     /// Bumped by every [`wake`]: the GUI rebuilds its snapshot only when it
@@ -752,6 +755,8 @@ pub struct AppState {
     pub update_available: Option<(String, String)>,
     /// Whether slaq looks for new releases (Settings; on by default).
     pub update_check: bool,
+    /// Whether an incoming call plays a ringtone (Settings, on by default).
+    pub ringtone: bool,
     /// A backward load is in progress: without this, scrolling to the top
     /// would start one on every frame.
     pub loading_older: bool,
@@ -972,6 +977,11 @@ impl AppState {
     /// and keeping the list small.
     pub fn push_toast(&mut self, text: String, error: bool) {
         const MAX: usize = 4;
+        // What the user saw, in the log as well: a toast fades in seconds,
+        // and a report then had the error's HTTP code but not its text (#61).
+        if error {
+            tracing::warn!("error shown: {text}");
+        }
         let now = std::time::Instant::now();
         if let Some(t) = self.toasts.iter_mut().find(|t| t.text == text) {
             t.at = now;
@@ -1160,6 +1170,11 @@ pub struct Huddle {
     /// It is ringing: it stops when you answer, when you ignore it, or
     /// when the caller hangs up.
     pub ringing: bool,
+    /// We were invited into it as a guest: the conversation is not one of
+    /// ours (a DM between two other people, say), so it is in no sidebar row
+    /// and, once the ring is over, nothing on screen would lead back to it.
+    /// Until the huddle ends or we dismiss it, a bar offers to rejoin (#61).
+    pub guest: bool,
 }
 
 #[derive(Clone)]
@@ -4457,6 +4472,7 @@ impl App {
         state.desktop_notifications = crate::notify::enabled();
         state.update_check =
             store.get_meta("update_check").ok().flatten().as_deref() != Some("off");
+        state.ringtone = store.get_meta("ringtone").ok().flatten().as_deref() != Some("off");
         state.user_names = Arc::new(store.user_names().unwrap_or_default());
         state.usernames = Arc::new(store.username_names().unwrap_or_default());
         state.team_id = if creds.team_id.is_empty() {
@@ -4702,6 +4718,53 @@ impl App {
         });
     }
 
+    /// Plays the ringtone while a call is ringing and we are in no call (#62).
+    ///
+    /// It watches the state rather than the events: a ring stops for many
+    /// reasons (answered, ignored, the caller gave up, answered on another
+    /// device), and every one of them already clears `ringing`.
+    pub fn spawn_ringer(&self) {
+        let state = self.state.clone();
+        tokio::spawn(async move {
+            let mut ringer: Option<crate::calls::ring::Ringer> = None;
+            let mut since = std::time::Instant::now();
+            loop {
+                let ring = {
+                    let s = state.read().await;
+                    s.ringtone && s.call.is_none() && s.huddles.values().any(|h| h.ringing)
+                };
+                match (ring, ringer.is_some()) {
+                    (true, false) => {
+                        ringer = Some(crate::calls::ring::Ringer::start());
+                        since = std::time::Instant::now();
+                    }
+                    // A ring nobody clears, if Slack never sends the cancel:
+                    // the official client gives up after about a minute.
+                    (true, true) if since.elapsed() > RING_MAX => ringer = None,
+                    (false, true) => ringer = None,
+                    _ => {}
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+        });
+    }
+
+    /// Turns the incoming-call ringtone on or off (Settings).
+    pub fn set_ringtone(&self, on: bool) {
+        update_state(&self.state, move |s| {
+            s.ringtone = on;
+            wake(s);
+        });
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            store
+                .lock()
+                .await
+                .set_meta("ringtone", if on { "on" } else { "off" })
+                .ok();
+        });
+    }
+
     /// Turns the new-release check on or off (Settings).
     pub fn set_update_check(&self, on: bool) {
         update_state(&self.state, move |s| {
@@ -4768,6 +4831,9 @@ impl App {
             let mut s = state.write().await;
             if let Some(h) = s.huddles.get_mut(&channel) {
                 h.ringing = false;
+                // Ignoring a guest call means not wanting it on screen at all,
+                // the rejoin bar included.
+                h.guest = false;
             }
             wake(&s);
         });
@@ -4891,6 +4957,7 @@ impl App {
                             participants: Vec::new(),
                             caller: None,
                             ringing: false,
+                            guest: false,
                         });
                         e.room_id = room.id;
                         e.participants = room.participants;
@@ -4924,14 +4991,17 @@ impl App {
                             }
                         })
                         .unwrap_or_else(|| who.clone());
+                    let guest = !s.channels.iter().any(|c| c.id == channel);
                     let h = s.huddles.entry(channel).or_insert_with(|| Huddle {
                         room_id: String::new(),
                         participants: Vec::new(),
                         caller: None,
                         ringing: false,
+                        guest: false,
                     });
                     h.caller = Some(caller);
                     h.ringing = true;
+                    h.guest = guest;
                     s.status = t!("app.incoming_call", who = who).to_string();
                     notify = Some((dove, t!("app.calling_you", who = who).to_string()));
                 }
@@ -7794,8 +7864,11 @@ impl App {
         });
     }
 
-    /// Hangs up, if there is a call in progress.
-    pub fn hang_up(&self) {
+    /// Hangs up, if there is a call in progress. `why` names what asked for
+    /// it (the button, the window closing, F2) and goes to the log: a report
+    /// once showed a hang-up nobody remembered asking for (#61).
+    pub fn hang_up(&self, why: &str) {
+        tracing::info!(why, "hang-up asked by the UI");
         let state = self.state.clone();
         tokio::spawn(async move {
             // We do not throw the call away here: we let its task close it
@@ -8997,6 +9070,35 @@ mod huddle_state_tests {
         assert!(h.ringing);
         assert_eq!(h.caller.as_deref(), Some("U_CHIAMA"));
         assert!(s.status.contains("Ada"), "{}", s.status);
+    }
+
+    /// An invite into a conversation that is not ours (a DM between two
+    /// other people) is a guest huddle: no row leads back to it, so it gets a
+    /// rejoin bar (#61). An invite in one of ours is not.
+    #[tokio::test]
+    async fn an_invite_outside_our_conversations_is_a_guest_huddle() {
+        muted();
+        let invite = || Event::Invite {
+            channel: "D1".into(),
+            caller: "U_CHIAMA".into(),
+        };
+        let st = stato();
+        App::apply_huddle(&st, invite()).await;
+        assert!(st.read().await.huddles["D1"].guest);
+
+        let st = stato();
+        Arc::make_mut(&mut st.write().await.channels).push(ChannelEntry {
+            id: "D1".into(),
+            name: "Ada".into(),
+            is_dm: true,
+            unread: false,
+            mentions: 0,
+            user: Some("U_CHIAMA".into()),
+            last_read: String::new(),
+            external: false,
+        });
+        App::apply_huddle(&st, invite()).await;
+        assert!(!st.read().await.huddles["D1"].guest);
     }
 
     #[tokio::test]

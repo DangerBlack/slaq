@@ -1669,6 +1669,7 @@ struct Snapshot {
     desktop_notifications: bool,
     update_available: Option<(String, String)>,
     update_check: bool,
+    ringtone: bool,
 }
 
 /// A huddle as the window needs it.
@@ -1678,6 +1679,8 @@ struct HuddleRow {
     participants: Vec<String>,
     caller: Option<String>,
     ringing: bool,
+    /// Invited as a guest, outside our conversations: a rejoin bar leads back.
+    guest: bool,
 }
 
 impl HuddleRow {
@@ -1805,6 +1808,7 @@ impl Snapshot {
                         participants: h.participants.clone(),
                         caller: h.caller.clone(),
                         ringing: h.ringing,
+                        guest: h.guest,
                     },
                 )
             })
@@ -1820,6 +1824,7 @@ impl Snapshot {
         self.desktop_notifications = s.desktop_notifications;
         self.update_available = s.update_available.clone();
         self.update_check = s.update_check;
+        self.ringtone = s.ringtone;
         self.decorations = s.decorations.clone();
         #[cfg(feature = "mods")]
         {
@@ -9896,6 +9901,13 @@ impl Gui {
                 {
                     self.app.set_notifications(on);
                 }
+                let mut ring = self.snap.ringtone;
+                if ui
+                    .checkbox(&mut ring, t!("gui.ringtone_toggle").to_string())
+                    .changed()
+                {
+                    self.app.set_ringtone(ring);
+                }
 
                 ui.separator();
                 ui.label(egui::RichText::new(t!("gui.updates").to_string()).strong());
@@ -10292,7 +10304,7 @@ impl Gui {
     /// Starts or ends the call on the open channel.
     fn toggle_call(&mut self) {
         if self.snap.call.is_some() {
-            self.app.hang_up();
+            self.app.hang_up("call toggle (F2 or the header button)");
         } else {
             self.app.start_call();
         }
@@ -10521,6 +10533,7 @@ pub fn run(app: App) -> Result<()> {
         app.spawn_usergroups();
         app.spawn_ws_pump();
         app.spawn_update_check();
+        app.spawn_ringer();
     }
 
     let cookie = app.creds().xoxd.clone();
@@ -11639,6 +11652,33 @@ mod snapshot_tests {
              name is forcing the panel wider instead of truncating",
             crate::app::SIDEBAR_WIDTH_DEFAULT
         );
+    }
+
+    /// A huddle we were invited to as a guest, and are no longer in, offers a
+    /// way back: nothing else on screen leads to it (#61).
+    #[test]
+    fn a_guest_huddle_offers_to_rejoin() {
+        let (_rt, gui) = demo_gui();
+        with_state(&gui, |s| {
+            s.call = None;
+            s.huddles.insert(
+                "D_ELSEWHERE".into(),
+                crate::app::Huddle {
+                    room_id: "R_X".into(),
+                    participants: vec!["U_ANA".into()],
+                    caller: Some("U_ANA".into()),
+                    ringing: false,
+                    guest: true,
+                },
+            );
+        });
+        let mut h = driven_gui(gui);
+        for _ in 0..3 {
+            h.run();
+        }
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Rientra");
+        snapshot(&h, "rejoin_bar");
     }
 
     /// Who is muted in a huddle: the room's muted participants (here Ana) and

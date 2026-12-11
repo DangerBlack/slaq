@@ -426,6 +426,7 @@ fn seed_huddle(s: &mut AppState, channel: &str) {
             participants: vec!["U_ANA".to_string(), "U_MARCO".to_string()],
             caller: None,
             ringing: false,
+            guest: false,
         },
     );
 }
@@ -687,6 +688,7 @@ pub fn seed_showcase(s: &mut AppState) {
             participants: vec!["U_PRIYA".to_string(), "U_TOM".to_string()],
             caller: None,
             ringing: false,
+            guest: false,
         },
     );
     push_notification(
