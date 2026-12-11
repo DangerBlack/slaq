@@ -279,4 +279,4 @@ gui:
   header_members: "%{n} membri"
   colored_names_toggle: "Nomi colorati nei messaggi"
   frequent: "Frequenti"
-  frequent_tip: "Le conversazioni in cui scrivi di più (ultimi 30 giorni), in ordine alfabetico. Scorciatoie: restano anche al loro posto nell'albero."
+  frequent_tip: "Le conversazioni in cui scrivi di più (ultimi 30 giorni): canali, persone, gruppi, ciascuno in ordine alfabetico. Scorciatoie: restano anche al loro posto nell'albero."

@@ -8079,7 +8079,8 @@ impl Gui {
         }
     }
 
-    /// The conversations the user writes in most, A to Z. Shortcuts like
+    /// The conversations the user writes in most, in folder order (channels,
+    /// people, groups; each A to Z). Shortcuts like
     /// "Unread": each stays in its folder too.
     fn frequent_section(&mut self, ui: &mut egui::Ui) {
         let mut rows: Vec<(usize, ChannelRow)> = self
@@ -8093,7 +8094,13 @@ impl Gui {
         if rows.is_empty() {
             return;
         }
-        rows.sort_by_cached_key(|(_, c)| c.name.trim_start_matches('#').to_lowercase());
+        // The same order as inside a folder: channels, people, groups, each
+        // A to Z.
+        let order = folder_order(
+            &self.snap.channels,
+            &rows.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+        );
+        rows.sort_by_key(|(i, _)| order.iter().position(|o| o == i));
         let open = !self.frequent_collapsed;
         ui.horizontal(|ui| {
             let dir = if open { Dir::Down } else { Dir::Right };
@@ -12131,8 +12138,8 @@ mod snapshot_tests {
             "to read, frequent, its folder"
         );
         assert_eq!(in_sidebar("general"), 2, "frequent, and Working");
-        // "Frequent" is A to Z, whatever the counts: engineering, general,
-        // then Marco.
+        // "Frequent" is in folder order, whatever the counts: the channels
+        // engineering and general, then Marco.
         let ys = |label: &str| {
             let mut v: Vec<f64> = h
                 .get_all_by_label(label)
@@ -12144,9 +12151,10 @@ mod snapshot_tests {
             v
         };
         let (eng, general, marco) = (ys("engineering"), ys("general"), ys("Marco Bianchi"));
+        let group = ys("Ana Rossi, Marco Bianchi, Giulia Conti");
         assert!(
-            eng[1] < general[0] && general[0] < marco[0],
-            "Frequent is A to Z"
+            eng[1] < general[0] && general[0] < marco[0] && marco[0] < group[0],
+            "Frequent is in folder order: channels, people, groups"
         );
         // Agents and apps, when there are any, come after the folders.
         // A short name is not cut when there is room for it.

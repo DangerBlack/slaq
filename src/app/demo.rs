@@ -33,6 +33,7 @@ pub fn seed(s: &mut AppState) {
     seed_mentions(s);
     seed_scheduled(s);
     s.frequent = std::sync::Arc::new(vec![
+        "M_LEAD".to_string(),
         "D_MARCO".to_string(),
         "C_GEN".to_string(),
         "C_ENG".to_string(),

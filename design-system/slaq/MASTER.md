@@ -130,7 +130,8 @@ After a message's reactions comes one more pill of the same shape, the
 - **Sidebar service sections** ("Unread", "Frequent") are foldable like the
   folders (arrow, name, count) and hold **copies**: a conversation listed
   there is still in its folder. Folders are always whole; where a chat lives
-  never changes. Agents and apps go last, after the folders.
+  never changes. "Frequent" (the 10 conversations you write in most) is in
+  folder order. Agents and apps go last, after the folders.
 - **Folders**: their conversations are indented 16px under the header, with a
   2px line down the indent in the folder's own colour (an avatar colour picked
   by a hash of the folder id, so it survives a rename). Inside, channels come
