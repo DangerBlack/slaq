@@ -187,8 +187,9 @@ The same gate runs locally:
 scripts/security-check.sh
 ```
 
-Install the versioned pre-push hook so it runs before anything leaves your
-machine:
+Install the versioned pre-push hook so the fast checks (format, clippy,
+secrets: `scripts/security-check.sh --quick`) run before anything leaves your
+machine; CI runs the full set:
 
 ```sh
 scripts/install-hooks.sh    # git config core.hooksPath scripts/githooks
