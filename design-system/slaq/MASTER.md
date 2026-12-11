@@ -115,6 +115,39 @@ After a message's reactions comes one more pill of the same shape, the
   = `text_primary`.
 - **Message grouping**: same author, same *local* day, within 5 minutes share one
   header; a grouped message keeps its time on hover.
+- **"New" line**: a 1px `danger` rule with "Nuovi"/"New" at its right end,
+  above the first message (not ours) newer than the read marker the
+  conversation had when it was opened. It also starts a fresh author group.
+- **Back to the latest**: scrolled back, a 40px round `bg_elevated` button with
+  a chevron over the list's bottom-right corner; an `accent` pill beside it
+  counts what arrived meanwhile. Painted in place, never allocated.
+- **Composer**: one bar, `bg_input`, 1px `border_strong`, radius 10. Attach on
+  the left; emoji, schedule and send (accent square) inside on the right; the
+  field itself is frameless. The thread composer is the same bar.
+- **Conversation header**: name in bold, then muted "· N members · topic",
+  truncated to one line. Call and Info are 32px frameless Lucide icons;
+  "Join" (accent) and "Hang up" (danger) stay words, since they say state.
+- **Sidebar service sections** ("Unread", "Frequent") are foldable like the
+  folders (arrow, name, count) and hold **copies**: a conversation listed
+  there is still in its folder. Folders are always whole; where a chat lives
+  never changes. "Frequent" (the 10 conversations you write in most) is in
+  folder order. Agents and apps go last, after the folders.
+- **Folders**: their conversations are indented 16px under the header, with a
+  2px line down the indent in the folder's own colour (an avatar colour picked
+  by a hash of the folder id, so it survives a rename). Inside, channels come
+  first, then people, then groups, each A to Z. The unnamed list of the rest is
+  not indented. Names are cut by measured width to the room left before the
+  star, status, huddle and badge.
+- **Avatar colours** are part of the palette: a list of any length
+  (`Palette::avatars`, up to 24; the dark identity has 12 pastels). A person
+  gets one by a hash of their user id; their initials take `ink` or
+  `text_on_accent`, whichever reads better on it. A theme brings its own list
+  (`ui.theme.avatars`); the light theme's is darker.
+- **Author names** take their avatar's colour, so a person has one colour
+  everywhere; on a theme whose list does not read on its page the name is
+  darkened (or lightened) to 4.5:1. Settings can turn it off.
+- **Image loading**: a `bg_elevated` box with the image's own proportions
+  (`original_w`/`original_h`) and its name and size inside, so nothing jumps.
 - **Icons** are painted PNGs (Lucide, ISC). Emoji are used only where the emoji
   *is* the content (body, status, reaction, picker categories).
 - **Snapshots**: the test harness zeroes `animation_time` so a capture is the

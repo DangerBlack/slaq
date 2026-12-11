@@ -44,6 +44,10 @@ pub mod sql;
 pub mod store;
 
 use capability::{Capability, ReadScope, Requested};
+
+/// The most avatar colours a theme may carry. Kept here, not in `theme`,
+/// because mods build without the GUI; the palette checks it matches.
+pub(crate) const MAX_THEME_AVATARS: usize = 24;
 use consent::{Consent, Grants};
 
 /// Cap on the manifest file: a package-controlled blob read before any wasmtime
@@ -445,6 +449,24 @@ fn parse_theme(v: Option<&serde_json::Value>) -> Theme {
             break;
         }
         if role.is_empty() || role.len() > MAX_ROLE_NAME {
+            continue;
+        }
+        // `avatars` is the one list: the plates' colours, as many as the
+        // theme likes (the palette keeps the first `MAX_AVATARS`). Carried on
+        // as one comma-separated entry; malformed items are dropped.
+        if role == "avatars" {
+            let list: Vec<String> = hex
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().and_then(normalize_hex))
+                        .take(MAX_THEME_AVATARS)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !list.is_empty() {
+                entries.push((role.clone(), list.join(",")));
+            }
             continue;
         }
         let Some(hex) = hex.as_str().and_then(normalize_hex) else {
@@ -6045,6 +6067,31 @@ mod tests {
         );
         assert_eq!(theme, loaded.theme.entries);
         assert!(theme.contains(&("bg_base".to_string(), "f4f5f7".to_string())));
+        let avatars = theme
+            .iter()
+            .find(|(r, _)| r == "avatars")
+            .map(|(_, v)| v.split(',').count());
+        assert_eq!(avatars, Some(12), "the theme brings its own avatar colours");
+    }
+
+    /// `avatars` is a list of any length: malformed items are dropped, the
+    /// rest kept in order up to the palette's cap; a non-list is ignored.
+    #[test]
+    fn a_theme_lists_its_avatar_colours() {
+        let t = super::parse_theme(Some(&serde_json::json!({
+            "avatars": ["#AA0000", "nope", "00bb00", 7, "#0000cc"],
+            "accent": "#123456",
+        })));
+        assert!(
+            t.entries
+                .contains(&("avatars".to_string(), "aa0000,00bb00,0000cc".to_string()))
+        );
+        let many: Vec<String> = (0..40).map(|i| format!("#0000{i:02x}")).collect();
+        let t = super::parse_theme(Some(&serde_json::json!({ "avatars": many })));
+        let n = t.entries[0].1.split(',').count();
+        assert_eq!(n, super::MAX_THEME_AVATARS);
+        let t = super::parse_theme(Some(&serde_json::json!({ "avatars": "#aa0000" })));
+        assert!(t.entries.is_empty(), "a single string is not a list");
     }
 
     /// A non-empty `ui.composerActions` requires `ui.composer_action` **and**

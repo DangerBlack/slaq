@@ -42,6 +42,7 @@ use anyhow::{Context, Result};
 mod audio;
 pub mod huddle_data;
 pub mod live;
+pub mod reorder;
 pub mod ring;
 pub mod screen;
 #[cfg(feature = "vp8")]

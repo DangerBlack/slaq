@@ -2,7 +2,7 @@
   "manifestVersion": 0,
   "id": "dev.danger.light-theme",
   "name": "Light theme",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "apiVersion": "0.1",
   "description": "A light palette for slaq, delivered as a mod (ui.theme). Data-only: the component does nothing.",
   "entry": {
@@ -48,7 +48,11 @@
       "presence_away": "#6b7280",
       "presence_quiet": "#6a5acd",
       "scrim": "#000000",
-      "danger_bg": "#f3d9d6"
+      "danger_bg": "#f3d9d6",
+      "avatars": [
+        "#c2410c", "#be185d", "#7e22ce", "#1d4ed8", "#047857", "#b91c1c",
+        "#0e7490", "#4338ca", "#15803d", "#0f766e", "#a21caf", "#b45309"
+      ]
     }
   }
 }

@@ -32,6 +32,12 @@ pub fn seed(s: &mut AppState) {
     seed_threads(s);
     seed_mentions(s);
     seed_scheduled(s);
+    s.frequent = std::sync::Arc::new(vec![
+        "M_LEAD".to_string(),
+        "D_MARCO".to_string(),
+        "C_GEN".to_string(),
+        "C_ENG".to_string(),
+    ]);
 }
 
 /// Two messages queued to be sent later (fixed times, so snapshots are stable).
@@ -274,6 +280,8 @@ fn seed_channels(s: &mut AppState) -> usize {
         if let Some(c) = ch.iter_mut().find(|c| c.id == "C_ENG") {
             c.unread = true;
             c.mentions = 2;
+            c.members = 14;
+            c.topic = "Rilasci, incidenti e review del backend".into();
         }
         if let Some(c) = ch.iter_mut().find(|c| c.id == "C_DESIGN") {
             c.unread = true;
@@ -354,6 +362,8 @@ fn seed_messages(s: &mut AppState, _engineering: usize) {
             "files": [{
                 "name": "anteprima.png",
                 "mimetype": "image/png",
+                "original_w": 1280,
+                "original_h": 640,
                 "thumb_360": "https://files.slack.com/thumb.png",
                 "url_private": "https://files.slack.com/full.png",
                 "url_private_download": "https://files.slack.com/full.png",

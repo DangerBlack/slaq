@@ -33,11 +33,60 @@ fn pal() -> Palette {
 fn palette_from(theme: &[(String, String)]) -> Palette {
     let mut p = Palette::DARK;
     for (role, hex) in theme {
-        if let (Some(r), Some(c)) = (crate::theme::Role::from_name(role), parse_hex(hex)) {
+        if role == "avatars" {
+            // A list, carried as comma-separated hex: as many as the theme
+            // gives. One that parses to nothing keeps the default.
+            let colours: Vec<_> = hex.split(',').filter_map(parse_hex).collect();
+            if !colours.is_empty() {
+                (p.avatars, p.avatar_count) = crate::theme::avatar_list(&colours);
+            }
+        } else if let (Some(r), Some(c)) = (crate::theme::Role::from_name(role), parse_hex(hex)) {
             r.set(&mut p, c);
         }
     }
     p
+}
+
+#[cfg(all(test, feature = "mods"))]
+mod palette_from_tests {
+    use super::*;
+
+    /// The light theme's own avatar list replaces the dark one, and with it
+    /// both the names (on the page) and the initials (on the plate) read.
+    #[test]
+    fn the_light_theme_brings_readable_avatars() {
+        let raw: serde_json::Value = serde_json::from_str(include_str!(
+            "../../docs/mods/examples/light-theme/manifest.json"
+        ))
+        .unwrap();
+        let theme: Vec<(String, String)> = raw["ui"]["theme"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| match v.as_array() {
+                Some(a) => (
+                    k.clone(),
+                    a.iter()
+                        .map(|c| c.as_str().unwrap().trim_start_matches('#'))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                None => (k.clone(), v.as_str().unwrap().to_string()),
+            })
+            .collect();
+        let p = palette_from(&theme);
+        assert_eq!(p.avatars().len(), 12);
+        for &c in p.avatars() {
+            assert!(crate::theme::contrast(c, p.bg_base) >= 4.5, "name {c:?}");
+            assert!(
+                crate::theme::contrast(p.initials_on(c), c) >= 4.5,
+                "initials {c:?}"
+            );
+        }
+        // A theme without the list keeps the dark identity's.
+        let p = palette_from(&[("accent".into(), "4f6bed".into())]);
+        assert_eq!(p.avatars(), Palette::DARK.avatars());
+    }
 }
 
 fn human_size(bytes: i64) -> String {
@@ -900,6 +949,29 @@ mod sidebar_persist_tests {
     }
 }
 
+/// The "New" line above the first message that arrived after the
+/// conversation was last read: a rule in the danger colour with the label on
+/// the right, as in the official client. One exact-width allocation, for the
+/// same reason as [`day_divider`].
+fn new_divider(ui: &mut egui::Ui) {
+    ui.add_space(6.0);
+    let font = egui::FontId::new(11.0, egui::FontFamily::Proportional);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(t!("gui.new_messages").to_string(), font, pal().danger);
+    let sz = galley.size();
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), sz.y), egui::Sense::hover());
+    let tx = rect.right() - sz.x;
+    ui.painter().hline(
+        rect.left()..=(tx - 8.0).max(rect.left()),
+        rect.center().y,
+        egui::Stroke::new(1.0_f32, pal().danger),
+    );
+    ui.painter()
+        .galley(egui::pos2(tx, rect.top()), galley, pal().danger);
+}
+
 /// A date header between two days in the conversation, like the official
 /// client: a muted, centred label with a hairline rule on each side. The label
 /// is `today`/`yesterday`/the full date (`app::format_day`).
@@ -1148,8 +1220,18 @@ fn avatar_color(id: &str) -> egui::Color32 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     id.hash(&mut h);
-    let palette = crate::theme::AVATAR;
-    palette[(h.finish() as usize) % palette.len()]
+    let palette = pal();
+    let colours = palette.avatars();
+    colours[(h.finish() as usize) % colours.len()]
+}
+
+/// The colour of an author's name: their avatar plate's, picked by a hash of
+/// their id, so a person has one colour everywhere. On a light theme the
+/// pastel is darkened until it reads (AA, 4.5:1); `None` means the default
+/// text colour.
+fn name_color(enabled: bool, user: &str) -> Option<egui::Color32> {
+    (enabled && !user.is_empty())
+        .then(|| crate::theme::readable_on(avatar_color(user), pal().bg_base, 4.5))
 }
 
 /// Paints a plate with a person's initials.
@@ -1158,13 +1240,14 @@ fn avatar_color(id: &str) -> egui::Color32 {
 /// is none: a coloured plate reads as a person, an empty grey square does not.
 /// `rounding` is `height/2` for a circle, smaller for a rounded square.
 fn paint_initials(painter: &egui::Painter, rect: egui::Rect, id: &str, name: &str, rounding: f32) {
-    painter.rect_filled(rect, rounding, avatar_color(id));
+    let fill = avatar_color(id);
+    painter.rect_filled(rect, rounding, fill);
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         initials_of(name),
         egui::FontId::proportional(rect.height() * 0.42),
-        pal().ink,
+        pal().initials_on(fill),
     );
 }
 
@@ -1399,7 +1482,7 @@ fn draw_huddle(ui: &mut egui::Ui, ringing: bool) -> egui::Response {
 }
 
 /// A channel as the sidebar needs it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct ChannelRow {
     id: String,
     name: String,
@@ -1409,11 +1492,105 @@ struct ChannelRow {
     /// The other side, for a two-party conversation: needed to find their
     /// presence and status.
     user: Option<String>,
+    /// The topic and the member count, for the conversation header.
+    topic: String,
+    members: i64,
 }
 
 /// The `ts` of the messages whose text contains `query`, case-insensitively,
 /// in conversation order. Identified by `ts` so a page loading mid-jump cannot
 /// shift the result onto a different message.
+/// How far a conversation inside a named folder is indented under its
+/// header, so it reads as belonging to it.
+const FOLDER_INDENT: f32 = 16.0;
+
+/// A folder's colour: one of the palette's avatar colours, picked by a hash
+/// of the folder's id, so a folder keeps its colour when renamed or moved.
+fn folder_color(id: &str) -> egui::Color32 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ("folder", id).hash(&mut h);
+    let palette = pal();
+    let colours = palette.avatars();
+    colours[(h.finish() as usize) % colours.len()]
+}
+
+/// The order of the conversations inside a folder: channels first, then
+/// direct messages, then group conversations; each group A to Z (case and a
+/// leading `#` ignored).
+fn folder_order(channels: &[ChannelRow], idx: &[usize]) -> Vec<usize> {
+    let rank = |c: &ChannelRow| {
+        if !c.is_dm {
+            0
+        } else if channel_kind(&c.id) == ChannelKind::Direct {
+            1
+        } else {
+            2
+        }
+    };
+    let mut out: Vec<usize> = idx
+        .iter()
+        .copied()
+        .filter(|&i| i < channels.len())
+        .collect();
+    out.sort_by_cached_key(|&i| {
+        let c = &channels[i];
+        (rank(c), c.name.trim_start_matches('#').to_lowercase())
+    });
+    out
+}
+
+#[cfg(test)]
+mod folder_order_tests {
+    use super::*;
+
+    fn row(id: &str, name: &str, is_dm: bool) -> ChannelRow {
+        ChannelRow {
+            id: id.into(),
+            name: name.into(),
+            is_dm,
+            ..Default::default()
+        }
+    }
+
+    /// Channels A to Z, then people, then groups; Slack's own order and the
+    /// case of the names do not matter.
+    #[test]
+    fn channels_then_people_then_groups_each_a_to_z() {
+        let channels = vec![
+            row("D1", "Tommaso Bacconi", true),
+            row("C1", "go-team", false),
+            row("G1", "Jacopo, Daniele Baschieri, Ana", true),
+            row("D2", "jacopo", true),
+            row("C2", "#account-backend", false),
+            row("C3", "Ci_e2e", false),
+            row("G2", "Ana, Bea, Carlo", true),
+        ];
+        let names: Vec<&str> = folder_order(&channels, &[0, 1, 2, 3, 4, 5, 6])
+            .into_iter()
+            .map(|i| channels[i].name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "#account-backend",
+                "Ci_e2e",
+                "go-team",
+                "jacopo",
+                "Tommaso Bacconi",
+                "Ana, Bea, Carlo",
+                "Jacopo, Daniele Baschieri, Ana",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_index_past_the_list_is_dropped() {
+        let channels = vec![row("C1", "a", false)];
+        assert_eq!(folder_order(&channels, &[0, 5]), vec![0]);
+    }
+}
+
 fn matching_timestamps(messages: &[MessageEntry], query: &str) -> Vec<String> {
     if query.trim().is_empty() {
         return Vec::new();
@@ -1574,6 +1751,7 @@ struct Snapshot {
     folders: Arc<Vec<crate::app::sections::Folder>>,
     collapsed: Arc<std::collections::HashSet<String>>,
     favorites: Arc<std::collections::HashSet<String>>,
+    frequent: Arc<Vec<String>>,
     loading_older: bool,
     reached_start: bool,
     search_results: Arc<Vec<crate::api::client::SearchHit>>,
@@ -1634,6 +1812,9 @@ struct Snapshot {
     jump_channel: Option<String>,
     /// The conversation the loaded messages belong to, by id.
     messages_channel: Option<String>,
+    /// The conversation and its read marker when it was opened: where the
+    /// "New" line goes.
+    new_since: Option<(String, String)>,
     /// Mod decorations to render under messages, by channel and then `ts`.
     decorations: Arc<HashMap<String, HashMap<String, Vec<String>>>>,
     /// The mods' message actions, for the hover toolbar.
@@ -1670,6 +1851,7 @@ struct Snapshot {
     update_available: Option<(String, String)>,
     update_check: bool,
     ringtone: bool,
+    colored_names: bool,
 }
 
 /// A huddle as the window needs it.
@@ -1735,6 +1917,8 @@ impl Snapshot {
                 user: c.user.clone(),
                 unread: c.unread,
                 mentions: c.mentions,
+                topic: c.topic.clone(),
+                members: c.members,
             })
             .collect();
         self.selected = s.selected_channel;
@@ -1748,6 +1932,7 @@ impl Snapshot {
         self.folders = s.folders.clone();
         self.collapsed = s.collapsed.clone();
         self.favorites = s.favorites.clone();
+        self.frequent = s.frequent.clone();
         self.search_results = s.search_results.clone();
         self.searching = s.searching;
         self.pins = s.pins.iter().map(clone_message).collect();
@@ -1819,12 +2004,14 @@ impl Snapshot {
         self.jump_ts = s.jump_to_ts.clone();
         self.jump_channel = s.jump_channel.clone();
         self.messages_channel = s.messages_channel.clone();
+        self.new_since = s.new_since.clone();
         self.ui_scale = s.ui_scale;
         self.sidebar_width = s.sidebar_width;
         self.desktop_notifications = s.desktop_notifications;
         self.update_available = s.update_available.clone();
         self.update_check = s.update_check;
         self.ringtone = s.ringtone;
+        self.colored_names = s.colored_names;
         self.decorations = s.decorations.clone();
         #[cfg(feature = "mods")]
         {
@@ -2291,6 +2478,13 @@ struct Gui {
     viewing: Option<(String, String, String)>,
     /// True when reading back: it suspends the anchoring to the bottom.
     scrolled_back: bool,
+    /// The "Unread" section at the top of the sidebar is folded.
+    shortcuts_collapsed: bool,
+    /// The "Frequent" section is folded.
+    frequent_collapsed: bool,
+    /// The newest message when the list was scrolled back: what arrived after
+    /// it is counted on the "back to the latest" button.
+    back_last_ts: Option<String>,
     /// The jump target the counters below refer to; resetting it is what makes
     /// a repeated jump to the same `ts` start its budget over.
     jump_target: Option<String>,
@@ -3215,16 +3409,21 @@ impl Gui {
                     self.mentions_entry(ui);
                     self.scheduled_entry(ui);
                     self.notif_shortcuts(ui);
+                    self.frequent_section(ui);
                     self.favorites_section(ui);
-                    self.agents_section(ui);
                     // Until the folders have arrived the flat list is shown: better
                     // channels now than an empty sidebar.
+                    //
+                    // The sections above are copies: a conversation listed in
+                    // them is still in its folder. Where a chat lives never
+                    // changes.
                     if self.snap.folders.is_empty() {
                         let channels = self.snap.channels.clone();
                         for (i, c) in channels.iter().enumerate() {
                             let r = ui.scope(|ui| self.channel_row(ui, i, c)).response.rect;
                             self.note_unread(r, c.unread, c.mentions > 0);
                         }
+                        self.agents_section(ui);
                         return;
                     }
                     let folders = self.snap.folders.clone();
@@ -3292,21 +3491,48 @@ impl Gui {
                             self.note_unread(r, hidden_unread, hidden_mentions > 0);
                         }
                         if open {
-                            for &i in &f.channels {
+                            // Under a named folder the rows are indented, so
+                            // they read as its own; the unnamed list of
+                            // everything else is not, or it looked like part of
+                            // the folder above it.
+                            let indent = if f.name.is_empty() {
+                                0.0
+                            } else {
+                                FOLDER_INDENT
+                            };
+                            let mut span: Option<egui::Rect> = None;
+                            for i in folder_order(&channels, &f.channels) {
                                 if let Some(c) = channels.get(i) {
                                     let r = ui
                                         .horizontal(|ui| {
-                                            ui.add_space(10.0);
+                                            ui.add_space(indent);
                                             self.channel_row(ui, i, c);
                                         })
                                         .response
                                         .rect;
+                                    span = Some(span.map_or(r, |s| s.union(r)));
                                     self.note_unread(r, c.unread, c.mentions > 0);
                                 }
+                            }
+                            // A thin line in the folder's own colour runs down
+                            // its indent, so one folder is told from the next
+                            // at a glance.
+                            if let Some(s) = span.filter(|_| !f.name.is_empty()) {
+                                let x = s.left() + FOLDER_INDENT / 2.0 - 1.0;
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_max(
+                                        egui::pos2(x, s.top() + 2.0),
+                                        egui::pos2(x + 2.0, s.bottom() - 2.0),
+                                    ),
+                                    1.0,
+                                    folder_color(&f.id),
+                                );
                             }
                         }
                         ui.add_space(4.0);
                     }
+                    // The bots and apps last: rarely what one is looking for.
+                    self.agents_section(ui);
                 });
 
                 self.unread_strip(ui, false);
@@ -3427,160 +3653,198 @@ impl Gui {
                     App::invoke_mod_composer_action(self.app.state().clone(), mid, aid, ch, draft);
                 }
             }
-            ui.horizontal(|ui| {
-                // The box width, estimated *before* the buttons, so the wrapped
-                // height — and so the height the buttons anchor to — is known when
-                // they are placed.
-                let est = (ui.available_width()
-                    - 3.0 * COMPOSER_BTN_W
-                    - 3.0 * ui.spacing().item_spacing.x
-                    - 8.0)
-                    .max(80.0);
-                let (h, bounded) = composer_box(ui, &self.input, est);
-                // A file can also be dragged onto the window, but without a
-                // button that is not discoverable. It is the same Lucide set as
-                // the other composer icons — not an emoji, which renders in
-                // whatever colour the font has.
-                let attach_tex = self.icon_texture(ui.ctx(), "paperclip");
-                let attach_icon = egui::Image::new(&attach_tex)
-                    .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                    .tint(ui.visuals().text_color());
-                if composer_button(ui, h, |ui| {
-                    ui.add_sized(
-                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                        egui::Button::image(attach_icon),
-                    )
-                    .on_hover_text(t!("gui.attach_file_hover").to_string())
-                    .clicked()
-                }) {
-                    self.pick_file(None);
-                }
-                let width = (ui.available_width()
-                    - 2.0 * COMPOSER_BTN_W
-                    - 2.0 * ui.spacing().item_spacing.x
-                    - 8.0)
-                    .max(80.0);
-                // The completion keys have to be taken **before** the
-                // `TextEdit` sees them: otherwise Enter sends the message,
-                // Tab moves the focus and neither of them picks the entry.
-                self.handle_paste(ui, None);
-                let owner = main_composer_id();
-                let action = self.completion_keys(ui, owner);
+            // One rounded bar holding the field and its buttons, as in most
+            // chat apps: the parts read as one control, not a form.
+            egui::Frame::none()
+                .fill(pal().bg_input)
+                .stroke(egui::Stroke::new(1.0_f32, pal().border_strong))
+                .rounding(10.0)
+                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        // The box width, estimated *before* the buttons, so the wrapped
+                        // height — and so the height the buttons anchor to — is known when
+                        // they are placed.
+                        let est = (ui.available_width()
+                            - 4.0 * COMPOSER_BTN_W
+                            - 4.0 * ui.spacing().item_spacing.x
+                            - 8.0)
+                            .max(80.0);
+                        let (h, bounded) = composer_box(ui, &self.input, est);
+                        // A file can also be dragged onto the window, but without a
+                        // button that is not discoverable. It is the same Lucide set as
+                        // the other composer icons — not an emoji, which renders in
+                        // whatever colour the font has.
+                        let attach_tex = self.icon_texture(ui.ctx(), "paperclip");
+                        let attach_icon = egui::Image::new(&attach_tex)
+                            .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                            .tint(ui.visuals().text_color());
+                        if composer_button(ui, h, |ui| {
+                            ui.add_sized(
+                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                egui::Button::image(attach_icon).frame(false),
+                            )
+                            .on_hover_text(t!("gui.attach_file_hover").to_string())
+                            .clicked()
+                        }) {
+                            self.pick_file(None);
+                        }
+                        let width = (ui.available_width()
+                            - 3.0 * COMPOSER_BTN_W
+                            - 3.0 * ui.spacing().item_spacing.x
+                            - 8.0)
+                            .max(80.0);
+                        // The completion keys have to be taken **before** the
+                        // `TextEdit` sees them: otherwise Enter sends the message,
+                        // Tab moves the focus and neither of them picks the entry.
+                        self.handle_paste(ui, None);
+                        let owner = main_composer_id();
+                        let action = self.completion_keys(ui, owner);
 
-                // A `TextEdit` gets only a *floor* from `min_size`: left alone it
-                // grows to fit all the text, making the row (and the panel) as tall
-                // as the post — the buttons, which anchor to the row's bottom, then
-                // went off the panel. Past the row cap (`composer_box`), bound it and
-                // scroll inside; up to the cap the rendering is unchanged.
-                let lock = self.complete_owner == Some(owner) && !self.complete_items.is_empty();
-                // Who the message goes to, in the field itself ("Message
-                // #general", "Message Ana Rossi"): the key hint for a new line
-                // moved to the field's hover text.
-                let hint = match self.current_channel() {
-                    Some(id) => {
-                        t!("gui.composer_hint_to", to = self.conversation_name(&id)).to_string()
-                    }
-                    None => t!("gui.composer_hint").to_string(),
-                };
-                let mut text_edit = |ui: &mut egui::Ui| {
-                    egui::TextEdit::multiline(&mut self.input)
-                        // A **fixed** id, not the auto one: rows can appear and
-                        // disappear *above* the composer (the "X is typing…"
-                        // line, the edit banner, a mod's action row), and every
-                        // widget after them shifts down a slot. The auto id
-                        // moves with the slot, so egui took the typed-in field
-                        // for a new one and dropped the focus mid-sentence. A
-                        // global `Id::new` and not `id_salt`: past the row cap
-                        // the field moves inside a `ScrollArea`, whose extra `Ui`
-                        // layer would re-salt it.
-                        .id(owner)
-                        .desired_rows(1)
-                        .desired_width(width)
-                        // With the popup open Tab has to pick the entry, not move
-                        // the focus: egui intercepts it at the start of the frame,
-                        // before it can be consumed, and `lock_focus` is the only way
-                        // to stop it.
-                        .lock_focus(lock)
-                        .min_size(egui::vec2(width, h))
-                        .hint_text(hint.as_str())
-                        .show(ui)
-                };
-                let (out, viewport) = if bounded {
-                    let area = egui::ScrollArea::vertical()
-                        .id_salt("composer_scroll")
-                        .max_height(h)
-                        .show(ui, |ui| text_edit(ui));
-                    (area.inner, area.inner_rect)
-                } else {
-                    let out = text_edit(ui);
-                    let rect = out.response.rect;
-                    (out, rect)
-                };
-                // The new-line key, for whoever looks for it, on the empty field.
-                let resp = if self.input.is_empty() {
-                    out.response
-                        .on_hover_text(t!("gui.composer_newline_tip").to_string())
-                } else {
-                    out.response
-                };
-                // Anchor the mention popup and the drop zone to the box (a scroll
-                // area's **viewport**, not its possibly taller content).
-                self.composer_rect = viewport;
-                self.composer_id = Some(resp.id);
-                // The conversation was just opened: take the caret, and put it
-                // **after** whatever is already in the box. A `TextEdit` that
-                // gains focus while empty stores a caret at 0, and the
-                // conversation's saved draft is restored right after: without
-                // this you would be typing at the start of your own draft.
-                if self.composer_focus {
-                    resp.request_focus();
-                    self.set_cursor(ui.ctx(), self.input.chars().count());
-                    self.composer_focus = false;
-                }
+                        // A `TextEdit` gets only a *floor* from `min_size`: left alone it
+                        // grows to fit all the text, making the row (and the panel) as tall
+                        // as the post — the buttons, which anchor to the row's bottom, then
+                        // went off the panel. Past the row cap (`composer_box`), bound it and
+                        // scroll inside; up to the cap the rendering is unchanged.
+                        let lock =
+                            self.complete_owner == Some(owner) && !self.complete_items.is_empty();
+                        // Who the message goes to, in the field itself ("Message
+                        // #general", "Message Ana Rossi"): the key hint for a new line
+                        // moved to the field's hover text.
+                        let hint = match self.current_channel() {
+                            Some(id) => {
+                                t!("gui.composer_hint_to", to = self.conversation_name(&id))
+                                    .to_string()
+                            }
+                            None => t!("gui.composer_hint").to_string(),
+                        };
+                        let mut text_edit = |ui: &mut egui::Ui| {
+                            egui::TextEdit::multiline(&mut self.input)
+                                // A **fixed** id, not the auto one: rows can appear and
+                                // disappear *above* the composer (the "X is typing…"
+                                // line, the edit banner, a mod's action row), and every
+                                // widget after them shifts down a slot. The auto id
+                                // moves with the slot, so egui took the typed-in field
+                                // for a new one and dropped the focus mid-sentence. A
+                                // global `Id::new` and not `id_salt`: past the row cap
+                                // the field moves inside a `ScrollArea`, whose extra `Ui`
+                                // layer would re-salt it.
+                                .id(owner)
+                                .desired_rows(1)
+                                .desired_width(width)
+                                // With the popup open Tab has to pick the entry, not move
+                                // the focus: egui intercepts it at the start of the frame,
+                                // before it can be consumed, and `lock_focus` is the only way
+                                // to stop it.
+                                .lock_focus(lock)
+                                .min_size(egui::vec2(width, h))
+                                .hint_text(hint.as_str())
+                                // The bar around it is the frame.
+                                .frame(false)
+                                .show(ui)
+                        };
+                        let (out, viewport) = if bounded {
+                            let area = egui::ScrollArea::vertical()
+                                .id_salt("composer_scroll")
+                                .max_height(h)
+                                .show(ui, |ui| text_edit(ui));
+                            (area.inner, area.inner_rect)
+                        } else {
+                            let out = text_edit(ui);
+                            let rect = out.response.rect;
+                            (out, rect)
+                        };
+                        // The new-line key, for whoever looks for it, on the empty field.
+                        let resp = if self.input.is_empty() {
+                            out.response
+                                .on_hover_text(t!("gui.composer_newline_tip").to_string())
+                        } else {
+                            out.response
+                        };
+                        // Anchor the mention popup and the drop zone to the box (a scroll
+                        // area's **viewport**, not its possibly taller content).
+                        self.composer_rect = viewport;
+                        self.composer_id = Some(resp.id);
+                        // The conversation was just opened: take the caret, and put it
+                        // **after** whatever is already in the box. A `TextEdit` that
+                        // gains focus while empty stores a caret at 0, and the
+                        // conversation's saved draft is restored right after: without
+                        // this you would be typing at the start of your own draft.
+                        if self.composer_focus {
+                            resp.request_focus();
+                            self.set_cursor(ui.ctx(), self.input.chars().count());
+                            self.composer_focus = false;
+                        }
 
-                let cursor = out
-                    .cursor_range
-                    .map(|c| c.primary.ccursor.index)
-                    .unwrap_or_else(|| self.input.chars().count());
-                self.completion_update(ui, owner, cursor, resp.has_focus());
-                let consumed = self.completion_draw(ui, owner, action);
+                        let cursor = out
+                            .cursor_range
+                            .map(|c| c.primary.ccursor.index)
+                            .unwrap_or_else(|| self.input.chars().count());
+                        self.completion_update(ui, owner, cursor, resp.has_focus());
+                        let consumed = self.completion_draw(ui, owner, action);
 
-                let clock_clicked = composer_button(ui, h, |ui| {
-                    let tex = self.icon_texture(ui.ctx(), "clock");
-                    ui.add_sized(
-                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                        egui::Button::image(
-                            egui::Image::new(&tex)
-                                .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                                .tint(ui.visuals().text_color()),
-                        ),
-                    )
-                    .on_hover_text(t!("gui.schedule_hover").to_string())
-                    .clicked()
+                        let emoji = composer_button(ui, h, |ui| {
+                            let tex = self.icon_texture(ui.ctx(), "smile-plus");
+                            ui.add_sized(
+                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                egui::Button::image(
+                                    egui::Image::new(&tex)
+                                        .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                                        .tint(ui.visuals().text_color()),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(t!("gui.composer_emoji_hover").to_string())
+                        });
+                        if emoji.clicked() {
+                            // An empty `ts` makes the picker type into the composer
+                            // instead of reacting to a message.
+                            self.emoji_popup = Some(EmojiPopup {
+                                toolbar_id: egui::Id::new("composer-emoji"),
+                                channel: self.current_channel().unwrap_or_default(),
+                                ts: String::new(),
+                                anchor: emoji.rect,
+                            });
+                        }
+                        let clock_clicked = composer_button(ui, h, |ui| {
+                            let tex = self.icon_texture(ui.ctx(), "clock");
+                            ui.add_sized(
+                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                egui::Button::image(
+                                    egui::Image::new(&tex)
+                                        .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                                        .tint(ui.visuals().text_color()),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(t!("gui.schedule_hover").to_string())
+                            .clicked()
+                        });
+                        if clock_clicked && !self.input.trim().is_empty() {
+                            self.schedule_open = true;
+                        }
+                        let send_tex = self.icon_texture(ui.ctx(), "send");
+                        let send_icon = egui::Image::new(&send_tex)
+                            .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                            .tint(pal().text_on_accent);
+                        let send_clicked = composer_button(ui, h, |ui| {
+                            ui.add_sized(
+                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                egui::Button::image(send_icon)
+                                    .fill(pal().accent)
+                                    .rounding(8.0),
+                            )
+                            .on_hover_text(t!("gui.send_hover").to_string())
+                            .clicked()
+                        });
+                        if (send_clicked || (!consumed && sent(&resp, ui)))
+                            && !self.input.trim().is_empty()
+                        {
+                            self.send();
+                            resp.request_focus();
+                        }
+                    });
                 });
-                if clock_clicked && !self.input.trim().is_empty() {
-                    self.schedule_open = true;
-                }
-                let send_tex = self.icon_texture(ui.ctx(), "send");
-                let send_icon = egui::Image::new(&send_tex)
-                    .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                    .tint(pal().text_on_accent);
-                let send_clicked = composer_button(ui, h, |ui| {
-                    ui.add_sized(
-                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                        egui::Button::image(send_icon)
-                            .fill(pal().accent)
-                            .rounding(8.0),
-                    )
-                    .on_hover_text(t!("gui.send_hover").to_string())
-                    .clicked()
-                });
-                if (send_clicked || (!consumed && sent(&resp, ui))) && !self.input.trim().is_empty()
-                {
-                    self.send();
-                    resp.request_focus();
-                }
-            });
             ui.add_space(4.0);
         });
 
@@ -3713,8 +3977,28 @@ impl Gui {
                         .inner_margin(egui::Margin::symmetric(12.0, 8.0))
                         .show(ui, |ui| {
                             let mut prev: Option<&MessageEntry> = None;
+                            // The first message newer than the read marker the
+                            // conversation had when it was opened, not ours.
+                            let new_from = self
+                                .snap
+                                .new_since
+                                .as_ref()
+                                .filter(|(c, read)| {
+                                    Some(c) == self.snap.messages_channel.as_ref()
+                                        && !read.is_empty()
+                                })
+                                .and_then(|(_, read)| {
+                                    messages
+                                        .iter()
+                                        .find(|m| {
+                                            m.user != self.snap.me
+                                                && crate::app::is_newer(&m.ts, read)
+                                        })
+                                        .map(|m| m.ts.clone())
+                                });
                             for m in &messages {
-                                let continuation = is_continuation(prev, m);
+                                let is_new = new_from.as_deref() == Some(m.ts.as_str());
+                                let continuation = is_continuation(prev, m) && !is_new;
                                 // A date header before the first message and at
                                 // every local-day change, like the official client.
                                 let new_day =
@@ -3725,9 +4009,20 @@ impl Gui {
                                 if new_day {
                                     day_divider(ui, &m.ts);
                                 }
+                                if is_new {
+                                    new_divider(ui);
+                                }
                                 let rect = ui
                                     .scope(|ui| {
-                                        self.message(ui, m, &deco_channel, continuation, panel)
+                                        self.message(
+                                            ui,
+                                            m,
+                                            &messages,
+                                            &deco_channel,
+                                            continuation,
+                                            panel,
+                                            false,
+                                        )
                                     })
                                     .response
                                     .rect;
@@ -3842,6 +4137,11 @@ impl Gui {
             let scrollable = out.content_size.y > out.inner_rect.height();
             self.scrolled_back = scrollable
                 && out.state.offset.y + out.inner_rect.height() < out.content_size.y - 40.0;
+            if self.scrolled_back && jump.is_none() {
+                self.to_latest_button(ui, &out);
+            } else {
+                self.back_last_ts = None;
+            }
 
             // The previous stretch has arrived: we move down by however much the
             // content grew, so the same message stays under your eyes.
@@ -4022,6 +4322,9 @@ impl Gui {
             emoji_popup: None,
             viewing: None,
             scrolled_back: false,
+            shortcuts_collapsed: false,
+            frequent_collapsed: false,
+            back_last_ts: None,
             jump_target: None,
             jump_attempts: 0,
             jump_frames: 0,
@@ -4182,9 +4485,11 @@ impl Gui {
         &mut self,
         ui: &mut egui::Ui,
         m: &MessageEntry,
+        around: &[MessageEntry],
         channel: &str,
         continuation: bool,
         panel: egui::Rect,
+        in_thread: bool,
     ) {
         if let Some(icon) = system_icon(&m.subtype) {
             self.system_row(ui, m, icon);
@@ -4250,6 +4555,10 @@ impl Gui {
                                 let name = egui::RichText::new(&who)
                                     .strong()
                                     .family(egui::FontFamily::Name("bold".into()));
+                                let name = match name_color(self.snap.colored_names, &m.user) {
+                                    Some(c) => name.color(c),
+                                    None => name,
+                                };
                                 if is_person {
                                     let r = ui
                                         .add(
@@ -4275,6 +4584,9 @@ impl Gui {
                                 .on_hover_text(crate::app::format_ts_full(&m.ts));
                             });
                             ui.spacing_mut().interact_size = interact;
+                        }
+                        if m.subtype == "thread_broadcast" {
+                            self.broadcast_line(ui, m, around, in_thread, text_width);
                         }
                         if !m.text.is_empty() {
                             self.body(ui, &m.text, text_width);
@@ -4532,6 +4844,23 @@ impl Gui {
         });
     }
 
+    /// What picking an emoji in the picker does: with a message `ts` it
+    /// toggles that reaction; with none (opened from the composer) it types
+    /// `:name:` into the draft, after a space when one is needed.
+    fn emoji_pick(&mut self, channel: &str, ts: &str, name: impl Into<String>) {
+        let name = name.into();
+        if ts.is_empty() {
+            if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
+                self.input.push(' ');
+            }
+            self.input.push_str(&format!(":{name}: "));
+            self.composer_focus = true;
+        } else {
+            self.app
+                .toggle_reaction(channel.to_string(), ts.to_string(), name, false);
+        }
+    }
+
     /// The emoji picker: the most used emoji, plus a search across all of them.
     ///
     /// It is the body of the standalone emoji popup. Picking one toggles the
@@ -4549,12 +4878,7 @@ impl Gui {
         ui.horizontal_wrapped(|ui| {
             for name in QUICK_REACTIONS {
                 if self.emoji_button(ui, name) {
-                    self.app.toggle_reaction(
-                        channel.to_string(),
-                        ts.to_string(),
-                        name.to_string(),
-                        false,
-                    );
+                    self.emoji_pick(channel, ts, name.to_string());
                 }
             }
         });
@@ -4592,12 +4916,7 @@ impl Gui {
                                 None => false,
                             };
                             if clicked {
-                                self.app.toggle_reaction(
-                                    channel.to_string(),
-                                    ts.to_string(),
-                                    name,
-                                    false,
-                                );
+                                self.emoji_pick(channel, ts, name);
                             }
                         }
                         let found: Vec<String> = mrkdwn::all_emoji()
@@ -4607,12 +4926,7 @@ impl Gui {
                             .collect();
                         for name in found {
                             if self.emoji_button(ui, &name) {
-                                self.app.toggle_reaction(
-                                    channel.to_string(),
-                                    ts.to_string(),
-                                    name,
-                                    false,
-                                );
+                                self.emoji_pick(channel, ts, name);
                             }
                         }
                     });
@@ -6603,9 +6917,40 @@ impl Gui {
                 }
                 return;
             }
-            // Not downloaded yet: the space is reserved so the text does
-            // not jump when it arrives.
-            ui.add_sized([120.0, 90.0], egui::Label::new("…"));
+            // Not downloaded yet: a box the size the image will have (its
+            // proportions when Slack gives them), so nothing jumps when it
+            // arrives, with its name and size inside.
+            let max = egui::vec2(w.min(420.0), 300.0);
+            let (iw, ih) = if f.width > 0 && f.height > 0 {
+                (f.width as f32, f.height as f32)
+            } else {
+                (360.0, 240.0)
+            };
+            let k = (max.x / iw).min(max.y / ih).min(1.0);
+            let size = egui::vec2((iw * k).max(120.0), (ih * k).max(60.0));
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let p = ui.painter();
+            p.rect(
+                rect,
+                6.0,
+                pal().bg_elevated,
+                egui::Stroke::new(1.0_f32, pal().border_subtle),
+            );
+            let mut label = f.name.clone();
+            if f.width > 0 && f.height > 0 {
+                label = format!("{label} · {}×{}", f.width, f.height);
+            }
+            let galley = p.layout(
+                label,
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                pal().text_muted,
+                (rect.width() - 16.0).max(20.0),
+            );
+            p.galley(
+                rect.center() - galley.size() / 2.0,
+                galley,
+                pal().text_muted,
+            );
             return;
         }
 
@@ -7294,6 +7639,8 @@ impl Gui {
             "pencil" => include_bytes!("data/icons/pencil.png"),
             "archive" => include_bytes!("data/icons/archive.png"),
             "bot" => include_bytes!("data/icons/bot.png"),
+            "phone" => include_bytes!("data/icons/phone.png"),
+            "info" => include_bytes!("data/icons/info.png"),
             _ => &[],
         };
         let image = image::load_from_memory(bytes)
@@ -7745,6 +8092,64 @@ impl Gui {
         }
     }
 
+    /// The conversations the user writes in most, in folder order (channels,
+    /// people, groups; each A to Z). Shortcuts like
+    /// "Unread": each stays in its folder too.
+    fn frequent_section(&mut self, ui: &mut egui::Ui) {
+        let mut rows: Vec<(usize, ChannelRow)> = self
+            .snap
+            .channels
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| self.snap.frequent.contains(&c.id))
+            .map(|(i, c)| (i, c.clone()))
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        // The same order as inside a folder: channels, people, groups, each
+        // A to Z.
+        let order = folder_order(
+            &self.snap.channels,
+            &rows.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+        );
+        rows.sort_by_key(|(i, _)| order.iter().position(|o| o == i));
+        let open = !self.frequent_collapsed;
+        ui.horizontal(|ui| {
+            let dir = if open { Dir::Down } else { Dir::Right };
+            let a = triangle(ui, dir, pal().text_muted);
+            let name = ui
+                .add(
+                    egui::Label::new(
+                        egui::RichText::new(t!("gui.frequent").to_string())
+                            .strong()
+                            .color(pal().text_secondary),
+                    )
+                    .sense(egui::Sense::click())
+                    .selectable(false),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t!("gui.frequent_tip").to_string());
+            if a.clicked() || name.clicked() {
+                self.frequent_collapsed = !self.frequent_collapsed;
+            }
+        });
+        if open {
+            for (i, c) in &rows {
+                let r = ui
+                    .horizontal(|ui| {
+                        ui.add_space(FOLDER_INDENT);
+                        self.channel_row(ui, *i, c);
+                    })
+                    .response
+                    .rect;
+                self.note_unread(r, c.unread, c.mentions > 0);
+            }
+        }
+        ui.add_space(4.0);
+        ui.separator();
+    }
+
     fn favorites_section(&mut self, ui: &mut egui::Ui) {
         if self.snap.favorites.is_empty() {
             return;
@@ -7767,7 +8172,7 @@ impl Gui {
         for (i, c) in &rows {
             let r = ui
                 .horizontal(|ui| {
-                    ui.add_space(10.0);
+                    ui.add_space(FOLDER_INDENT);
                     self.channel_row(ui, *i, c);
                 })
                 .response
@@ -7838,9 +8243,9 @@ impl Gui {
         });
     }
 
-    /// Shortcuts to the conversations with unread activity, at the top of the
-    /// sidebar. They are a copy: the conversation also stays where the user put
-    /// it, and a shortcut disappears once it has been read.
+    /// The conversations with unread activity, at the top of the sidebar.
+    /// Shortcuts: each stays in its folder too, and leaves this list once
+    /// read.
     fn notif_shortcuts(&mut self, ui: &mut egui::Ui) {
         let mut rows: Vec<(usize, ChannelRow)> = self
             .snap
@@ -7859,19 +8264,41 @@ impl Gui {
                 .cmp(&a.mentions)
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
+        // A folder header like the others: the arrow and the name fold it,
+        // the count stays visible when folded.
+        let open = !self.shortcuts_collapsed;
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(t!("gui.notif_shortcuts").to_string()).strong())
+            let dir = if open { Dir::Down } else { Dir::Right };
+            let a = triangle(ui, dir, pal().text_muted);
+            let name = ui
+                .add(
+                    egui::Label::new(
+                        egui::RichText::new(t!("gui.notif_shortcuts").to_string())
+                            .strong()
+                            .color(pal().text_secondary),
+                    )
+                    .sense(egui::Sense::click())
+                    .selectable(false),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(t!("gui.notif_shortcuts_tip").to_string());
             ui.label(
-                egui::RichText::new(t!("gui.notif_shortcuts_hint").to_string())
+                egui::RichText::new(rows.len().to_string())
                     .small()
-                    .weak(),
+                    .color(pal().text_muted),
             );
+            if a.clicked() || name.clicked() {
+                self.shortcuts_collapsed = !self.shortcuts_collapsed;
+            }
         });
+        if !open {
+            ui.add_space(4.0);
+            return;
+        }
         for (i, c) in &rows {
             let r = ui
                 .horizontal(|ui| {
-                    ui.add_space(10.0);
+                    ui.add_space(FOLDER_INDENT);
                     self.channel_row(ui, *i, c);
                 })
                 .response
@@ -7883,7 +8310,7 @@ impl Gui {
     }
 
     fn agents_section(&mut self, ui: &mut egui::Ui) {
-        let rows: Vec<(usize, ChannelRow)> = self
+        let mut rows: Vec<(usize, ChannelRow)> = self
             .snap
             .channels
             .iter()
@@ -7896,6 +8323,7 @@ impl Gui {
             })
             .map(|(i, c)| (i, c.clone()))
             .collect();
+        rows.sort_by_cached_key(|(_, c)| c.name.to_lowercase());
         if rows.is_empty() {
             return;
         }
@@ -7906,7 +8334,7 @@ impl Gui {
         for (i, c) in &rows {
             let r = ui
                 .horizontal(|ui| {
-                    ui.add_space(10.0);
+                    ui.add_space(FOLDER_INDENT);
                     self.channel_row(ui, *i, c);
                 })
                 .response
@@ -7963,16 +8391,26 @@ impl Gui {
                 // an avatar and a badge, and a row wider than the panel widened the
                 // side panel's frame, pushing the central panel right and leaving an
                 // unpainted column between them.
-                let max_chars =
-                    (((ui.available_width() - 70.0) / 8.6).floor() as usize).clamp(6, 24);
-                let truncated = c.name.chars().count() > max_chars;
-                let name = if truncated {
-                    let short: String = c.name.chars().take(max_chars.saturating_sub(1)).collect();
-                    format!("{short}\u{2026}")
-                } else {
-                    c.name.clone()
-                };
-                let text = egui::RichText::new(name);
+                // The name takes the room left once what follows it is set
+                // aside (star, status, huddle, mention badge), and is cut by
+                // its measured width: a character count cut short names too
+                // early and long ones too late.
+                let status = c
+                    .user
+                    .as_deref()
+                    .and_then(|u| self.snap.user_status.get(u))
+                    .is_some_and(|st| !st.emoji.trim_matches(':').is_empty());
+                let trailing = 6.0
+                    + if favorited { 18.0 } else { 0.0 }
+                    + if status { 24.0 } else { 0.0 }
+                    + if self.snap.huddles.contains_key(&c.id) {
+                        24.0
+                    } else {
+                        0.0
+                    }
+                    + if c.mentions > 0 { 32.0 } else { 0.0 };
+                let room = (ui.available_width() - trailing).max(40.0);
+                let text = egui::RichText::new(&c.name);
                 // Read conversations are muted; an unread is primary and bold (a
                 // real bold face, not just a brighter colour), so the eye lands on
                 // what is new without reading every badge. The open one is primary
@@ -7986,10 +8424,24 @@ impl Gui {
                 } else {
                     text.color(pal().text_secondary)
                 };
-                ui.add(egui::Label::new(text).selectable(false));
-                if truncated {
+                let galley = egui::WidgetText::from(text.clone()).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Body,
+                );
+                if galley.size().x > room {
                     truncated_name = Some(c.name.clone());
                 }
+                let h = ui.spacing().interact_size.y;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(room, h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_max_width(room);
+                        ui.add(egui::Label::new(text).truncate().selectable(false));
+                    },
+                );
                 if favorited {
                     ui.label(egui::RichText::new(STAR).small().color(pal().favorite))
                         .on_hover_text(t!("gui.in_favorites_hover").to_string());
@@ -8186,12 +8638,28 @@ impl Gui {
                 }
                 _ => {}
             }
+            // The name is cut too, keeping room for the icons: a group's
+            // name lists everyone in it.
             let title = name.strip_prefix('#').unwrap_or(&name).to_string();
-            ui.label(
-                egui::RichText::new(title)
-                    .size(17.0)
-                    .strong()
-                    .family(egui::FontFamily::Name("bold".into())),
+            let room = (ui.available_width() - 200.0).max(60.0);
+            let h = ui.spacing().interact_size.y;
+            ui.allocate_ui_with_layout(
+                egui::vec2(room, h),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_max_width(room);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&title)
+                                .size(17.0)
+                                .strong()
+                                .family(egui::FontFamily::Name("bold".into())),
+                        )
+                        .truncate()
+                        .selectable(false),
+                    )
+                    .on_hover_text(title.clone());
+                },
             );
             if let Some(st) = peer
                 .as_deref()
@@ -8206,10 +8674,44 @@ impl Gui {
                     ui.label(egui::RichText::new(st.text).color(pal().text_muted));
                 }
             }
+            // What else there is to know, muted after the name: how many are
+            // in it and its topic. The topic is cut to the room left, never
+            // wrapped: the header stays one line.
+            let mut sub: Vec<String> = Vec::new();
+            if let Some(r) = row.as_ref().filter(|r| !r.is_dm) {
+                if r.members > 0 {
+                    sub.push(t!("gui.header_members", n = r.members).to_string());
+                }
+                if !r.topic.trim().is_empty() {
+                    sub.push(r.topic.trim().replace('\n', " "));
+                }
+            }
+            // The icons take 2 × 32 plus a join/hang-up label at most. The
+            // label is laid out in a box that wide: `truncate` cuts at the
+            // width it is given, and a horizontal row would give it all of it,
+            // running the topic under the icons.
+            let room = (ui.available_width() - 200.0).max(0.0);
+            if !sub.is_empty() && room > 60.0 {
+                let text = format!("· {}", sub.join(" · "));
+                let h = ui.spacing().interact_size.y;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(room, h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_max_width(room);
+                        let r = ui.add(
+                            egui::Label::new(egui::RichText::new(&text).color(pal().text_muted))
+                                .truncate()
+                                .selectable(false),
+                        );
+                        let _ = r.on_hover_text(text);
+                    },
+                );
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
-                let info_btn = ui
-                    .button(t!("gui.info").to_string())
+                let info_btn = self
+                    .header_icon(ui, "info", &t!("gui.info"))
                     .on_hover_text(t!("gui.channel_info_hover").to_string());
                 if info_btn.clicked() {
                     self.app.open_channel_info(id.clone());
@@ -8219,14 +8721,24 @@ impl Gui {
                 // is the difference between opening a new room and reaching the
                 // one the others are already talking in.
                 let joinable = !in_call && self.snap.huddles.contains_key(&id);
-                let label = if in_call {
-                    t!("gui.hang_up_f2").to_string()
+                // Calling is an icon; joining a running huddle or hanging up
+                // keep their words, since they say what state you are in.
+                let clicked = if in_call {
+                    ui.button(
+                        egui::RichText::new(t!("gui.hang_up_f2").to_string()).color(pal().danger),
+                    )
+                    .clicked()
                 } else if joinable {
-                    t!("gui.join_f2").to_string()
+                    ui.button(
+                        egui::RichText::new(t!("gui.join_f2").to_string()).color(pal().accent),
+                    )
+                    .clicked()
                 } else {
-                    t!("gui.call_f2").to_string()
+                    self.header_icon(ui, "phone", &t!("gui.call_f2"))
+                        .on_hover_text(t!("gui.call_f2").to_string())
+                        .clicked()
                 };
-                if ui.button(label).clicked() {
+                if clicked {
                     self.toggle_call();
                 }
             });
@@ -8234,6 +8746,25 @@ impl Gui {
         ui.spacing_mut().interact_size = interact;
         ui.add_space(4.0);
         ui.separator();
+    }
+
+    /// A square icon button for the conversation header, frameless until
+    /// hovered, in the muted text colour. `name` is what a screen reader (and
+    /// a test) calls it.
+    fn header_icon(&mut self, ui: &mut egui::Ui, icon: &'static str, name: &str) -> egui::Response {
+        let tex = self.icon_texture(ui.ctx(), icon);
+        let r = ui.add_sized(
+            [32.0, 32.0],
+            egui::Button::image(
+                egui::Image::new(&tex)
+                    .fit_to_exact_size(egui::vec2(18.0, 18.0))
+                    .tint(pal().text_secondary),
+            )
+            .frame(false),
+        );
+        let enabled = ui.is_enabled();
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
+        r
     }
 
     /// Side panel with the open thread's replies.
@@ -8245,8 +8776,26 @@ impl Gui {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading(t!("gui.thread").to_string());
+                    // The conversation's name is cut to the room left before
+                    // the close button: a long group name laid out whole
+                    // widened the panel to its widest.
                     if let Some(id) = self.snap.thread_channel.clone() {
-                        ui.label(egui::RichText::new(self.conversation_name(&id)).weak());
+                        let room = (ui.available_width() - 40.0).max(0.0);
+                        let name = self.conversation_name(&id);
+                        let h = ui.spacing().interact_size.y;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(room, h),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_max_width(room);
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(&name).weak())
+                                        .truncate()
+                                        .selectable(false),
+                                )
+                                .on_hover_text(name);
+                            },
+                        );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if close_button(ui)
@@ -8265,114 +8814,123 @@ impl Gui {
                 let msgs = std::mem::take(&mut self.snap.thread_messages);
                 egui::TopBottomPanel::bottom("thread_input").show_inside(ui, |ui| {
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        // See the main composer: the height comes from the **wrapped**
-                        // text, measured with the box width estimated before the
-                        // buttons (which anchor to it).
-                        let est = (ui.available_width()
-                            - 2.0 * COMPOSER_BTN_W
-                            - 2.0 * ui.spacing().item_spacing.x
-                            - 8.0)
-                            .max(60.0);
-                        let (h, bounded) = composer_box(ui, &self.thread_input, est);
-                        // The thread wants its own button too: without it, an
-                        // attachment could not end up in there by any means.
-                        self.handle_paste(ui, self.snap.thread_parent.clone());
-                        let attach_tex = self.icon_texture(ui.ctx(), "paperclip");
-                        let attach_icon = egui::Image::new(&attach_tex)
-                            .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                            .tint(ui.visuals().text_color());
-                        if composer_button(ui, h, |ui| {
-                            ui.add_sized(
-                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                                egui::Button::image(attach_icon),
-                            )
-                            .on_hover_text(t!("gui.attach_to_thread_hover").to_string())
-                            .clicked()
-                        }) {
-                            let parent = self.snap.thread_parent.clone();
-                            self.pick_file(parent);
-                        }
-                        let w = (ui.available_width()
-                            - COMPOSER_BTN_W
-                            - ui.spacing().item_spacing.x
-                            - 8.0)
-                            .max(60.0);
-                        // Same mention (`@`) and channel (`#`) completion as the
-                        // main composer: the keys are taken before the TextEdit
-                        // so Enter/Tab pick an entry instead of sending.
-                        let owner = thread_composer_id();
-                        let action = self.completion_keys(ui, owner);
-                        // Bound the box past the row cap (see the main composer):
-                        // the thread panel is narrow, so a long reply wraps into
-                        // more lines and used to make the row taller than the panel,
-                        // pushing Send off it. A normal reply is unchanged.
-                        let lock =
-                            self.complete_owner == Some(owner) && !self.complete_items.is_empty();
-                        let hint = t!("gui.reply_in_thread_hint").to_string();
-                        let mut text_edit = |ui: &mut egui::Ui| {
-                            egui::TextEdit::multiline(&mut self.thread_input)
-                                // Fixed id: see the main composer. The thread
-                                // composer shares the frame with it, so the two
-                                // must not collide.
-                                .id(owner)
-                                .desired_rows(1)
-                                .desired_width(w)
-                                .lock_focus(lock)
-                                .min_size(egui::vec2(w, h))
-                                .hint_text(hint.as_str())
-                                .show(ui)
-                        };
-                        let (out, viewport) = if bounded {
-                            let area = egui::ScrollArea::vertical()
-                                .id_salt("thread_composer_scroll")
-                                .max_height(h)
-                                .show(ui, |ui| text_edit(ui));
-                            (area.inner, area.inner_rect)
-                        } else {
-                            let out = text_edit(ui);
-                            let rect = out.response.rect;
-                            (out, rect)
-                        };
-                        let resp = out.response;
-                        self.composer_rect = viewport;
-                        self.composer_id = Some(resp.id);
-                        // The thread was just opened: take the caret, after the
-                        // existing text (see the main composer). Drawn after it,
-                        // so when a jump opens both at once the thread — the
-                        // thing asked for — wins.
-                        if self.thread_focus {
-                            resp.request_focus();
-                            self.set_cursor(ui.ctx(), self.thread_input.chars().count());
-                            self.thread_focus = false;
-                        }
-                        let cursor = out
-                            .cursor_range
-                            .map(|c| c.primary.ccursor.index)
-                            .unwrap_or_else(|| self.thread_input.chars().count());
-                        self.completion_update(ui, owner, cursor, resp.has_focus());
-                        let consumed = self.completion_draw(ui, owner, action);
-                        let send_tex = self.icon_texture(ui.ctx(), "send");
-                        let send_icon = egui::Image::new(&send_tex)
-                            .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
-                            .tint(pal().text_on_accent);
-                        let send_clicked = composer_button(ui, h, |ui| {
-                            ui.add_sized(
-                                [COMPOSER_BTN_W, COMPOSER_BTN_W],
-                                egui::Button::image(send_icon)
-                                    .fill(pal().accent)
-                                    .rounding(8.0),
-                            )
-                            .on_hover_text(t!("gui.send_hover").to_string())
-                            .clicked()
+                    // The same single bar as the main composer.
+                    egui::Frame::none()
+                        .fill(pal().bg_input)
+                        .stroke(egui::Stroke::new(1.0_f32, pal().border_strong))
+                        .rounding(10.0)
+                        .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                // See the main composer: the height comes from the **wrapped**
+                                // text, measured with the box width estimated before the
+                                // buttons (which anchor to it).
+                                let est = (ui.available_width()
+                                    - 2.0 * COMPOSER_BTN_W
+                                    - 2.0 * ui.spacing().item_spacing.x
+                                    - 8.0)
+                                    .max(60.0);
+                                let (h, bounded) = composer_box(ui, &self.thread_input, est);
+                                // The thread wants its own button too: without it, an
+                                // attachment could not end up in there by any means.
+                                self.handle_paste(ui, self.snap.thread_parent.clone());
+                                let attach_tex = self.icon_texture(ui.ctx(), "paperclip");
+                                let attach_icon = egui::Image::new(&attach_tex)
+                                    .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                                    .tint(ui.visuals().text_color());
+                                if composer_button(ui, h, |ui| {
+                                    ui.add_sized(
+                                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                        egui::Button::image(attach_icon).frame(false),
+                                    )
+                                    .on_hover_text(t!("gui.attach_to_thread_hover").to_string())
+                                    .clicked()
+                                }) {
+                                    let parent = self.snap.thread_parent.clone();
+                                    self.pick_file(parent);
+                                }
+                                let w = (ui.available_width()
+                                    - COMPOSER_BTN_W
+                                    - ui.spacing().item_spacing.x
+                                    - 8.0)
+                                    .max(60.0);
+                                // Same mention (`@`) and channel (`#`) completion as the
+                                // main composer: the keys are taken before the TextEdit
+                                // so Enter/Tab pick an entry instead of sending.
+                                let owner = thread_composer_id();
+                                let action = self.completion_keys(ui, owner);
+                                // Bound the box past the row cap (see the main composer):
+                                // the thread panel is narrow, so a long reply wraps into
+                                // more lines and used to make the row taller than the panel,
+                                // pushing Send off it. A normal reply is unchanged.
+                                let lock = self.complete_owner == Some(owner)
+                                    && !self.complete_items.is_empty();
+                                let hint = t!("gui.reply_in_thread_hint").to_string();
+                                let mut text_edit = |ui: &mut egui::Ui| {
+                                    egui::TextEdit::multiline(&mut self.thread_input)
+                                        // Fixed id: see the main composer. The thread
+                                        // composer shares the frame with it, so the two
+                                        // must not collide.
+                                        .id(owner)
+                                        .desired_rows(1)
+                                        .desired_width(w)
+                                        .lock_focus(lock)
+                                        .min_size(egui::vec2(w, h))
+                                        .hint_text(hint.as_str())
+                                        .frame(false)
+                                        .show(ui)
+                                };
+                                let (out, viewport) = if bounded {
+                                    let area = egui::ScrollArea::vertical()
+                                        .id_salt("thread_composer_scroll")
+                                        .max_height(h)
+                                        .show(ui, |ui| text_edit(ui));
+                                    (area.inner, area.inner_rect)
+                                } else {
+                                    let out = text_edit(ui);
+                                    let rect = out.response.rect;
+                                    (out, rect)
+                                };
+                                let resp = out.response;
+                                self.composer_rect = viewport;
+                                self.composer_id = Some(resp.id);
+                                // The thread was just opened: take the caret, after the
+                                // existing text (see the main composer). Drawn after it,
+                                // so when a jump opens both at once the thread — the
+                                // thing asked for — wins.
+                                if self.thread_focus {
+                                    resp.request_focus();
+                                    self.set_cursor(ui.ctx(), self.thread_input.chars().count());
+                                    self.thread_focus = false;
+                                }
+                                let cursor = out
+                                    .cursor_range
+                                    .map(|c| c.primary.ccursor.index)
+                                    .unwrap_or_else(|| self.thread_input.chars().count());
+                                self.completion_update(ui, owner, cursor, resp.has_focus());
+                                let consumed = self.completion_draw(ui, owner, action);
+                                let send_tex = self.icon_texture(ui.ctx(), "send");
+                                let send_icon = egui::Image::new(&send_tex)
+                                    .fit_to_exact_size(egui::vec2(COMPOSER_ICON, COMPOSER_ICON))
+                                    .tint(pal().text_on_accent);
+                                let send_clicked = composer_button(ui, h, |ui| {
+                                    ui.add_sized(
+                                        [COMPOSER_BTN_W, COMPOSER_BTN_W],
+                                        egui::Button::image(send_icon)
+                                            .fill(pal().accent)
+                                            .rounding(8.0),
+                                    )
+                                    .on_hover_text(t!("gui.send_hover").to_string())
+                                    .clicked()
+                                });
+                                if (send_clicked || (!consumed && sent(&resp, ui)))
+                                    && !self.thread_input.trim().is_empty()
+                                {
+                                    self.reply();
+                                    resp.request_focus();
+                                }
+                            });
                         });
-                        if (send_clicked || (!consumed && sent(&resp, ui)))
-                            && !self.thread_input.trim().is_empty()
-                        {
-                            self.reply();
-                            resp.request_focus();
-                        }
-                    });
                     ui.add_space(4.0);
                 });
 
@@ -8403,7 +8961,15 @@ impl Gui {
                                 }
                                 let rect = ui
                                     .scope(|ui| {
-                                        self.message(ui, m, &deco_channel, continuation, panel)
+                                        self.message(
+                                            ui,
+                                            m,
+                                            &msgs,
+                                            &deco_channel,
+                                            continuation,
+                                            panel,
+                                            true,
+                                        )
                                     })
                                     .response
                                     .rect;
@@ -8717,6 +9283,72 @@ impl Gui {
             });
     }
 
+    /// Over a reply that was also sent to the channel (`thread_broadcast`).
+    /// In the conversation it says which thread it answers, with the start
+    /// of the message that opened it, and a click opens that thread: without
+    /// it the reply stood there cut off from what it answers. In the thread
+    /// it says the reply is in the channel too.
+    ///
+    /// `around` is the list the message is drawn from: the parent is looked
+    /// up there, since the snapshot's list is moved out while it is drawn.
+    fn broadcast_line(
+        &self,
+        ui: &mut egui::Ui,
+        m: &MessageEntry,
+        around: &[MessageEntry],
+        in_thread: bool,
+        width: f32,
+    ) {
+        if in_thread {
+            ui.label(
+                egui::RichText::new(t!("gui.also_sent_to_channel").to_string())
+                    .small()
+                    .color(pal().text_muted),
+            );
+            return;
+        }
+        let Some(root) = m.thread_ts.as_deref() else {
+            return;
+        };
+        // Its text on one line, with people by name: it often opens with
+        // a mention, and an id says nothing.
+        let names = &self.snap.user_names;
+        let parent = around
+            .iter()
+            .find(|p| p.ts == root)
+            .map(|p| mrkdwn::to_plain_with(&p.text, &|u| display_name(names, u)))
+            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|t| !t.is_empty());
+        let text = match parent {
+            Some(p) => format!("{}: {p}", t!("gui.replied_to_thread")),
+            None => t!("gui.replied_to_thread").to_string(),
+        };
+        let r = ui
+            .allocate_ui_with_layout(
+                egui::vec2(width, 0.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_max_width(width);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(text)
+                                .small()
+                                .color(ui.visuals().hyperlink_color),
+                        )
+                        .truncate()
+                        .selectable(false)
+                        .sense(egui::Sense::click()),
+                    )
+                },
+            )
+            .inner
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(t!("gui.open_thread_hover").to_string());
+        if r.clicked() {
+            self.open_thread(m);
+        }
+    }
+
     /// Opens the thread `m` is the root of (or belongs to).
     fn open_thread(&self, m: &MessageEntry) {
         let Some(channel) = self.current_channel() else {
@@ -8740,6 +9372,87 @@ impl Gui {
             .to_string();
         let text = self.resolve_mentions(&raw);
         self.app.send_message(channel, text, Some(parent));
+    }
+
+    /// The round "back to the latest" button over the bottom-right corner of
+    /// the list, shown while it is scrolled back, with a pill counting the
+    /// messages that arrived meanwhile. Painted and hit-tested in place, with
+    /// no allocation, so it never shifts the list.
+    fn to_latest_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        out: &egui::scroll_area::ScrollAreaOutput<()>,
+    ) {
+        if self.back_last_ts.is_none() {
+            self.back_last_ts = self.snap.messages.last().map(|m| m.ts.clone());
+        }
+        let fresh = self.back_last_ts.as_deref().map_or(0, |b| {
+            self.snap
+                .messages
+                .iter()
+                .filter(|m| crate::app::is_newer(&m.ts, b))
+                .count()
+        });
+        let r = out.inner_rect;
+        let btn = egui::Rect::from_center_size(
+            egui::pos2(r.right() - 34.0, r.bottom() - 30.0),
+            egui::vec2(40.0, 40.0),
+        );
+        let mut resp = ui
+            .interact(btn, ui.id().with("to_latest"), egui::Sense::click())
+            .on_hover_text(t!("gui.to_latest").to_string());
+        let p = ui.painter();
+        let fill = if resp.hovered() {
+            pal().bg_hover
+        } else {
+            pal().bg_elevated
+        };
+        p.circle(
+            btn.center(),
+            20.0,
+            fill,
+            egui::Stroke::new(1.0_f32, pal().border_strong),
+        );
+        let c = btn.center();
+        let chevron = egui::Stroke::new(2.0_f32, pal().text_primary);
+        p.line_segment(
+            [c + egui::vec2(-6.0, -3.0), c + egui::vec2(0.0, 3.0)],
+            chevron,
+        );
+        p.line_segment(
+            [c + egui::vec2(0.0, 3.0), c + egui::vec2(6.0, -3.0)],
+            chevron,
+        );
+        if fresh > 0 {
+            let font = egui::FontId::new(12.0, egui::FontFamily::Proportional);
+            let galley = p.layout_no_wrap(
+                t!("gui.new_count", n = fresh).to_string(),
+                font,
+                pal().text_on_accent,
+            );
+            let sz = galley.size() + egui::vec2(20.0, 8.0);
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(btn.left() - 8.0 - sz.x, c.y - sz.y / 2.0),
+                sz,
+            );
+            p.rect_filled(pill, sz.y / 2.0, pal().accent);
+            p.galley(
+                pill.min + egui::vec2(10.0, 4.0),
+                galley,
+                pal().text_on_accent,
+            );
+            resp =
+                resp.union(ui.interact(pill, ui.id().with("to_latest_pill"), egui::Sense::click()));
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            self.msg_scroll_to = Some((out.content_size.y - r.height()).max(0.0));
+            self.scrolled_back = false;
+            self.back_last_ts = None;
+            ui.ctx().request_repaint();
+        }
     }
 
     fn current_channel(&self) -> Option<String> {
@@ -9892,6 +10605,13 @@ impl Gui {
                     }
                 });
 
+                let mut coloured = self.snap.colored_names;
+                if ui
+                    .checkbox(&mut coloured, t!("gui.colored_names_toggle").to_string())
+                    .changed()
+                {
+                    self.app.set_colored_names(coloured);
+                }
                 ui.separator();
                 ui.label(egui::RichText::new(t!("gui.notifications_desktop").to_string()).strong());
                 let mut on = self.snap.desktop_notifications;
@@ -10077,7 +10797,9 @@ impl Gui {
                                 } else if !n.channel_name.is_empty()
                                     && n.channel_name != n.channel_id
                                 {
-                                    format!("#{}", n.channel_name)
+                                    // The name may already carry its `#` (Slack's
+                                    // notification heading does): one, not two.
+                                    format!("#{}", n.channel_name.trim_start_matches('#'))
                                 } else {
                                     // An empty name must not leave the bare id:
                                     // resolve it.
@@ -10737,6 +11459,7 @@ mod label_tests {
             unread: false,
             mentions: 0,
             user: user.map(str::to_string),
+            ..Default::default()
         }
     }
 
@@ -10974,6 +11697,7 @@ mod channel_mention_tests {
             unread: false,
             mentions: 0,
             user: None,
+            ..Default::default()
         }
     }
 
@@ -11441,6 +12165,125 @@ mod snapshot_tests {
         snapshot(&h, "dm_header");
     }
 
+    /// Folders: their conversations indented under the header, channels
+    /// first then people, A to Z, with a line in each folder's own colour
+    /// down the indent. The unnamed list of the rest is not indented.
+    #[test]
+    fn folders_indent_and_colour_their_conversations() {
+        let (_rt, gui) = demo_gui();
+        with_state(&gui, |s| {
+            let at = |id: &str| s.channels.iter().position(|c| c.id == id).unwrap();
+            let folder = |id: &str, name: &str, ids: &[&str]| crate::app::sections::Folder {
+                id: id.into(),
+                name: name.into(),
+                emoji: String::new(),
+                channels: ids.iter().map(|i| at(i)).collect(),
+            };
+            s.folders = std::sync::Arc::new(vec![
+                folder(
+                    "S_WORK",
+                    "Working",
+                    &["D_MARCO", "C_GEN", "M_LEAD", "C_RANDOM"],
+                ),
+                folder("S_OTHER", "Altro", &["C_DESIGN", "D_ANA"]),
+                folder("S_REST", "", &["C_ENG"]),
+            ]);
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        use egui_kittest::kittest::Queryable;
+        let y = |label: &str| {
+            h.get_all_by_label_contains(label)
+                .filter_map(|n| n.raw_bounds())
+                .filter(|b| b.x0 < 230.0)
+                .map(|b| b.y0)
+                .fold(f64::MIN, f64::max)
+        };
+        // Inside Working (the lowest copy of each name): general, random
+        // (channels), then Marco (a person), then the group.
+        snapshot(&h, "sidebar_folders");
+        assert!(y("general") < y("random"));
+        // Exact for Marco: the group's name contains his too.
+        let marco = h
+            .get_all_by_label("Marco Bianchi")
+            .filter_map(|n| n.raw_bounds())
+            .filter(|b| b.x0 < 230.0)
+            .map(|b| b.y0)
+            .fold(f64::MIN, f64::max);
+        assert!(y("random") < marco);
+        assert!(marco < y("Ana Rossi, M"));
+        // The service sections are copies: "engineering" is unread (in "To
+        // read") and frequent, and still in its folder; "general" is frequent
+        // and still in Working.
+        let in_sidebar = |label: &str| {
+            h.get_all_by_label(label)
+                .filter_map(|n| n.raw_bounds())
+                .filter(|b| b.x0 < 230.0)
+                .count()
+        };
+        assert_eq!(
+            in_sidebar("engineering"),
+            3,
+            "to read, frequent, its folder"
+        );
+        assert_eq!(in_sidebar("general"), 2, "frequent, and Working");
+        // "Frequent" is in folder order, whatever the counts: the channels
+        // engineering and general, then Marco.
+        let ys = |label: &str| {
+            let mut v: Vec<f64> = h
+                .get_all_by_label(label)
+                .filter_map(|n| n.raw_bounds())
+                .filter(|b| b.x0 < 230.0)
+                .map(|b| b.y0)
+                .collect();
+            v.sort_by(f64::total_cmp);
+            v
+        };
+        let (eng, general, marco) = (ys("engineering"), ys("general"), ys("Marco Bianchi"));
+        let group = ys("Ana Rossi, Marco Bianchi, Giulia Conti");
+        assert!(
+            eng[1] < general[0] && general[0] < marco[0] && marco[0] < group[0],
+            "Frequent is in folder order: channels, people, groups"
+        );
+        // Agents and apps, when there are any, come after the folders.
+        // A short name is not cut when there is room for it.
+        assert!(
+            h.get_all_by_label("Marco Bianchi")
+                .filter_map(|n| n.raw_bounds())
+                .any(|b| b.x0 < 230.0),
+            "Marco Bianchi is cut in the sidebar"
+        );
+    }
+
+    /// A topic longer than the header is cut before the Call and Info icons,
+    /// never drawn under them.
+    #[test]
+    fn a_long_topic_stops_before_the_header_icons() {
+        let (_rt, gui) = demo_gui();
+        with_state(&gui, |s| {
+            for c in std::sync::Arc::make_mut(&mut s.channels)
+                .iter_mut()
+                .filter(|c| c.id == "C_ENG")
+            {
+                c.topic = "Company-wide announcements and work-based matters, ".repeat(6);
+            }
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        use egui_kittest::kittest::Queryable;
+        let topic = h
+            .get_by_label_contains("Company-wide")
+            .bounding_box()
+            .unwrap();
+        let info = h.get_by_label("Info").bounding_box().unwrap();
+        assert!(
+            topic.x1 <= info.x0,
+            "the topic ends at {} but Info starts at {}",
+            topic.x1,
+            info.x0
+        );
+    }
+
     /// A grouped message (same author, just after) has no avatar, but its text
     /// starts where the text of the message above does, not 6px to the left.
     #[test]
@@ -11520,6 +12363,68 @@ mod snapshot_tests {
         let mut h = app_harness(move |ctx| gui.draw(ctx));
         h.run();
         snapshot(&h, "day_divider");
+    }
+
+    /// The "New" line sits above the first message newer than the read
+    /// marker the conversation had when it was opened, and only there.
+    #[test]
+    fn new_line_above_the_first_unread() {
+        let (_rt, mut gui) = demo_gui();
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+            s.messages_channel = Some("C_ENG".to_string());
+            s.new_since = Some(("C_ENG".to_string(), "1700000060.000100".to_string()));
+            s.messages = vec![
+                msg("1700000000.000100", "Già letto."),
+                msg("1700000060.000100", "Letto anche questo."),
+                msg("1700000120.000100", "Questo è nuovo."),
+                msg("1700000180.000100", "E anche questo."),
+            ];
+        });
+        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        h.run();
+        // The line is painted, not a widget: the snapshot shows it. What a
+        // query can check is its effect on the rows: the first new message
+        // starts a fresh group (author and time again) though it follows the
+        // same author a minute later.
+        use egui_kittest::kittest::Queryable;
+        let gap = |a: &str, b: &str| {
+            let a = h.get_by_label(a).raw_bounds().unwrap();
+            let b = h.get_by_label(b).raw_bounds().unwrap();
+            b.y0 - a.y1
+        };
+        assert!(
+            gap("Letto anche questo.", "Questo è nuovo.")
+                > gap("Questo è nuovo.", "E anche questo.") + 20.0
+        );
+        snapshot(&h, "new_line");
+    }
+
+    /// Scrolled back, the list offers a way down, counting what arrived since.
+    #[test]
+    fn back_to_latest_counts_what_arrived() {
+        let (_rt, gui) = demo_gui();
+        let mut h = driven_gui(gui);
+        h.run();
+        scroll_messages_up(&mut h, 300.0);
+        // Two messages arrive while reading back.
+        with_state(h.state(), |s| {
+            let last = s.messages.last().map(|m| m.ts.clone()).unwrap_or_default();
+            let secs: f64 = last.parse().unwrap_or(0.0);
+            for i in 1..=2 {
+                s.messages
+                    .push(msg(&format!("{:.6}", secs + i as f64), "Appena arrivato."));
+            }
+        });
+        for _ in 0..3 {
+            h.run();
+        }
+        assert!(
+            h.state().scrolled_back,
+            "the list should still be reading back"
+        );
+        snapshot(&h, "to_latest");
     }
 
     /// No message body may spill past the right edge of its column, whatever
@@ -12176,10 +13081,35 @@ mod snapshot_tests {
     /// Scrolls the message list up by `points`, with the wheel over it: the
     /// conversation opens at the bottom, and the tests that reach for an
     /// older message bring it fully into view first.
+    /// Scrolls the message list until the node labelled `label` sits well
+    /// inside it (below the header, above the composer), however much the
+    /// rows above or below it weigh: a fixed distance broke every time a row
+    /// changed height.
+    fn scroll_into_view(h: &mut egui_kittest::Harness<'_, Gui>, label: &str) {
+        use egui_kittest::kittest::Queryable;
+        for _ in 0..30 {
+            let b = h
+                .get_by_label_contains(label)
+                .raw_bounds()
+                .expect("the node has bounds");
+            let delta = if b.y0 < 140.0 {
+                60.0
+            } else if b.y1 > 700.0 {
+                -60.0
+            } else {
+                return;
+            };
+            scroll_messages_up(h, delta);
+        }
+        panic!("{label} never came into view");
+    }
+
     fn scroll_messages_up(h: &mut egui_kittest::Harness<'_, Gui>, points: f32) {
+        // Over the text column, left of where a row's hover toolbar opens: a
+        // wheel over the toolbar scrolls nothing.
         h.input_mut()
             .events
-            .push(egui::Event::PointerMoved(egui::pos2(700.0, 400.0)));
+            .push(egui::Event::PointerMoved(egui::pos2(420.0, 400.0)));
         h.run();
         h.input_mut().events.push(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
@@ -12377,6 +13307,8 @@ mod snapshot_tests {
                     user: None,
                     last_read: String::new(),
                     external: false,
+                    topic: String::new(),
+                    members: 0,
                 });
             }
             s.channels = Arc::new(list);
@@ -12438,6 +13370,157 @@ mod snapshot_tests {
         );
     }
 
+    /// Hovering a reaction lists who put it, wherever on the pill the
+    /// pointer is: over the emoji too, not only over the margin around it.
+    #[test]
+    fn hovering_a_reaction_lists_who_reacted() {
+        // A standard emoji, drawn as a glyph, and one the font does not have,
+        // drawn as its `:name:`.
+        // …and a workspace's custom one, drawn as an image.
+        for name in ["tada", "no_such_emoji_here", "shipit_custom"] {
+            let (_rt, mut gui) = demo_gui();
+            if name == "shipit_custom" {
+                let ctx = egui::Context::default();
+                let tex = ctx.load_texture(
+                    "emoji",
+                    egui::ColorImage::new([4, 4], pal().accent),
+                    egui::TextureOptions::LINEAR,
+                );
+                gui.textures.insert("test://shipit".into(), tex);
+            }
+            with_state(&gui, |s| {
+                let mut emoji = (*s.emoji).clone();
+                emoji.insert("shipit_custom".into(), "test://shipit".into());
+                s.emoji = Arc::new(emoji);
+                for m in s.messages.iter_mut().chain(s.thread_messages.iter_mut()) {
+                    m.reactions = vec![crate::app::Reaction {
+                        mine: false,
+                        name: name.into(),
+                        count: 1,
+                        users: vec!["U_MARCO".into()],
+                    }];
+                }
+            });
+            let mut h = driven_gui(gui);
+            for _ in 0..20 {
+                h.run();
+            }
+            use egui_kittest::kittest::Queryable;
+            // The count sits right after the emoji; the emoji is just left
+            // of it.
+            let count = h
+                .query_all_by_value("1")
+                .find(|n| {
+                    n.raw_bounds().is_some_and(|b| {
+                        b.x0 > 300.0 && b.x0 < 700.0 && b.y0 > 120.0 && b.y1 < 700.0
+                    })
+                })
+                .expect("the reaction is drawn");
+            let b = count.raw_bounds().expect("bounds");
+            let at = egui::pos2((b.x0 - 9.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+            h.input_mut().events.push(egui::Event::PointerMoved(at));
+            // Past the tooltip delay: the harness does not move the clock.
+            for i in 0..60 {
+                h.input_mut().time = Some(100.0 + f64::from(i) / 30.0);
+                h.step();
+            }
+            assert!(
+                h.query_all_by_label_contains("").any(|n| n
+                    .value()
+                    .is_some_and(|v| v.contains("Marco Bianchi ha reagito"))),
+                ":{name}: hovering the emoji must show who reacted"
+            );
+        }
+    }
+
+    /// A reply also sent to the channel says, in the conversation, which
+    /// thread it answers, and a click opens that thread; in the thread it
+    /// says it is in the channel too.
+    #[test]
+    fn a_reply_sent_to_the_channel_links_to_its_thread() {
+        let (rt, gui) = demo_gui();
+        let entry = |subtype: &str, ts: &str, thread: &str, text: &str| MessageEntry {
+            subtype: subtype.into(),
+            user: "U_MARCO".into(),
+            text: text.into(),
+            ts: ts.into(),
+            reactions: Vec::new(),
+            thread_ts: Some(thread.into()),
+            reply_count: None,
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
+            author_icon: String::new(),
+            attachments: Vec::new(),
+            files: Vec::new(),
+            actions: Vec::new(),
+            bot_id: None,
+            app_id: None,
+        };
+        let root = "1700000000.000100";
+        let reply = "1700000600.000100";
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+            s.messages = vec![
+                entry("", root, root, "<@U_ANA>\nRilascio *venerdì*, chi c'è?"),
+                entry(
+                    "thread_broadcast",
+                    reply,
+                    root,
+                    "Ci sono io, anche per il canale",
+                ),
+            ];
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        snapshot(&h, "broadcast_reply");
+        use egui_kittest::kittest::Queryable;
+        // The parent opens with a mention: it reads as the name, and its
+        // lines run on as one.
+        let link = h.get_by_label_contains("ha risposto a un thread: @Ana Rossi Rilascio venerdì");
+        link.click();
+        h.run();
+        let _g = rt.enter();
+        for _ in 0..10 {
+            rt.block_on(tokio::task::yield_now());
+        }
+        let open = h
+            .state()
+            .app
+            .state()
+            .try_read()
+            .expect("state not locked")
+            .thread_parent_ts
+            .clone();
+        assert_eq!(
+            open.as_deref(),
+            Some(root),
+            "the link opens the thread it answers"
+        );
+
+        // In the thread, the same reply says it went to the channel too.
+        with_state(h.state(), |s| {
+            s.thread_channel_id = s.channels.get(s.selected_channel).map(|c| c.id.clone());
+            s.thread_messages = vec![
+                entry("", root, root, "Rilascio venerdì, chi c'è?"),
+                entry(
+                    "thread_broadcast",
+                    reply,
+                    root,
+                    "Ci sono io, anche per il canale",
+                ),
+            ];
+        });
+        h.run();
+        h.run();
+        assert!(
+            h.query_all_by_label_contains("Inviato anche nel canale")
+                .next()
+                .is_some(),
+            "the thread marks the reply as sent to the channel too"
+        );
+    }
+
     /// A post with many reactions wraps them inside the thread panel. They
     /// are frames, which egui does not wrap by itself: on one line they ran
     /// past the edge and the panel grew to its widest, squeezing the
@@ -12479,6 +13562,67 @@ mod snapshot_tests {
         );
     }
 
+    /// A group conversation's name lists everyone in it. Long, it is cut in
+    /// the thread panel's title and in the header, instead of widening the
+    /// panel or running under it.
+    #[test]
+    fn a_long_group_name_does_not_widen_the_thread_panel() {
+        let heading_x = |long: bool| {
+            let (_rt, gui) = demo_gui();
+            with_state(&gui, |s| {
+                if long {
+                    for c in std::sync::Arc::make_mut(&mut s.channels)
+                        .iter_mut()
+                        .filter(|c| c.id == "M_LEAD")
+                    {
+                        c.name = "Waldemar Zielinski, Daniele Baschieri, Lorenzo Cazzoli, \
+                                  Ana Rossi, Marco Bianchi"
+                            .into();
+                        c.user = None;
+                    }
+                }
+                s.thread_channel_id = Some("M_LEAD".to_string());
+                s.selected_channel = s
+                    .channels
+                    .iter()
+                    .position(|c| c.id == "M_LEAD")
+                    .expect("demo group");
+                s.messages_channel = Some("M_LEAD".to_string());
+            });
+            let mut h = driven_gui(gui);
+            for _ in 0..20 {
+                h.run();
+            }
+            use egui_kittest::kittest::Queryable;
+            let x = h.get_by_label("Thread").raw_bounds().expect("bounds").x0;
+            if long {
+                let right = h.ctx.screen_rect().right() as f64;
+                for b in h
+                    .get_all_by_label_contains("Waldemar")
+                    .filter_map(|n| n.raw_bounds())
+                {
+                    // In the header: before the thread panel. In the panel's
+                    // title: before the close button.
+                    let end = if b.x0 < x { x } else { right - 32.0 };
+                    assert!(
+                        b.x1 <= end,
+                        "a title runs from x={} to x={}, past x={end}",
+                        b.x0,
+                        b.x1
+                    );
+                }
+                snapshot(&h, "thread_long_group_name");
+            }
+            x
+        };
+        let plain = heading_x(false);
+        let long = heading_x(true);
+        assert_eq!(
+            long, plain,
+            "the thread panel starts at x={long} with a long group name, x={plain} without"
+        );
+    }
+
     /// Under a thread's parent: the faces of who replied, the count in bold,
     /// when it last moved.
     #[test]
@@ -12514,7 +13658,7 @@ mod snapshot_tests {
         // A link that is actually on screen: the conversation opens scrolled to
         // the bottom, and a node above the viewport has coordinates no pointer
         // can reach.
-        scroll_messages_up(&mut h, 160.0);
+        scroll_into_view(&mut h, "Deploy #128");
         use egui_kittest::kittest::Queryable;
         let (from, to) = span_ends(&h.get_by_label_contains("Deploy #128"));
         drag_across(&mut h, from, to);
@@ -12548,7 +13692,7 @@ mod snapshot_tests {
         let (_rt, gui) = demo_gui();
         let mut h = driven_gui(gui);
         h.run();
-        scroll_messages_up(&mut h, 160.0);
+        scroll_into_view(&mut h, "Deploy #128");
 
         use egui_kittest::kittest::Queryable;
         let (from, _) = span_ends(&h.get_by_label_contains("Deploy #128"));
@@ -13024,33 +14168,31 @@ mod snapshot_tests {
             unread: false,
             mentions: 0,
             user: None,
+            ..Default::default()
         };
         let mut h = harness(move |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                ui.set_max_width(150.0); // a narrow column, like the sidebar
-                gui.channel_row(ui, 0, &row);
+                // A narrow column, like the sidebar.
+                ui.allocate_ui(egui::vec2(150.0, 40.0), |ui| {
+                    gui.channel_row(ui, 0, &row);
+                });
             });
         });
         h.run();
-        // The row shows the truncated name…
-        let shown = h
-            .get_by_label_contains("\u{2026}")
-            .label()
-            .unwrap_or_default();
-        assert_ne!(shown, full, "the row must truncate a long name: {shown}");
-        // The rest of the name (the part cut off) is nowhere in the tree…
-        assert_eq!(
-            h.query_all_by_label_contains("europe-and-more").count(),
-            0,
-            "the truncated row must not carry the rest of the name"
+        // The row draws the name cut to the column (screen readers still get
+        // the whole of it)…
+        let label = h.get_by_label(full);
+        let right = label.raw_bounds().expect("bounds").x1;
+        assert!(
+            right <= 160.0,
+            "the name runs to x={right}, past the column"
         );
-        // …until the row is hovered, which reveals the full name (the fix: there
-        // used to be no tooltip at all).
-        h.get_by_label_contains("\u{2026}").hover();
+        // …and hovering it shows the full name in a tooltip, a second node.
+        label.hover();
         h.step();
         h.step();
         assert!(
-            h.query_all_by_label_contains("europe-and-more").count() > 0,
+            h.query_all_by_label_contains("europe-and-more").count() > 1,
             "hovering the truncated row must show the full name"
         );
     }

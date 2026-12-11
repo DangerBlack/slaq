@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-06 (the latest update entry is first). The order is by *how often it forces you to reopen
+Status as of 2026-12-11 (the latest update entry is first). The order is by *how often it forces you to reopen
 Slack*, not by difficulty.
 
 Effort legend: **S** a few hours · **M** a day · **L** several days.
@@ -8,6 +8,34 @@ Effort legend: **S** a few hours · **M** a day · **L** several days.
 The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
+
+## Update — 2026-12-11 — 0.14.0
+
+A second design pass, compared against Slack, Discord, Telegram and
+WhatsApp, plus the fixes found while using it.
+
+- **Reading**: a "New" line marks where the unread messages start, and a
+  "Back to the latest" button (with the count of new messages) appears when
+  you scroll up. The composer is one bar with an emoji button.
+- **Names and colours**: each person's name takes the colour of their
+  avatar, the same everywhere (picked by hashing the user id). The avatar
+  colours are part of the palette, any number of them; the light theme mod
+  ships its own darker set. Settings → Interface can turn coloured names off.
+- **Conversation header**: member count and topic next to the name; call
+  and info are icons.
+- **Sidebar**: conversations inside a folder are indented, with a coloured
+  line per folder, and sorted channels → people → groups, A–Z. A new
+  "Frequent" section lists the 10 conversations you write in most. "Unread"
+  and "Frequent" are copies: a conversation never leaves its folder. Agents
+  and apps moved to the bottom.
+- **Threads**: a reply "also sent to the channel" shows which thread it
+  answers and opens it. Opening a thread marks it read here and on Slack;
+  opening a conversation clears its notifications in the bell.
+- **Images** that are still loading keep their space, so the list no
+  longer jumps.
+- **Fixes**: a received screen share survives retransmitted packets (no
+  more broken frames); a long group name or topic no longer widens the
+  thread panel or covers the header icons.
 
 ## Update — 2026-12-10 — 0.13.2
 

@@ -636,6 +636,11 @@ pub struct ModDialog {
 /// How long an unanswered call may ring before the ringtone gives up.
 const RING_MAX: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How many conversations the "Frequent" shortcuts hold.
+pub const FREQUENT_MAX: u32 = 10;
+/// How far back "frequent" looks.
+const FREQUENT_WINDOW_SECS: f64 = 30.0 * 24.0 * 3600.0;
+
 #[derive(Default)]
 pub struct AppState {
     /// Bumped by every [`wake`]: the GUI rebuilds its snapshot only when it
@@ -682,6 +687,10 @@ pub struct AppState {
     /// Conversations the user has starred, by channel id. It is persisted in
     /// the store's `meta` table under `"favorites"`, so it survives a restart.
     pub favorites: Arc<std::collections::HashSet<String>>,
+    /// The conversations the user writes in most (their own messages in the
+    /// last 30 days, from the local cache), at most [`FREQUENT_MAX`]. The
+    /// sidebar lists them A to Z as shortcuts; refreshed hourly.
+    pub frequent: Arc<Vec<String>>,
     /// emoji name -> URL, for the workspace's custom emoji only.
     pub emoji: Arc<HashMap<String, String>>,
     /// User groups by id (`S099… -> "devs"`), to render a group mention that
@@ -757,6 +766,9 @@ pub struct AppState {
     pub update_check: bool,
     /// Whether an incoming call plays a ringtone (Settings, on by default).
     pub ringtone: bool,
+    /// Whether authors' names take their avatar's colour (Settings, on by
+    /// default).
+    pub colored_names: bool,
     /// A backward load is in progress: without this, scrolling to the top
     /// would start one on every frame.
     pub loading_older: bool,
@@ -818,6 +830,10 @@ pub struct AppState {
     /// applies to what is on screen, so a shifted sidebar index cannot make it
     /// page the wrong conversation.
     pub messages_channel: Option<String>,
+    /// Where the "New" line goes: the conversation and how far it had been
+    /// read when it was opened. Taken before `conversations.mark` moves the
+    /// marker, or the line would vanish the moment the conversation opens.
+    pub new_since: Option<(String, String)>,
     /// The loaded mods, if the `mods` feature is on and any are installed.
     /// The mod host, shared as `Arc<Host>` (not `Arc<Mutex<Host>>`): its dispatch
     /// methods take `&self` and lock only their own small cache, so mods run
@@ -1044,6 +1060,31 @@ pub const NOTIFICATIONS_MAX: usize = 200;
 /// has no "stopped typing" event, so it is a timestamp that goes stale.
 pub const TYPING_TTL: std::time::Duration = std::time::Duration::from_secs(6);
 
+/// Marks read the notifications an open thread answers: a reply in it, or its
+/// root (a mention in the message that started the thread).
+pub fn mark_thread_notifications_read(state: &mut AppState, channel_id: &str, root: &str) {
+    for n in state.notifications.iter_mut() {
+        if n.channel_id == channel_id && (n.thread_ts.as_deref() == Some(root) || n.ts == root) {
+            n.read = true;
+        }
+    }
+}
+
+/// Marks read the notifications of a conversation that is now open: its
+/// messages, not the replies in its threads, which are read by opening the
+/// thread. Opening a conversation cleared its badge in the sidebar but left
+/// the bell counting the same messages.
+pub fn mark_channel_notifications_read(state: &mut AppState, channel_id: &str) -> bool {
+    let mut changed = false;
+    for n in state.notifications.iter_mut() {
+        if n.channel_id == channel_id && n.thread_ts.is_none() && !n.read {
+            n.read = true;
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub fn push_notification(state: &mut AppState, entry: NotifEntry) {
     // Slack re-delivers events (a reconnect resends them): a notification the
     // user already read must not come back unread just because it arrived twice.
@@ -1054,8 +1095,18 @@ pub fn push_notification(state: &mut AppState, entry: NotifEntry) {
     state
         .notifications
         .retain(|n| !(n.channel_id == entry.channel_id && n.ts == entry.ts));
+    // A reply landing in the thread on screen is read as it arrives.
+    let in_open_thread = entry.thread_ts.is_some()
+        && state.thread_channel_id.as_deref() == Some(entry.channel_id.as_str())
+        && state.thread_parent_ts == entry.thread_ts;
+    // So is a message landing in the conversation on screen.
+    let in_open_channel = entry.thread_ts.is_none()
+        && state
+            .channels
+            .get(state.selected_channel)
+            .is_some_and(|c| c.id == entry.channel_id);
     let mut entry = entry;
-    if was_read {
+    if was_read || in_open_thread || in_open_channel {
         entry.read = true;
     }
     state.notifications.insert(0, entry);
@@ -1196,6 +1247,10 @@ pub struct ChannelEntry {
     pub last_read: String,
     /// A space shared with another organisation.
     pub external: bool,
+    /// The channel's topic, shown muted next to its name in the header.
+    pub topic: String,
+    /// How many people are in it, as Slack counted them in the list.
+    pub members: i64,
 }
 
 /// A file shared in a conversation.
@@ -1215,6 +1270,10 @@ pub struct FileEntry {
     /// The file's page on Slack, to open in the browser.
     pub permalink: String,
     pub size: i64,
+    /// The image's size in pixels, when Slack gives it: the space reserved
+    /// while the thumbnail downloads has the image's shape.
+    pub width: i64,
+    pub height: i64,
 }
 
 impl FileEntry {
@@ -2156,6 +2215,8 @@ pub fn parse_message_as(v: &serde_json::Value, me: &str) -> Option<MessageEntry>
                             .to_string(),
                         permalink: get("permalink"),
                         size: f.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
+                        width: f.get("original_w").and_then(|v| v.as_i64()).unwrap_or(0),
+                        height: f.get("original_h").and_then(|v| v.as_i64()).unwrap_or(0),
                     }
                 })
                 .collect()
@@ -2623,6 +2684,8 @@ fn ensure_channel(
         user: peer,
         last_read: String::new(),
         external: false,
+        topic: String::new(),
+        members: 0,
     });
     s.channels.len() - 1
 }
@@ -2695,6 +2758,8 @@ fn entry_from_info(
         user: if ch.is_im { ch.user.clone() } else { None },
         last_read: String::new(),
         external: ch.is_ext_shared,
+        topic: ch.topic.value.clone().unwrap_or_default(),
+        members: ch.num_members,
     }
 }
 
@@ -4473,6 +4538,8 @@ impl App {
         state.update_check =
             store.get_meta("update_check").ok().flatten().as_deref() != Some("off");
         state.ringtone = store.get_meta("ringtone").ok().flatten().as_deref() != Some("off");
+        state.colored_names =
+            store.get_meta("colored_names").ok().flatten().as_deref() != Some("off");
         state.user_names = Arc::new(store.user_names().unwrap_or_default());
         state.usernames = Arc::new(store.username_names().unwrap_or_default());
         state.team_id = if creds.team_id.is_empty() {
@@ -4512,6 +4579,8 @@ impl App {
                             user,
                             last_read: String::new(),
                             external: ch.is_ext_shared,
+                            topic: ch.topic.clone(),
+                            members: ch.num_members,
                         }
                     })
                     .collect();
@@ -4746,6 +4815,22 @@ impl App {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
+        });
+    }
+
+    /// Turns the coloured author names on or off (Settings).
+    pub fn set_colored_names(&self, on: bool) {
+        update_state(&self.state, move |s| {
+            s.colored_names = on;
+            wake(s);
+        });
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            store
+                .lock()
+                .await
+                .set_meta("colored_names", if on { "on" } else { "off" })
+                .ok();
         });
     }
 
@@ -5886,8 +5971,26 @@ impl App {
                 n = s.thread_messages.len().saturating_sub(1)
             )
             .to_string();
+            let root = s.thread_parent_ts.clone().unwrap_or_default();
+            mark_thread_notifications_read(&mut s, &channel_id, &root);
+            let newest = s
+                .thread_messages
+                .iter()
+                .map(|m| m.ts.as_str())
+                .fold(None::<&str>, |acc, ts| match acc {
+                    Some(a) if !is_newer(ts, a) => Some(a),
+                    _ => Some(ts),
+                })
+                .map(String::from);
             wake(&s);
             drop(s);
+            // Tell Slack too, or the thread stays unread in the "Threads"
+            // inbox and on the other devices.
+            if let Some(newest) = newest {
+                if let Err(e) = api.thread_mark(&channel_id, &root, &newest).await {
+                    tracing::debug!("subscriptions.thread.mark failed: {e}");
+                }
+            }
             #[cfg(feature = "mods")]
             Self::run_mods(&state, &channel_id).await;
         });
@@ -6893,7 +6996,12 @@ impl App {
             channels[index].unread = false;
             channels[index].mentions = 0;
             let id = s.channels[index].id.clone();
+            // And so does the bell, for the same messages.
+            mark_channel_notifications_read(&mut s, &id);
             let changed = prev.as_deref() != Some(id.as_str());
+            if changed {
+                s.new_since = Some((id.clone(), s.channels[index].last_read.clone()));
+            }
             (id, changed)
         };
         #[cfg(not(feature = "mods"))]
@@ -7097,6 +7205,42 @@ impl App {
         }
     }
 
+    /// Keeps `frequent` up to date: once our own id is known, then every
+    /// hour. Not on every message: the list would reshuffle under the cursor.
+    fn spawn_frequent(&self) {
+        let state = self.state.clone();
+        let store = self.store.clone();
+        tokio::spawn(async move {
+            loop {
+                let me = state.read().await.my_user_id.clone();
+                if me.is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    continue;
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0);
+                let ids = store
+                    .lock()
+                    .await
+                    .most_written(&me, now - FREQUENT_WINDOW_SECS, FREQUENT_MAX)
+                    .unwrap_or_else(|e| {
+                        tracing::warn!("frequent conversations not computed: {e}");
+                        Vec::new()
+                    });
+                {
+                    let mut s = state.write().await;
+                    if *s.frequent != ids {
+                        s.frequent = Arc::new(ids);
+                        wake(&s);
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            }
+        });
+    }
+
     /// Starts the initial load: team id, users, channels and the first
     /// channel's messages. It returns at once, the state fills itself in.
     pub fn spawn_bootstrap(&self) {
@@ -7106,6 +7250,7 @@ impl App {
         // The scheduled-message queue is client-side: the loop that sends it
         // starts with the rest of the background work.
         self.spawn_scheduler();
+        self.spawn_frequent();
         let me = self.clone();
         let bg_state = self.state.clone();
         let bg_api = self.api_client.clone();
@@ -7261,6 +7406,8 @@ impl App {
                             let last_read = reads.get(&ch.id).cloned().unwrap_or_default();
                             ChannelEntry {
                                 external: ch.is_ext_shared,
+                                topic: ch.topic.value.clone().unwrap_or_default(),
+                                members: ch.num_members,
                                 id: ch.id,
                                 name,
                                 is_dm,
@@ -7406,6 +7553,8 @@ impl App {
                             user: Some(user_id.clone()),
                             last_read: String::new(),
                             external: false,
+                            topic: String::new(),
+                            members: 0,
                         });
                         // The folders index the list: appending at the end leaves
                         // them valid.
@@ -7482,6 +7631,8 @@ impl App {
                         user,
                         last_read: String::new(),
                         external: false,
+                        topic: String::new(),
+                        members: 0,
                     });
                     s.channels.len() - 1
                 }
@@ -7495,6 +7646,14 @@ impl App {
             if let Some(c) = Arc::make_mut(&mut s.channels).get_mut(index) {
                 c.unread = false;
                 c.mentions = 0;
+            }
+            if s.new_since.as_ref().map(|(c, _)| c.as_str()) != Some(id.as_str()) {
+                let read = s
+                    .channels
+                    .get(index)
+                    .map(|c| c.last_read.clone())
+                    .unwrap_or_default();
+                s.new_since = Some((id.clone(), read));
             }
             wake(&s);
         }
@@ -9096,6 +9255,8 @@ mod huddle_state_tests {
             user: Some("U_CHIAMA".into()),
             last_read: String::new(),
             external: false,
+            topic: String::new(),
+            members: 0,
         });
         App::apply_huddle(&st, invite()).await;
         assert!(!st.read().await.huddles["D1"].guest);
@@ -9207,6 +9368,8 @@ mod reaction_event_tests {
             user: None,
             last_read: String::new(),
             external: false,
+            topic: String::new(),
+            members: 0,
         });
         st.messages = vec![
             parse_message_as(
@@ -9475,6 +9638,111 @@ mod notification_center_tests {
         s.notifications[0].read = true;
         push_notification(&mut s, entry("C1", "100.1"));
         assert!(s.notifications[0].read);
+    }
+
+    fn reply(channel: &str, ts: &str, root: &str) -> NotifEntry {
+        NotifEntry {
+            thread_ts: Some(root.to_string()),
+            ..entry(channel, ts)
+        }
+    }
+
+    #[test]
+    fn opening_a_thread_reads_its_replies_and_its_root() {
+        let mut s = AppState::default();
+        push_notification(&mut s, reply("C1", "101.1", "100.1"));
+        push_notification(&mut s, reply("C1", "102.1", "100.1"));
+        push_notification(&mut s, entry("C1", "100.1")); // a mention in the root
+        push_notification(&mut s, reply("C1", "201.1", "200.1")); // another thread
+        push_notification(&mut s, reply("C2", "101.1", "100.1")); // same ts elsewhere
+        mark_thread_notifications_read(&mut s, "C1", "100.1");
+        let unread: Vec<_> = s
+            .notifications
+            .iter()
+            .filter(|n| !n.read)
+            .map(|n| (n.channel_id.as_str(), n.ts.as_str()))
+            .collect();
+        assert_eq!(unread, vec![("C2", "101.1"), ("C1", "201.1")]);
+    }
+
+    fn open(s: &mut AppState, id: &str) {
+        let info: crate::api::client::ChannelInfo =
+            serde_json::from_value(serde_json::json!({ "id": id, "name": id })).unwrap();
+        Arc::make_mut(&mut s.channels).push(entry_from_info(&info, &HashMap::new()));
+        s.selected_channel = s.channels.len() - 1;
+    }
+
+    #[test]
+    fn opening_a_conversation_reads_its_messages_not_its_threads() {
+        let mut s = AppState::default();
+        push_notification(&mut s, entry("C1", "100.1"));
+        push_notification(&mut s, reply("C1", "201.1", "200.1"));
+        push_notification(&mut s, entry("C2", "100.1"));
+        assert!(mark_channel_notifications_read(&mut s, "C1"));
+        let unread: Vec<_> = s
+            .notifications
+            .iter()
+            .filter(|n| !n.read)
+            .map(|n| (n.channel_id.as_str(), n.ts.as_str()))
+            .collect();
+        assert_eq!(unread, vec![("C2", "100.1"), ("C1", "201.1")]);
+        assert!(
+            !mark_channel_notifications_read(&mut s, "C1"),
+            "nothing left to read"
+        );
+    }
+
+    #[test]
+    fn a_message_in_the_open_conversation_arrives_read() {
+        let mut s = AppState::default();
+        open(&mut s, "C1");
+        push_notification(&mut s, entry("C1", "100.1"));
+        push_notification(&mut s, reply("C1", "201.1", "200.1"));
+        push_notification(&mut s, entry("C2", "100.1"));
+        let read = |s: &AppState, c: &str, ts: &str| {
+            s.notifications
+                .iter()
+                .find(|n| n.channel_id == c && n.ts == ts)
+                .unwrap()
+                .read
+        };
+        assert!(read(&s, "C1", "100.1"));
+        assert!(
+            !read(&s, "C1", "201.1"),
+            "a thread reply waits for its thread"
+        );
+        assert!(!read(&s, "C2", "100.1"));
+    }
+
+    #[test]
+    fn a_reply_in_the_open_thread_arrives_read() {
+        let mut s = AppState::default();
+        s.thread_channel_id = Some("C1".into());
+        s.thread_parent_ts = Some("100.1".into());
+        push_notification(&mut s, reply("C1", "101.1", "100.1"));
+        push_notification(&mut s, reply("C1", "201.1", "200.1"));
+        push_notification(&mut s, entry("C1", "300.1"));
+        assert!(
+            s.notifications
+                .iter()
+                .find(|n| n.ts == "101.1")
+                .unwrap()
+                .read
+        );
+        assert!(
+            !s.notifications
+                .iter()
+                .find(|n| n.ts == "201.1")
+                .unwrap()
+                .read
+        );
+        assert!(
+            !s.notifications
+                .iter()
+                .find(|n| n.ts == "300.1")
+                .unwrap()
+                .read
+        );
     }
 }
 
@@ -9849,6 +10117,8 @@ mod membership_tests {
             user: None,
             last_read: String::new(),
             external: false,
+            topic: String::new(),
+            members: 0,
         }
     }
 

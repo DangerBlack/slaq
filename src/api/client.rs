@@ -1133,6 +1133,25 @@ impl Client {
         }
     }
 
+    /// Marks a thread read up to `ts` (its newest reply), as the official
+    /// client does when a thread is opened: it clears the thread from the
+    /// unread count of the "Threads" inbox. `subscriptions.thread.mark` is
+    /// internal.
+    pub async fn thread_mark(&self, channel: &str, thread_ts: &str, ts: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .call(
+                "subscriptions.thread.mark",
+                vec![
+                    ("channel", channel),
+                    ("thread_ts", thread_ts),
+                    ("ts", ts),
+                    ("read", "1"),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Marks the conversation read up to `ts`.
     pub async fn conversations_mark(&self, channel: &str, ts: &str) -> Result<()> {
         let _: serde_json::Value = self
