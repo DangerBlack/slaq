@@ -239,27 +239,18 @@ async fn show_screen(
     let mut stopped = false;
     let mut last_drift: std::time::Duration;
     let mut last_seq: Option<u16> = None;
-    let mut lost: u64 = 0;
     let mut window_packets: u64 = 0;
     let mut window = std::time::Instant::now();
-    while let Ok((pkt, _)) = track.read_rtp().await {
+    // Retransmitted packets arrive late and out of order: they are put back
+    // in place before reassembly, or every one of them came too late to save
+    // its frame (and the hole it filled was still counted as loss).
+    let mut reorder = crate::calls::reorder::Reorder::default();
+    'read: while let Ok((pkt, _)) = track.read_rtp().await {
         if pkt.payload.is_empty() {
             continue;
         }
         packets += 1;
         window_packets += 1;
-        if let Some(prev) = last_seq {
-            let d = pkt.header.sequence_number.wrapping_sub(prev) as u32;
-            if d > 1 && d < 5000 {
-                lost += (d - 1) as u64;
-            }
-            // A gap may have cut an FU-A fragment in half: the depacketizer
-            // holds the first part, and must not glue it to the next frame.
-            if d != 1 {
-                h264 = Default::default();
-            }
-        }
-        last_seq = Some(pkt.header.sequence_number);
         if let Some(f) = rtp_dump.as_mut() {
             use std::io::Write as _;
             let _ = f.write_all(&pkt.header.sequence_number.to_be_bytes());
@@ -268,6 +259,9 @@ async fn show_screen(
             let _ = f.write_all(&pkt.payload);
         }
         if window.elapsed() >= std::time::Duration::from_secs(2) {
+            // Only what was given up on is lost: a packet that came back as a
+            // retransmission is not.
+            let lost = reorder.take_lost();
             if packets > 200 {
                 let total = window_packets + lost;
                 let ratio = if total == 0 {
@@ -287,7 +281,6 @@ async fn show_screen(
                     }
                 }
             }
-            lost = 0;
             window_packets = 0;
             window = std::time::Instant::now();
         }
@@ -295,6 +288,8 @@ async fn show_screen(
         if paused != stopped {
             stopped = paused;
             frames.reset();
+            reorder.reset();
+            last_seq = None;
             if !paused {
                 last_keyframe = std::time::Instant::now();
                 request_keyframe(&pc, local_ssrc, media_ssrc).await;
@@ -313,69 +308,84 @@ async fn show_screen(
             (pkt.header.timestamp.wrapping_sub(base_ts)) as u64 * 1_000_000 / 90_000,
         );
         last_drift = now.saturating_duration_since(base_now + media_later);
-        // On VP8 the payload descriptor is not part of the frame: handing it
-        // to the decoder would invalidate every frame. On AV1 the payload is
-        // the OBU stream itself, and the aggregation header is handled inside
-        // the reassembler.
-        let frame = if is_vp8 {
-            match vp8.depacketize(&pkt.payload) {
-                Ok(p) => frames.push(pkt.header.sequence_number, pkt.header.marker, &p),
-                Err(e) => {
-                    warn!("VP8 packet dropped: {e}");
-                    continue;
-                }
+        let ready = reorder.push(
+            pkt.header.sequence_number,
+            pkt.header.marker,
+            &pkt.payload,
+            std::time::Instant::now(),
+        );
+        for p in ready {
+            // A gap may have cut an FU-A fragment in half: the depacketizer
+            // holds the first part, and must not glue it to the next frame.
+            if last_seq.is_some_and(|prev| p.seq.wrapping_sub(prev) != 1) {
+                h264 = Default::default();
             }
-        } else if is_h264 {
-            match h264.depacketize(&pkt.payload) {
-                Ok(p) => frames.push(pkt.header.sequence_number, pkt.header.marker, &p),
-                Err(e) => {
-                    warn!("H.264 packet dropped: {e}");
-                    continue;
+            last_seq = Some(p.seq);
+            // On VP8 the payload descriptor is not part of the frame: handing it
+            // to the decoder would invalidate every frame. On AV1 the payload is
+            // the OBU stream itself, and the aggregation header is handled inside
+            // the reassembler.
+            let frame = if is_vp8 {
+                match vp8.depacketize(&bytes::Bytes::from(p.payload)) {
+                    Ok(d) => frames.push(p.seq, p.marker, &d),
+                    Err(e) => {
+                        warn!("VP8 packet dropped: {e}");
+                        continue;
+                    }
                 }
+            } else if is_h264 {
+                match h264.depacketize(&bytes::Bytes::from(p.payload)) {
+                    Ok(d) => frames.push(p.seq, p.marker, &d),
+                    Err(e) => {
+                        warn!("H.264 packet dropped: {e}");
+                        continue;
+                    }
+                }
+            } else {
+                frames.push(p.seq, p.marker, &p.payload)
+            };
+            let Some(frame) = frame else {
+                continue;
+            };
+            units += 1;
+            if units % 50 == 0 {
+                info!(
+                    "screen: {packets} packets, {units} units, {decoded} frames, delay {:?}",
+                    last_drift
+                );
             }
-        } else {
-            frames.push(pkt.header.sequence_number, pkt.header.marker, &pkt.payload)
-        };
-        let Some(frame) = frame else {
-            continue;
-        };
-        units += 1;
-        if units % 50 == 0 {
-            info!(
-                "screen: {packets} packets, {units} units, {decoded} frames, delay {:?}",
-                last_drift
-            );
-        }
-        if let Some(f) = av1_dump.as_mut() {
-            use std::io::Write as _;
-            let _ = f.write_all(&(frame.len() as u32).to_le_bytes());
-            let _ = f.write_all(&frame);
-        }
-        let decoder = std::sync::Arc::clone(&decoder);
-        let outcome =
-            tokio::task::spawn_blocking(move || decoder.lock().unwrap().decode(&frame)).await;
-        match outcome {
-            Ok(Ok(Some(pic))) => {
-                if screen_stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    continue;
-                }
-                decoded += 1;
-                if decoded == 1 {
-                    info!("first screen frame: {}x{}", pic.width, pic.height);
-                }
-                if tx.send(Some(std::sync::Arc::new(pic))).is_err() {
-                    break;
-                }
+            if let Some(f) = av1_dump.as_mut() {
+                use std::io::Write as _;
+                let _ = f.write_all(&(frame.len() as u32).to_le_bytes());
+                let _ = f.write_all(&frame);
             }
-            Ok(Ok(None)) => debug!("frame without an image"),
-            Ok(Err(e)) => {
-                warn!("video frame dropped: {e:#}");
-                if last_keyframe.elapsed() >= std::time::Duration::from_secs(1) {
-                    last_keyframe = std::time::Instant::now();
-                    request_keyframe(&pc, local_ssrc, media_ssrc).await;
+            let decoder = std::sync::Arc::clone(&decoder);
+            let outcome =
+                tokio::task::spawn_blocking(move || decoder.lock().unwrap().decode(&frame)).await;
+            match outcome {
+                Ok(Ok(Some(pic))) => {
+                    if screen_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        continue;
+                    }
+                    decoded += 1;
+                    if decoded == 1 {
+                        info!("first screen frame: {}x{}", pic.width, pic.height);
+                    }
+                    if tx.send(Some(std::sync::Arc::new(pic))).is_err() {
+                        // Nobody is watching any more: stop reading.
+                        break 'read;
+                    }
                 }
+                Ok(Ok(None)) => debug!("frame without an image"),
+                Ok(Err(e)) => {
+                    warn!("video frame dropped: {e:#}");
+                    if last_keyframe.elapsed() >= std::time::Duration::from_secs(1) {
+                        last_keyframe = std::time::Instant::now();
+                        request_keyframe(&pc, local_ssrc, media_ssrc).await;
+                    }
+                }
+                Err(e) => warn!("decoding task failed: {e}"),
             }
-            Err(e) => warn!("decoding task failed: {e}"),
         }
     }
     info!("video track ended: {packets} packets, {decoded} frames");
