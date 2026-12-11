@@ -26,8 +26,11 @@ used for `docs/screenshot.png`.
 - **Memory grid.** One square per MiB, with the README's figures (official
   client ~1000 MiB, slaq 113 MiB). Change `MEM` in the script if new
   measurements replace them, and the hero text with it.
-- **Demo window.** Channels, reactions, sending (with a canned reply), a huddle
-  on `F2` and the Light theme mod behind a consent dialog.
+- **Demo window.** Sidebar folders (each with its coloured line) under the
+  "To read" and "Frequent" copies, names in their avatar's colour, a "New"
+  line on opening an unread conversation, reactions, sending (with a canned
+  reply), a huddle on `F2` and the Light theme mod behind a consent dialog.
+  Keep `FOLDERS` in step with the folders of the README screenshot's showcase.
 - **Mods sandbox.** Grants use the real capability names from
   `docs/mods/capabilities.md`. The LLM host is a placeholder
   (`llm.example.com`).

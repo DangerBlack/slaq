@@ -714,6 +714,34 @@ pub fn seed_showcase(s: &mut AppState) {
             read: false,
         },
     );
+
+    // Two sidebar folders, so the indent and each folder's line show, and
+    // the conversations Sam writes in most as "Frequent".
+    let at = |id: &str| s.channels.iter().position(|c| c.id == id);
+    let folder = |id: &str, name: &str, ids: &[&str]| crate::app::sections::Folder {
+        id: id.into(),
+        name: name.into(),
+        emoji: String::new(),
+        channels: ids.iter().filter_map(|i| at(i)).collect(),
+    };
+    s.folders = Arc::new(vec![
+        folder(
+            "S_RELEASE",
+            "Release",
+            &["C_LAUNCH", "C_ENG", "D_LEO", "M_CREW"],
+        ),
+        folder(
+            "S_TEAM",
+            "Team",
+            &["C_DESIGN", "C_GEN", "C_RANDOM", "D_MAYA"],
+        ),
+    ]);
+    s.frequent = Arc::new(
+        ["C_LAUNCH", "C_ENG", "D_MAYA", "M_CREW"]
+            .iter()
+            .map(|i| i.to_string())
+            .collect(),
+    );
 }
 
 fn parse_all(msgs: &serde_json::Value) -> Vec<MessageEntry> {

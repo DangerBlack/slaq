@@ -201,7 +201,8 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
   .app-body { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); height: 560px; }
   .app .side { display: flex; gap: 4px; overflow-x: auto; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--a-line); scrollbar-width: none; }
   .side::-webkit-scrollbar { display: none; }
-  .app .side .hd { display: none; }
+  .app .side .sec, .app .side .grp { display: contents; }
+  .app .side .hd, .app .side .svc { display: none; }
   .app .side .row { width: auto; flex: none; white-space: nowrap; }
   .app .side .row .badge, .app .side .row .hud { margin-left: 4px; }
   .callbar { flex-wrap: wrap; row-gap: 4px; }
@@ -224,10 +225,18 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
   border-radius: 999px; padding: 0 6px; line-height: 18px;
 }
 .side .row .hud { margin-left: auto; font-size: 12px; }
+.side .hd { display: flex; gap: 6px; align-items: center; cursor: pointer; user-select: none; }
+.side .hd::before { content: '▾'; font-size: 10px; }
+.side .closed > .hd::before { content: '▸'; }
+.side .closed > .grp { display: none; }
+.side .grp { margin-left: 8px; padding-left: 4px; border-left: 2px solid var(--fc, transparent); }
 
 .main { display: flex; flex-direction: column; min-width: 0; }
 .chan-head { padding: 9px 16px; border-bottom: 1px solid var(--a-line); font-weight: 700; display: flex; gap: 10px; align-items: baseline; }
 .chan-head span { font-weight: 400; color: var(--a-muted); font-size: 13px; }
+.chan-head .ic { margin-left: auto; display: flex; gap: 12px; color: var(--a-muted); font-weight: 400; }
+.newline { display: flex; align-items: center; gap: 8px; color: var(--danger); font-size: 12px; font-weight: 600; margin: 4px 16px; }
+.newline::before { content: ''; flex: 1; height: 1px; background: var(--danger); }
 .msgs { flex: 1; overflow-y: auto; padding: 8px 0 12px; scroll-behavior: smooth; }
 .msg { display: grid; grid-template-columns: 36px 1fr; gap: 10px; padding: 6px 16px; }
 .msg:hover { background: color-mix(in srgb, var(--a-hover) 55%, transparent); }
@@ -236,6 +245,7 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
   font-size: 12.5px; font-weight: 600; color: #14161A;
 }
 .msg .nm { font-weight: 600; }
+.app.light .msg .nm { filter: brightness(.5) saturate(1.6); }
 .msg .ts { color: var(--a-muted); font-size: 12px; margin-left: 6px; }
 .msg .tx { word-wrap: break-word; }
 .msg .tx code { background: var(--a-code); border: 1px solid var(--a-line); border-radius: 5px; padding: 0 4px; font-size: 12.5px; }
@@ -468,7 +478,7 @@ footer a { color: var(--text-2); }
     <div class="app reveal" id="app">
       <div class="app-top">
         <div class="wsname"><span class="p"></span>Northwind</div>
-        <div class="app-search">Search messages…  (quote "quotes" for the exact phrase)</div>
+        <div class="app-search">Search messages…</div>
         <span class="rss" title="What the real process uses">RSS <b id="rss">113</b> MiB</span>
         <button class="chip" id="callbtn">Call (F2)</button>
         <button class="chip" id="modbtn" title="Mods">Mods</button>
@@ -526,7 +536,7 @@ footer a { color: var(--text-2); }
       <div class="feat reveal">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
         <h3>Messages</h3>
-        <p>Channels, DMs and group chats with your sidebar folders. Threads, reactions, edits, files by drag-and-drop, search, permalinks, forwarding, slash commands, saved and pinned.</p>
+        <p>Channels, DMs and group chats in your sidebar folders, names in each person's colour. Threads, reactions, edits, files by drag-and-drop, search, permalinks, forwarding, slash commands, saved and pinned.</p>
       </div>
       <div class="feat reveal">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg></div>
@@ -590,7 +600,7 @@ footer a { color: var(--text-2); }
       <div class="hook reveal"><b>Any time</b><span>stop a running mod, revoke a grant, uninstall</span><code>slaq mods revoke</code></div>
     </div>
     <p class="reveal" style="color:var(--muted);font-size:14px;margin:18px 0 0">The Light theme is published with every release; the other mods above are sketches of what the API allows. Writing one: <a href="https://github.com/DangerBlack/slaq/blob/main/docs/mods/HOW_TO_WRITE_MODS.md">HOW_TO_WRITE_MODS.md</a>.</p>
-    <div class="term reveal"><span class="pr">$</span> slaq mods install https://github.com/DangerBlack/slaq/releases/download/v0.11.0/light-theme-0.1.1.zip --grant
+    <div class="term reveal"><span class="pr">$</span> slaq mods install https://github.com/DangerBlack/slaq/releases/download/v0.14.0/light-theme-0.1.2.zip --grant
 <span class="c">  downloads (https only), unpacks into ~/.config/slaq/mods/dev.danger.light-theme/ and grants what its manifest asks for: ui.theme</span></div>
   </div>
 </section>
@@ -792,6 +802,11 @@ function mrkdwn(s) {
     .replace(/:([a-z0-9_+-]+):/g, (m, k) => EMO[k] || m);
   return h;
 }
+const FOLDERS = [
+  { n: 'Release', c: AV[4], ids: ['launch', 'engineering', 'dm-leo'] },
+  { n: 'Team', c: AV[2], ids: ['design', 'random', 'dm-maya'] },
+];
+const closed = {};
 const PRES = { on: 'var(--ok)', away: 'transparent', quiet: 'var(--quiet)' };
 function renderSide() {
   const side = $('#side');
@@ -803,8 +818,16 @@ function renderSide() {
     const tail = c.unread ? `<span class="badge">${c.unread}</span>` : (huddle && huddle.chan === c ? '<span class="hud">🎧</span>' : '');
     return `<button class="row${sel}${un}" data-id="${c.id}">${lead}<span>${esc(c.name)}</span>${tail}</button>`;
   };
-  side.innerHTML = '<div class="hd">Channels</div>' + chans.filter(c => c.kind === '#').map(row).join('')
-    + '<div class="hd">Direct messages</div>' + chans.filter(c => c.kind === 'dm').map(row).join('');
+  // Channels first, then people, each A–Z: the order of every folder.
+  const order = ids => ids.map(id => chans.find(c => c.id === id))
+    .sort((a, b) => (a.kind === '#' ? 0 : 1) - (b.kind === '#' ? 0 : 1) || a.name.localeCompare(b.name));
+  const sec = (key, name, list, colour, copy) => list.length
+    ? `<div class="sec${copy ? ' svc' : ''}${closed[key] ? ' closed' : ''}" data-sec="${key}"><div class="hd">${name}</div>`
+      + `<div class="grp" style="--fc:${colour || 'transparent'}">${list.map(row).join('')}</div></div>` : '';
+  // "To read" and "Frequent" are copies: every conversation stays in its folder.
+  side.innerHTML = sec('unread', 'To read', order(chans.filter(c => c.unread).map(c => c.id)), '', true)
+    + sec('frequent', 'Frequent', order(['launch', 'dm-maya', 'engineering']), '', true)
+    + FOLDERS.map(f => sec(f.n, f.n, order(f.ids), f.c, false)).join('');
 }
 function msgHTML(m, i, fresh) {
   const p = people[m.u];
@@ -814,24 +837,31 @@ function msgHTML(m, i, fresh) {
     : `<div class="reacts"><button class="react" data-i="${i}" data-k="+" title="Add reaction" style="opacity:.55">＋</button></div>`;
   const note = m.note ? `<div class="note"><span class="tag">MOD NOTE</span> ${esc(m.note.a)}<div class="src">${esc(m.note.s)}</div></div>` : '';
   return `<div class="msg${fresh ? ' newmsg' : ''}"><div class="av" style="background:${p.c}">${initials(p.n)}</div>
-    <div><div><span class="nm">${esc(p.n)}</span><span class="ts">${m.t}</span></div><div class="tx">${mrkdwn(m.x)}</div>${note}${reacts}</div></div>`;
+    <div><div><span class="nm" style="color:${p.c}">${esc(p.n)}</span><span class="ts">${m.t}</span></div><div class="tx">${mrkdwn(m.x)}</div>${note}${reacts}</div></div>`;
 }
 function renderMsgs(freshLast) {
   const box = $('#msgs');
-  box.innerHTML = cur.msgs.map((m, i) => msgHTML(m, i, freshLast && i === cur.msgs.length - 1)).join('');
+  box.innerHTML = cur.msgs.map((m, i) => (i === cur.newFrom ? '<div class="newline">New</div>' : '')
+    + msgHTML(m, i, freshLast && i === cur.msgs.length - 1)).join('');
   box.scrollTop = box.scrollHeight;
   $('#chead').innerHTML = cur.kind === '#'
-    ? `# ${esc(cur.name)} <span>${esc(cur.topic)}</span>`
-    : `${esc(cur.name)} <span>direct message</span>`;
+    ? `# ${esc(cur.name)} <span>👥 ${cur.members || 12} · ${esc(cur.topic)}</span><span class="ic" aria-hidden="true">📞 ⓘ</span>`
+    : `${esc(cur.name)} <span>direct message</span><span class="ic" aria-hidden="true">📞 ⓘ</span>`;
   $('#input').placeholder = `Message ${cur.kind === '#' ? '#' + cur.name : cur.name}  (*bold*, _italic_, \`code\`, :emoji:)`;
 }
 function open(id) {
   const c = chans.find(c => c.id === id);
   if (!c || c === cur) return;
+  // The "New" line sits above the first message that was unread.
+  c.newFrom = c.unread ? c.msgs.length - c.unread : -1;
   cur = c; c.unread = 0; done('chan');
   renderSide(); renderMsgs(false); $('#typing').textContent = '';
 }
-$('#side').addEventListener('click', e => { const b = e.target.closest('.row'); if (b) open(b.dataset.id); });
+$('#side').addEventListener('click', e => {
+  const h = e.target.closest('.hd');
+  if (h) { const k = h.parentElement.dataset.sec; closed[k] = !closed[k]; renderSide(); return; }
+  const b = e.target.closest('.row'); if (b) open(b.dataset.id);
+});
 const PICK = ['thumbsup', 'tada', 'heart', 'eyes', 'rocket', 'crab'];
 $('#msgs').addEventListener('click', e => {
   const b = e.target.closest('.react'); if (!b) return;
