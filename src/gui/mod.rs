@@ -4014,7 +4014,15 @@ impl Gui {
                                 }
                                 let rect = ui
                                     .scope(|ui| {
-                                        self.message(ui, m, &deco_channel, continuation, panel)
+                                        self.message(
+                                            ui,
+                                            m,
+                                            &messages,
+                                            &deco_channel,
+                                            continuation,
+                                            panel,
+                                            false,
+                                        )
                                     })
                                     .response
                                     .rect;
@@ -4477,9 +4485,11 @@ impl Gui {
         &mut self,
         ui: &mut egui::Ui,
         m: &MessageEntry,
+        around: &[MessageEntry],
         channel: &str,
         continuation: bool,
         panel: egui::Rect,
+        in_thread: bool,
     ) {
         if let Some(icon) = system_icon(&m.subtype) {
             self.system_row(ui, m, icon);
@@ -4574,6 +4584,9 @@ impl Gui {
                                 .on_hover_text(crate::app::format_ts_full(&m.ts));
                             });
                             ui.spacing_mut().interact_size = interact;
+                        }
+                        if m.subtype == "thread_broadcast" {
+                            self.broadcast_line(ui, m, around, in_thread, text_width);
                         }
                         if !m.text.is_empty() {
                             self.body(ui, &m.text, text_width);
@@ -8948,7 +8961,15 @@ impl Gui {
                                 }
                                 let rect = ui
                                     .scope(|ui| {
-                                        self.message(ui, m, &deco_channel, continuation, panel)
+                                        self.message(
+                                            ui,
+                                            m,
+                                            &msgs,
+                                            &deco_channel,
+                                            continuation,
+                                            panel,
+                                            true,
+                                        )
                                     })
                                     .response
                                     .rect;
@@ -9260,6 +9281,73 @@ impl Gui {
                     self.kick_pending = Some((info.id.clone(), uid, uname));
                 }
             });
+    }
+
+    /// Over a reply that was also sent to the channel (`thread_broadcast`).
+    /// In the conversation it says which thread it answers, with the start
+    /// of the message that opened it, and a click opens that thread: without
+    /// it the reply stood there cut off from what it answers. In the thread
+    /// it says the reply is in the channel too.
+    ///
+    /// `around` is the list the message is drawn from: the parent is looked
+    /// up there, since the snapshot's list is moved out while it is drawn.
+    fn broadcast_line(
+        &self,
+        ui: &mut egui::Ui,
+        m: &MessageEntry,
+        around: &[MessageEntry],
+        in_thread: bool,
+        width: f32,
+    ) {
+        if in_thread {
+            ui.label(
+                egui::RichText::new(t!("gui.also_sent_to_channel").to_string())
+                    .small()
+                    .color(pal().text_muted),
+            );
+            return;
+        }
+        let Some(root) = m.thread_ts.as_deref() else {
+            return;
+        };
+        let parent = around
+            .iter()
+            .find(|p| p.ts == root)
+            .map(|p| mrkdwn::to_plain(&p.text))
+            .and_then(|t| {
+                t.lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .map(str::to_string)
+            });
+        let text = match parent {
+            Some(p) => format!("{}: {p}", t!("gui.replied_to_thread")),
+            None => t!("gui.replied_to_thread").to_string(),
+        };
+        let r = ui
+            .allocate_ui_with_layout(
+                egui::vec2(width, 0.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_max_width(width);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(text)
+                                .small()
+                                .color(ui.visuals().hyperlink_color),
+                        )
+                        .truncate()
+                        .selectable(false)
+                        .sense(egui::Sense::click()),
+                    )
+                },
+            )
+            .inner
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(t!("gui.open_thread_hover").to_string());
+        if r.clicked() {
+            self.open_thread(m);
+        }
     }
 
     /// Opens the thread `m` is the root of (or belongs to).
@@ -13278,6 +13366,155 @@ mod snapshot_tests {
             sidebar_right - bar_x <= 12,
             "the scrollbar is at x={bar_x} while the panel ends at x={sidebar_right}: \
              it is drawn beside the text instead of at the panel's edge"
+        );
+    }
+
+    /// Hovering a reaction lists who put it, wherever on the pill the
+    /// pointer is: over the emoji too, not only over the margin around it.
+    #[test]
+    fn hovering_a_reaction_lists_who_reacted() {
+        // A standard emoji, drawn as a glyph, and one the font does not have,
+        // drawn as its `:name:`.
+        // …and a workspace's custom one, drawn as an image.
+        for name in ["tada", "no_such_emoji_here", "shipit_custom"] {
+            let (_rt, mut gui) = demo_gui();
+            if name == "shipit_custom" {
+                let ctx = egui::Context::default();
+                let tex = ctx.load_texture(
+                    "emoji",
+                    egui::ColorImage::new([4, 4], pal().accent),
+                    egui::TextureOptions::LINEAR,
+                );
+                gui.textures.insert("test://shipit".into(), tex);
+            }
+            with_state(&gui, |s| {
+                let mut emoji = (*s.emoji).clone();
+                emoji.insert("shipit_custom".into(), "test://shipit".into());
+                s.emoji = Arc::new(emoji);
+                for m in s.messages.iter_mut().chain(s.thread_messages.iter_mut()) {
+                    m.reactions = vec![crate::app::Reaction {
+                        mine: false,
+                        name: name.into(),
+                        count: 1,
+                        users: vec!["U_MARCO".into()],
+                    }];
+                }
+            });
+            let mut h = driven_gui(gui);
+            for _ in 0..20 {
+                h.run();
+            }
+            use egui_kittest::kittest::Queryable;
+            // The count sits right after the emoji; the emoji is just left
+            // of it.
+            let count = h
+                .query_all_by_value("1")
+                .find(|n| {
+                    n.raw_bounds().is_some_and(|b| {
+                        b.x0 > 300.0 && b.x0 < 700.0 && b.y0 > 120.0 && b.y1 < 700.0
+                    })
+                })
+                .expect("the reaction is drawn");
+            let b = count.raw_bounds().expect("bounds");
+            let at = egui::pos2((b.x0 - 9.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+            h.input_mut().events.push(egui::Event::PointerMoved(at));
+            // Past the tooltip delay: the harness does not move the clock.
+            for i in 0..60 {
+                h.input_mut().time = Some(100.0 + f64::from(i) / 30.0);
+                h.step();
+            }
+            assert!(
+                h.query_all_by_label_contains("").any(|n| n
+                    .value()
+                    .is_some_and(|v| v.contains("Marco Bianchi ha reagito"))),
+                ":{name}: hovering the emoji must show who reacted"
+            );
+        }
+    }
+
+    /// A reply also sent to the channel says, in the conversation, which
+    /// thread it answers, and a click opens that thread; in the thread it
+    /// says it is in the channel too.
+    #[test]
+    fn a_reply_sent_to_the_channel_links_to_its_thread() {
+        let (rt, gui) = demo_gui();
+        let entry = |subtype: &str, ts: &str, thread: &str, text: &str| MessageEntry {
+            subtype: subtype.into(),
+            user: "U_MARCO".into(),
+            text: text.into(),
+            ts: ts.into(),
+            reactions: Vec::new(),
+            thread_ts: Some(thread.into()),
+            reply_count: None,
+            reply_users: Vec::new(),
+            latest_reply: String::new(),
+            author_icon: String::new(),
+            attachments: Vec::new(),
+            files: Vec::new(),
+            actions: Vec::new(),
+            bot_id: None,
+            app_id: None,
+        };
+        let root = "1700000000.000100";
+        let reply = "1700000600.000100";
+        with_state(&gui, |s| {
+            s.thread_parent_ts = None;
+            s.thread_messages.clear();
+            s.messages = vec![
+                entry("", root, root, "Rilascio *venerdì*, chi c'è?"),
+                entry(
+                    "thread_broadcast",
+                    reply,
+                    root,
+                    "Ci sono io, anche per il canale",
+                ),
+            ];
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        snapshot(&h, "broadcast_reply");
+        use egui_kittest::kittest::Queryable;
+        let link = h.get_by_label_contains("ha risposto a un thread: Rilascio venerdì");
+        link.click();
+        h.run();
+        let _g = rt.enter();
+        for _ in 0..10 {
+            rt.block_on(tokio::task::yield_now());
+        }
+        let open = h
+            .state()
+            .app
+            .state()
+            .try_read()
+            .expect("state not locked")
+            .thread_parent_ts
+            .clone();
+        assert_eq!(
+            open.as_deref(),
+            Some(root),
+            "the link opens the thread it answers"
+        );
+
+        // In the thread, the same reply says it went to the channel too.
+        with_state(h.state(), |s| {
+            s.thread_channel_id = s.channels.get(s.selected_channel).map(|c| c.id.clone());
+            s.thread_messages = vec![
+                entry("", root, root, "Rilascio venerdì, chi c'è?"),
+                entry(
+                    "thread_broadcast",
+                    reply,
+                    root,
+                    "Ci sono io, anche per il canale",
+                ),
+            ];
+        });
+        h.run();
+        h.run();
+        assert!(
+            h.query_all_by_label_contains("Inviato anche nel canale")
+                .next()
+                .is_some(),
+            "the thread marks the reply as sent to the channel too"
         );
     }
 
