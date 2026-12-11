@@ -1500,6 +1500,97 @@ struct ChannelRow {
 /// The `ts` of the messages whose text contains `query`, case-insensitively,
 /// in conversation order. Identified by `ts` so a page loading mid-jump cannot
 /// shift the result onto a different message.
+/// How far a conversation inside a named folder is indented under its
+/// header, so it reads as belonging to it.
+const FOLDER_INDENT: f32 = 16.0;
+
+/// A folder's colour: one of the palette's avatar colours, picked by a hash
+/// of the folder's id, so a folder keeps its colour when renamed or moved.
+fn folder_color(id: &str) -> egui::Color32 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ("folder", id).hash(&mut h);
+    let palette = pal();
+    let colours = palette.avatars();
+    colours[(h.finish() as usize) % colours.len()]
+}
+
+/// The order of the conversations inside a folder: channels first, then
+/// direct messages, then group conversations; each group A to Z (case and a
+/// leading `#` ignored).
+fn folder_order(channels: &[ChannelRow], idx: &[usize]) -> Vec<usize> {
+    let rank = |c: &ChannelRow| {
+        if !c.is_dm {
+            0
+        } else if channel_kind(&c.id) == ChannelKind::Direct {
+            1
+        } else {
+            2
+        }
+    };
+    let mut out: Vec<usize> = idx
+        .iter()
+        .copied()
+        .filter(|&i| i < channels.len())
+        .collect();
+    out.sort_by_cached_key(|&i| {
+        let c = &channels[i];
+        (rank(c), c.name.trim_start_matches('#').to_lowercase())
+    });
+    out
+}
+
+#[cfg(test)]
+mod folder_order_tests {
+    use super::*;
+
+    fn row(id: &str, name: &str, is_dm: bool) -> ChannelRow {
+        ChannelRow {
+            id: id.into(),
+            name: name.into(),
+            is_dm,
+            ..Default::default()
+        }
+    }
+
+    /// Channels A to Z, then people, then groups; Slack's own order and the
+    /// case of the names do not matter.
+    #[test]
+    fn channels_then_people_then_groups_each_a_to_z() {
+        let channels = vec![
+            row("D1", "Tommaso Bacconi", true),
+            row("C1", "go-team", false),
+            row("G1", "Jacopo, Daniele Baschieri, Ana", true),
+            row("D2", "jacopo", true),
+            row("C2", "#account-backend", false),
+            row("C3", "Ci_e2e", false),
+            row("G2", "Ana, Bea, Carlo", true),
+        ];
+        let names: Vec<&str> = folder_order(&channels, &[0, 1, 2, 3, 4, 5, 6])
+            .into_iter()
+            .map(|i| channels[i].name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "#account-backend",
+                "Ci_e2e",
+                "go-team",
+                "jacopo",
+                "Tommaso Bacconi",
+                "Ana, Bea, Carlo",
+                "Jacopo, Daniele Baschieri, Ana",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_index_past_the_list_is_dropped() {
+        let channels = vec![row("C1", "a", false)];
+        assert_eq!(folder_order(&channels, &[0, 5]), vec![0]);
+    }
+}
+
 fn matching_timestamps(messages: &[MessageEntry], query: &str) -> Vec<String> {
     if query.trim().is_empty() {
         return Vec::new();
@@ -3401,20 +3492,45 @@ impl Gui {
                             self.note_unread(r, hidden_unread, hidden_mentions > 0);
                         }
                         if open {
-                            for &i in &f.channels {
+                            // Under a named folder the rows are indented, so
+                            // they read as its own; the unnamed list of
+                            // everything else is not, or it looked like part of
+                            // the folder above it.
+                            let indent = if f.name.is_empty() {
+                                0.0
+                            } else {
+                                FOLDER_INDENT
+                            };
+                            let mut span: Option<egui::Rect> = None;
+                            for i in folder_order(&channels, &f.channels) {
                                 if let Some(c) = channels
                                     .get(i)
                                     .filter(|c| !self.shortcut_ids.contains(&c.id))
                                 {
                                     let r = ui
                                         .horizontal(|ui| {
-                                            ui.add_space(10.0);
+                                            ui.add_space(indent);
                                             self.channel_row(ui, i, c);
                                         })
                                         .response
                                         .rect;
+                                    span = Some(span.map_or(r, |s| s.union(r)));
                                     self.note_unread(r, c.unread, c.mentions > 0);
                                 }
+                            }
+                            // A thin line in the folder's own colour runs down
+                            // its indent, so one folder is told from the next
+                            // at a glance.
+                            if let Some(s) = span.filter(|_| !f.name.is_empty()) {
+                                let x = s.left() + FOLDER_INDENT / 2.0 - 1.0;
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_max(
+                                        egui::pos2(x, s.top() + 2.0),
+                                        egui::pos2(x + 2.0, s.bottom() - 2.0),
+                                    ),
+                                    1.0,
+                                    folder_color(&f.id),
+                                );
                             }
                         }
                         ui.add_space(4.0);
@@ -7987,7 +8103,7 @@ impl Gui {
         for (i, c) in &rows {
             let r = ui
                 .horizontal(|ui| {
-                    ui.add_space(10.0);
+                    ui.add_space(FOLDER_INDENT);
                     self.channel_row(ui, *i, c);
                 })
                 .response
@@ -8115,7 +8231,7 @@ impl Gui {
         for (i, c) in &rows {
             let r = ui
                 .horizontal(|ui| {
-                    ui.add_space(10.0);
+                    ui.add_space(FOLDER_INDENT);
                     self.channel_row(ui, *i, c);
                 })
                 .response
@@ -8127,7 +8243,7 @@ impl Gui {
     }
 
     fn agents_section(&mut self, ui: &mut egui::Ui) {
-        let rows: Vec<(usize, ChannelRow)> = self
+        let mut rows: Vec<(usize, ChannelRow)> = self
             .snap
             .channels
             .iter()
@@ -8140,6 +8256,7 @@ impl Gui {
             })
             .map(|(i, c)| (i, c.clone()))
             .collect();
+        rows.sort_by_cached_key(|(_, c)| c.name.to_lowercase());
         if rows.is_empty() {
             return;
         }
@@ -8150,7 +8267,7 @@ impl Gui {
         for (i, c) in &rows {
             let r = ui
                 .horizontal(|ui| {
-                    ui.add_space(10.0);
+                    ui.add_space(FOLDER_INDENT);
                     self.channel_row(ui, *i, c);
                 })
                 .response
@@ -8207,16 +8324,26 @@ impl Gui {
                 // an avatar and a badge, and a row wider than the panel widened the
                 // side panel's frame, pushing the central panel right and leaving an
                 // unpainted column between them.
-                let max_chars =
-                    (((ui.available_width() - 70.0) / 8.6).floor() as usize).clamp(6, 24);
-                let truncated = c.name.chars().count() > max_chars;
-                let name = if truncated {
-                    let short: String = c.name.chars().take(max_chars.saturating_sub(1)).collect();
-                    format!("{short}\u{2026}")
-                } else {
-                    c.name.clone()
-                };
-                let text = egui::RichText::new(name);
+                // The name takes the room left once what follows it is set
+                // aside (star, status, huddle, mention badge), and is cut by
+                // its measured width: a character count cut short names too
+                // early and long ones too late.
+                let status = c
+                    .user
+                    .as_deref()
+                    .and_then(|u| self.snap.user_status.get(u))
+                    .is_some_and(|st| !st.emoji.trim_matches(':').is_empty());
+                let trailing = 6.0
+                    + if favorited { 18.0 } else { 0.0 }
+                    + if status { 24.0 } else { 0.0 }
+                    + if self.snap.huddles.contains_key(&c.id) {
+                        24.0
+                    } else {
+                        0.0
+                    }
+                    + if c.mentions > 0 { 32.0 } else { 0.0 };
+                let room = (ui.available_width() - trailing).max(40.0);
+                let text = egui::RichText::new(&c.name);
                 // Read conversations are muted; an unread is primary and bold (a
                 // real bold face, not just a brighter colour), so the eye lands on
                 // what is new without reading every badge. The open one is primary
@@ -8230,10 +8357,24 @@ impl Gui {
                 } else {
                     text.color(pal().text_secondary)
                 };
-                ui.add(egui::Label::new(text).selectable(false));
-                if truncated {
+                let galley = egui::WidgetText::from(text.clone()).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Body,
+                );
+                if galley.size().x > room {
                     truncated_name = Some(c.name.clone());
                 }
+                let h = ui.spacing().interact_size.y;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(room, h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_max_width(room);
+                        ui.add(egui::Label::new(text).truncate().selectable(false));
+                    },
+                );
                 if favorited {
                     ui.label(egui::RichText::new(STAR).small().color(pal().favorite))
                         .on_hover_text(t!("gui.in_favorites_hover").to_string());
@@ -11881,6 +12022,55 @@ mod snapshot_tests {
         snapshot(&h, "dm_header");
     }
 
+    /// Folders: their conversations indented under the header, channels
+    /// first then people, A to Z, with a line in each folder's own colour
+    /// down the indent. The unnamed list of the rest is not indented.
+    #[test]
+    fn folders_indent_and_colour_their_conversations() {
+        let (_rt, gui) = demo_gui();
+        with_state(&gui, |s| {
+            let at = |id: &str| s.channels.iter().position(|c| c.id == id).unwrap();
+            let folder = |id: &str, name: &str, ids: &[&str]| crate::app::sections::Folder {
+                id: id.into(),
+                name: name.into(),
+                emoji: String::new(),
+                channels: ids.iter().map(|i| at(i)).collect(),
+            };
+            s.folders = std::sync::Arc::new(vec![
+                folder(
+                    "S_WORK",
+                    "Working",
+                    &["D_MARCO", "C_GEN", "M_LEAD", "C_RANDOM"],
+                ),
+                folder("S_OTHER", "Altro", &["C_DESIGN", "D_ANA"]),
+                folder("S_REST", "", &["C_ENG"]),
+            ]);
+        });
+        let mut h = driven_gui(gui);
+        h.run();
+        use egui_kittest::kittest::Queryable;
+        let y = |label: &str| {
+            h.get_all_by_label_contains(label)
+                .filter_map(|n| n.raw_bounds())
+                .filter(|b| b.x0 < 230.0)
+                .map(|b| b.y0)
+                .fold(f64::MAX, f64::min)
+        };
+        // Inside Working: general, random (channels), then Marco (a person),
+        // then the group.
+        snapshot(&h, "sidebar_folders");
+        assert!(y("general") < y("random"));
+        assert!(y("random") < y("Marco Bianchi"));
+        assert!(y("Marco Bianchi") < y("Ana Rossi, M"));
+        // A short name is not cut when there is room for it.
+        assert!(
+            h.get_all_by_label("Marco Bianchi")
+                .filter_map(|n| n.raw_bounds())
+                .any(|b| b.x0 < 230.0),
+            "Marco Bianchi is cut in the sidebar"
+        );
+    }
+
     /// A topic longer than the header is cut before the Call and Info icons,
     /// never drawn under them.
     #[test]
@@ -13647,30 +13837,27 @@ mod snapshot_tests {
         };
         let mut h = harness(move |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                ui.set_max_width(150.0); // a narrow column, like the sidebar
-                gui.channel_row(ui, 0, &row);
+                // A narrow column, like the sidebar.
+                ui.allocate_ui(egui::vec2(150.0, 40.0), |ui| {
+                    gui.channel_row(ui, 0, &row);
+                });
             });
         });
         h.run();
-        // The row shows the truncated name…
-        let shown = h
-            .get_by_label_contains("\u{2026}")
-            .label()
-            .unwrap_or_default();
-        assert_ne!(shown, full, "the row must truncate a long name: {shown}");
-        // The rest of the name (the part cut off) is nowhere in the tree…
-        assert_eq!(
-            h.query_all_by_label_contains("europe-and-more").count(),
-            0,
-            "the truncated row must not carry the rest of the name"
+        // The row draws the name cut to the column (screen readers still get
+        // the whole of it)…
+        let label = h.get_by_label(full);
+        let right = label.raw_bounds().expect("bounds").x1;
+        assert!(
+            right <= 160.0,
+            "the name runs to x={right}, past the column"
         );
-        // …until the row is hovered, which reveals the full name (the fix: there
-        // used to be no tooltip at all).
-        h.get_by_label_contains("\u{2026}").hover();
+        // …and hovering it shows the full name in a tooltip, a second node.
+        label.hover();
         h.step();
         h.step();
         assert!(
-            h.query_all_by_label_contains("europe-and-more").count() > 0,
+            h.query_all_by_label_contains("europe-and-more").count() > 1,
             "hovering the truncated row must show the full name"
         );
     }

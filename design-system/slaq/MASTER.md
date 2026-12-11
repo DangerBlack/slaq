@@ -129,6 +129,12 @@ After a message's reactions comes one more pill of the same shape, the
   "Join" (accent) and "Hang up" (danger) stay words, since they say state.
 - **Sidebar "Unread"** is a foldable section like the folders (arrow, name,
   count); a conversation listed there is left out of its folder below.
+- **Folders**: their conversations are indented 16px under the header, with a
+  2px line down the indent in the folder's own colour (an avatar colour picked
+  by a hash of the folder id, so it survives a rename). Inside, channels come
+  first, then people, then groups, each A to Z. The unnamed list of the rest is
+  not indented. Names are cut by measured width to the room left before the
+  star, status, huddle and badge.
 - **Avatar colours** are part of the palette: a list of any length
   (`Palette::avatars`, up to 24; the dark identity has 12 pastels). A person
   gets one by a hash of their user id; their initials take `ink` or
