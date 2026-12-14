@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-11 (the latest update entry is first). The order is by *how often it forces you to reopen
+Status as of 2026-12-14 (the latest update entry is first). The order is by *how often it forces you to reopen
 Slack*, not by difficulty.
 
 Effort legend: **S** a few hours · **M** a day · **L** several days.
@@ -8,6 +8,14 @@ Effort legend: **S** a few hours · **M** a day · **L** several days.
 The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
+
+## Update — 2026-12-14 — 0.14.1
+
+- **A new group conversation appears at once** (#71). A group DM someone
+  created while slaq was running never reached the sidebar: its messages
+  only showed as notifications, and a call from it could not be answered.
+  slaq now adds a conversation as soon as Slack announces it, or as soon as
+  a message or a call arrives from one it does not list yet.
 
 ## Update — 2026-12-11 — 0.14.0
 

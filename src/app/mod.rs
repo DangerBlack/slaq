@@ -2720,7 +2720,10 @@ fn membership_change(raw: &serde_json::Value, me: &str) -> Option<Membership> {
         .to_string();
     let about_me = || raw.get("user").and_then(|v| v.as_str()) == Some(me) && !me.is_empty();
     match kind {
-        "channel_joined" | "group_joined" => Some(Membership::Joined(id)),
+        // A new DM or group DM: `mpim_open`/`im_open` carry the bare id,
+        // `mpim_joined`/`im_created` the object.
+        "channel_joined" | "group_joined" | "mpim_joined" | "mpim_open" | "im_created"
+        | "im_open" => Some(Membership::Joined(id)),
         "member_joined_channel" if about_me() => Some(Membership::Joined(id)),
         "channel_left" | "group_left" | "channel_archive" | "group_archive" | "channel_deleted"
         | "group_deleted" => Some(Membership::Left(id)),
@@ -2734,6 +2737,32 @@ fn membership_change(raw: &serde_json::Value, me: &str) -> Option<Membership> {
         }
         _ => None,
     }
+}
+
+/// The conversation an event says we are in, when it is one we may not
+/// list yet: a message (Slack only sends those for our conversations) or a
+/// huddle invitation. Other huddle events are not enough: a public channel's
+/// room is visible without being a member.
+fn conversation_to_discover(raw: &serde_json::Value) -> Option<String> {
+    let id = match raw.get("type")?.as_str()? {
+        "message" => raw.get("channel")?.as_str()?,
+        _ => match huddles::parse(raw)? {
+            huddles::Event::Invite { channel, .. } => return Some(channel),
+            _ => return None,
+        },
+    };
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+/// True the first time an id is asked about: a conversation that
+/// `conversations.info` cannot describe is not asked about again on every
+/// message.
+fn first_discovery(id: &str) -> bool {
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    SEEN.lock()
+        .map(|mut s| s.insert(id.to_string()))
+        .unwrap_or(false)
 }
 
 /// A sidebar entry for a conversation Slack just described.
@@ -5291,6 +5320,18 @@ impl App {
         if let Some(change) = membership_change(&env.raw, &me) {
             Self::apply_membership(change, state, store, api).await;
             return;
+        }
+
+        // A message or a call in a conversation the sidebar does not have: a
+        // group DM someone just created, or one `client.counts` dropped as
+        // dead at start. Add it before handling the event, so the message
+        // lands, the call rings and the conversation can be opened.
+        if let Some(id) = conversation_to_discover(&env.raw) {
+            let known = state.read().await.channels.iter().any(|c| c.id == id);
+            if !known && first_discovery(&id) {
+                tracing::info!("event in {id}, not in the sidebar: adding it");
+                Self::apply_membership(Membership::Joined(id), state, store, api).await;
+            }
         }
 
         // Reactions: Slack does not resend the message, it says what changed.
@@ -10120,6 +10161,61 @@ mod membership_tests {
             topic: String::new(),
             members: 0,
         }
+    }
+
+    #[test]
+    fn a_new_group_dm_is_a_join() {
+        // Someone creates a group with us: `mpim_open` carries the bare id.
+        let ev = json!({"type": "mpim_open", "user": "U_ME", "channel": "G_NEW"});
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Joined("G_NEW".into()))
+        );
+        let ev =
+            json!({"type": "mpim_joined", "channel": {"id": "G_NEW", "name": "mpdm-a--b--me-1"}});
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Joined("G_NEW".into()))
+        );
+        let ev = json!({"type": "im_created", "user": "U_ME", "channel": {"id": "D_NEW"}});
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Joined("D_NEW".into()))
+        );
+    }
+
+    #[test]
+    fn a_message_or_an_invitation_names_a_conversation_to_discover() {
+        let msg = json!({"type": "message", "channel": "G_NEW", "user": "U_A", "text": "hi", "ts": "1.0"});
+        assert_eq!(conversation_to_discover(&msg), Some("G_NEW".into()));
+        let invite = json!({
+            "type": "huddle_invite",
+            "call_id": "R1",
+            "channel_id": "G_NEW",
+            "sender_user_id": "U_A",
+        });
+        assert_eq!(conversation_to_discover(&invite), Some("G_NEW".into()));
+        // A room seen in a channel is not proof that we are in it.
+        let room = json!({
+            "type": "sh_room_join",
+            "huddle": { "channel_id": "C_PUBLIC" },
+            "room": { "id": "R2", "channels": ["C_PUBLIC"], "participants": ["U_A"] },
+        });
+        assert_eq!(conversation_to_discover(&room), None);
+        assert_eq!(
+            conversation_to_discover(&json!({"type": "user_typing", "channel": "G_NEW"})),
+            None
+        );
+        assert_eq!(
+            conversation_to_discover(&json!({"type": "message", "channel": ""})),
+            None
+        );
+    }
+
+    #[test]
+    fn a_conversation_is_discovered_once() {
+        assert!(first_discovery("G_ONCE_TEST"));
+        assert!(!first_discovery("G_ONCE_TEST"));
     }
 
     #[test]
