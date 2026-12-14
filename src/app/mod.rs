@@ -2695,6 +2695,9 @@ fn ensure_channel(
 enum Membership {
     /// We are in it now: added by someone, joined, or invited to a private one.
     Joined(String),
+    /// An event came from it, but the sidebar does not have it: added only if
+    /// `conversations.info` says we are in it.
+    Discovered(String),
     /// We are no longer in it, or it is gone from the sidebar (left, kicked,
     /// archived, deleted).
     Left(String),
@@ -2720,7 +2723,10 @@ fn membership_change(raw: &serde_json::Value, me: &str) -> Option<Membership> {
         .to_string();
     let about_me = || raw.get("user").and_then(|v| v.as_str()) == Some(me) && !me.is_empty();
     match kind {
-        "channel_joined" | "group_joined" => Some(Membership::Joined(id)),
+        // A new DM or group DM: `mpim_open`/`im_open` carry the bare id,
+        // `mpim_joined`/`im_created` the object.
+        "channel_joined" | "group_joined" | "mpim_joined" | "mpim_open" | "im_created"
+        | "im_open" => Some(Membership::Joined(id)),
         "member_joined_channel" if about_me() => Some(Membership::Joined(id)),
         "channel_left" | "group_left" | "channel_archive" | "group_archive" | "channel_deleted"
         | "group_deleted" => Some(Membership::Left(id)),
@@ -2736,13 +2742,70 @@ fn membership_change(raw: &serde_json::Value, me: &str) -> Option<Membership> {
     }
 }
 
+/// The conversation an event says we are in, when it is one we may not
+/// list yet: a message (Slack only sends those for our conversations) or a
+/// huddle invitation. Other huddle events are not enough: a public channel's
+/// room is visible without being a member.
+fn conversation_to_discover(raw: &serde_json::Value) -> Option<String> {
+    let id = match raw.get("type")?.as_str()? {
+        // Real messages only: `channel_leave` and the other system subtypes
+        // also arrive around leaving, and would bring the channel back.
+        "message" => {
+            let subtype = raw.get("subtype").and_then(|v| v.as_str());
+            if !matches!(
+                subtype,
+                None | Some("thread_broadcast" | "file_share" | "me_message" | "bot_message")
+            ) {
+                return None;
+            }
+            raw.get("channel")?.as_str()?
+        }
+        _ => match huddles::parse(raw)? {
+            huddles::Event::Invite { channel, .. } => return Some(channel),
+            _ => return None,
+        },
+    };
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+/// True the first time an id is asked about: a conversation that
+/// `conversations.info` cannot describe is not asked about again on every
+/// message.
+fn first_discovery(id: &str) -> bool {
+    DISCOVERED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_string())
+}
+
+/// Lets an id be asked about again: the last lookup failed for a reason
+/// that may pass (network, rate limit), not because Slack said no.
+fn forget_discovery(id: &str) {
+    DISCOVERED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
+}
+
+static DISCOVERED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// How long a discovery may hold up the event behind it (a call ringing).
+const DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// A sidebar entry for a conversation Slack just described.
 fn entry_from_info(
     ch: &crate::api::client::ChannelInfo,
     usernames: &HashMap<String, String>,
+    user_names: &HashMap<String, String>,
 ) -> ChannelEntry {
     let is_dm = ch.is_im || ch.is_mpim;
-    let name = if ch.is_mpim {
+    let name = if ch.is_im {
+        // A DM has no name of its own: the person's, as at start (the user
+        // id until the users arrive, which the users task then replaces).
+        let uid = ch.user.clone().unwrap_or_default();
+        user_names.get(&uid).cloned().unwrap_or(uid)
+    } else if ch.is_mpim {
         mpim_label(&ch.name, usernames)
     } else if ch.name.is_empty() {
         ch.id.clone()
@@ -5149,13 +5212,61 @@ impl App {
                 if s.channels.iter().any(|c| c.id == id) {
                     return; // two events for one join, raced
                 }
-                let entry = entry_from_info(&info, &s.usernames);
+                let entry = entry_from_info(&info, &s.usernames, &s.user_names);
                 tracing::info!("added to {}", entry.name);
                 // Appended: the folders index the list, and are rebuilt below.
                 Arc::make_mut(&mut s.channels).push(entry);
                 wake(&s);
             }
+            Membership::Discovered(id) => {
+                let info = match tokio::time::timeout(
+                    DISCOVERY_TIMEOUT,
+                    api.conversations_info(&id),
+                )
+                .await
+                {
+                    Ok(Ok(info)) => info,
+                    Ok(Err(e)) => {
+                        let msg = e.to_string();
+                        // Slack's own "no" is final; anything else may pass.
+                        if !["channel_not_found", "missing_scope", "not_in_channel"]
+                            .iter()
+                            .any(|c| msg.contains(c))
+                        {
+                            forget_discovery(&id);
+                        }
+                        tracing::warn!("event in {id}, but conversations.info failed: {e}");
+                        return;
+                    }
+                    Err(_) => {
+                        forget_discovery(&id);
+                        tracing::warn!("event in {id}, conversations.info timed out");
+                        return;
+                    }
+                };
+                // A public channel answers whether we are in it or not.
+                if info.is_archived || !(info.is_im || info.is_mpim || info.is_member) {
+                    return;
+                }
+                if let Err(e) = store
+                    .lock()
+                    .await
+                    .upsert_channels(std::slice::from_ref(&info))
+                {
+                    tracing::warn!("could not cache the discovered channel: {e}");
+                }
+                let mut s = state.write().await;
+                if s.channels.iter().any(|c| c.id == id) {
+                    return;
+                }
+                let entry = entry_from_info(&info, &s.usernames, &s.user_names);
+                tracing::info!("found {} from its events", entry.name);
+                Arc::make_mut(&mut s.channels).push(entry);
+                wake(&s);
+            }
             Membership::Left(id) => {
+                // Not to be found again from a late message of it.
+                first_discovery(&id);
                 let mut s = state.write().await;
                 if !remove_channel(&mut s, &id) {
                     return;
@@ -5291,6 +5402,18 @@ impl App {
         if let Some(change) = membership_change(&env.raw, &me) {
             Self::apply_membership(change, state, store, api).await;
             return;
+        }
+
+        // A message or a call in a conversation the sidebar does not have: a
+        // group DM someone just created, or one `client.counts` dropped as
+        // dead at start. Add it before handling the event, so the message
+        // lands, the call rings and the conversation can be opened.
+        if let Some(id) = conversation_to_discover(&env.raw) {
+            let known = state.read().await.channels.iter().any(|c| c.id == id);
+            if !known && first_discovery(&id) {
+                tracing::info!("event in {id}, not in the sidebar: adding it");
+                Self::apply_membership(Membership::Discovered(id), state, store, api).await;
+            }
         }
 
         // Reactions: Slack does not resend the message, it says what changed.
@@ -9668,7 +9791,11 @@ mod notification_center_tests {
     fn open(s: &mut AppState, id: &str) {
         let info: crate::api::client::ChannelInfo =
             serde_json::from_value(serde_json::json!({ "id": id, "name": id })).unwrap();
-        Arc::make_mut(&mut s.channels).push(entry_from_info(&info, &HashMap::new()));
+        Arc::make_mut(&mut s.channels).push(entry_from_info(
+            &info,
+            &HashMap::new(),
+            &HashMap::new(),
+        ));
         s.selected_channel = s.channels.len() - 1;
     }
 
@@ -10123,6 +10250,76 @@ mod membership_tests {
     }
 
     #[test]
+    fn a_new_group_dm_is_a_join() {
+        // Someone creates a group with us: `mpim_open` carries the bare id.
+        let ev = json!({"type": "mpim_open", "user": "U_ME", "channel": "G_NEW"});
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Joined("G_NEW".into()))
+        );
+        let ev =
+            json!({"type": "mpim_joined", "channel": {"id": "G_NEW", "name": "mpdm-a--b--me-1"}});
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Joined("G_NEW".into()))
+        );
+        let ev = json!({"type": "im_created", "user": "U_ME", "channel": {"id": "D_NEW"}});
+        assert_eq!(
+            membership_change(&ev, "U_ME"),
+            Some(Membership::Joined("D_NEW".into()))
+        );
+    }
+
+    #[test]
+    fn a_message_or_an_invitation_names_a_conversation_to_discover() {
+        let msg = json!({"type": "message", "channel": "G_NEW", "user": "U_A", "text": "hi", "ts": "1.0"});
+        assert_eq!(conversation_to_discover(&msg), Some("G_NEW".into()));
+        let invite = json!({
+            "type": "huddle_invite",
+            "call_id": "R1",
+            "channel_id": "G_NEW",
+            "sender_user_id": "U_A",
+        });
+        assert_eq!(conversation_to_discover(&invite), Some("G_NEW".into()));
+        // A room seen in a channel is not proof that we are in it.
+        let room = json!({
+            "type": "sh_room_join",
+            "huddle": { "channel_id": "C_PUBLIC" },
+            "room": { "id": "R2", "channels": ["C_PUBLIC"], "participants": ["U_A"] },
+        });
+        assert_eq!(conversation_to_discover(&room), None);
+        assert_eq!(
+            conversation_to_discover(&json!({"type": "user_typing", "channel": "G_NEW"})),
+            None
+        );
+        assert_eq!(
+            conversation_to_discover(&json!({"type": "message", "channel": ""})),
+            None
+        );
+        // Leaving posts a system message: it must not bring the channel back.
+        for subtype in [
+            "channel_leave",
+            "group_leave",
+            "channel_archive",
+            "channel_join",
+        ] {
+            let ev = json!({"type": "message", "subtype": subtype, "channel": "C_OLD"});
+            assert_eq!(conversation_to_discover(&ev), None, "{subtype}");
+        }
+        let ev = json!({"type": "message", "subtype": "thread_broadcast", "channel": "G_NEW"});
+        assert_eq!(conversation_to_discover(&ev), Some("G_NEW".into()));
+    }
+
+    #[test]
+    fn a_conversation_is_discovered_once() {
+        assert!(first_discovery("G_ONCE_TEST"));
+        assert!(!first_discovery("G_ONCE_TEST"));
+        // After a lookup that may succeed later, it can be asked about again.
+        forget_discovery("G_ONCE_TEST");
+        assert!(first_discovery("G_ONCE_TEST"));
+    }
+
+    #[test]
     fn joined_events_in_both_shapes() {
         // `channel_joined`/`group_joined`: the channel is an object.
         let ev = json!({"type": "channel_joined", "channel": {"id": "C1", "name": "dev"}});
@@ -10220,10 +10417,27 @@ mod membership_tests {
             "id": "C7", "name": "partners", "is_channel": true, "is_ext_shared": true
         }))
         .unwrap();
-        let e = entry_from_info(&info, &HashMap::new());
+        let e = entry_from_info(&info, &HashMap::new(), &HashMap::new());
         assert_eq!(
             (e.id.as_str(), e.name.as_str(), e.is_dm, e.external),
             ("C7", "partners", false, true)
         );
+    }
+
+    #[test]
+    fn a_new_dm_is_named_after_the_person() {
+        let info: crate::api::client::ChannelInfo = serde_json::from_value(json!({
+            "id": "D9", "is_im": true, "user": "U_ANA"
+        }))
+        .unwrap();
+        let names = HashMap::from([("U_ANA".to_string(), "Ana Rossi".to_string())]);
+        let e = entry_from_info(&info, &HashMap::new(), &names);
+        assert_eq!(
+            (e.name.as_str(), e.is_dm, e.user.as_deref()),
+            ("Ana Rossi", true, Some("U_ANA"))
+        );
+        // Before the users arrive: the user id, which the users task replaces.
+        let e = entry_from_info(&info, &HashMap::new(), &HashMap::new());
+        assert_eq!(e.name, "U_ANA");
     }
 }
