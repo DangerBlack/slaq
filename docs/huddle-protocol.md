@@ -690,9 +690,16 @@ Two non-obvious things:
   there's no call to join.
 
 `huddle_invite` already contains `free_willy.meeting` and `free_willy.attendee`,
-so you could enter the call **without** going through `rooms.join`. We don't:
-`rooms.join` on the channel also works for channel huddles, for which no invite
-arrives, and a single path is a path that breaks in one place only.
+so you could enter the call **without** going through `rooms.join`. Normally we
+don't: `rooms.join` on the channel also works for channel huddles, for which no
+invite arrives, and a single path is a path that breaks in one place only.
+
+The exception is a **guest**: invited into a huddle in a conversation that is
+not yours (a DM between two other people), `rooms.join` with that `channel_id`
+answers `permission_denied` (#61). Then slaq tries `rooms.join` with `id=<call_id>`
+from the invite and, if that is refused too, joins with the invite's own
+`free_willy` block. The invite is kept on the huddle until it ends, so a rejoin
+after a drop takes the same way.
 
 Implementation: `src/app/huddles.rs` (event reading) and
 `App::apply_huddle` (state).

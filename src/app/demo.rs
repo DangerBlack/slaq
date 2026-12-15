@@ -437,6 +437,7 @@ fn seed_huddle(s: &mut AppState, channel: &str) {
             caller: None,
             ringing: false,
             guest: false,
+            invite: None,
         },
     );
 }
@@ -699,6 +700,7 @@ pub fn seed_showcase(s: &mut AppState) {
             caller: None,
             ringing: false,
             guest: false,
+            invite: None,
         },
     );
     push_notification(

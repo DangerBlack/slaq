@@ -24,6 +24,29 @@ enum Cmd {
     HangUp,
 }
 
+/// What a `huddle_invite` carries to get into the call without the
+/// conversation: the room's id and the media block Slack made for us.
+///
+/// Invited as a guest into a conversation that is not ours (a DM between two
+/// other people), `rooms.join` on that conversation answers
+/// `permission_denied` (#61). The room is still ours to enter: by its id, or
+/// with the invite's own meeting and attendee.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invite {
+    /// The room, the invite's `call_id`.
+    pub room: String,
+    /// The invite's `free_willy` block (`meeting` and `attendee`), if any.
+    pub free_willy: Option<serde_json::Value>,
+}
+
+impl Invite {
+    /// The invite's media in the shape of `rooms.join`'s `call`.
+    fn as_call(&self) -> Option<serde_json::Value> {
+        let fw = self.free_willy.clone()?;
+        Some(serde_json::json!({ "call_id": self.room, "free_willy": fw }))
+    }
+}
+
 /// How the call is doing, for whoever draws it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CallStatus {
@@ -169,14 +192,28 @@ impl Call {
     ///
     /// It returns as soon as the room is created: the rest — signaling, media,
     /// audio — goes on in a task, and is followed through [`Call::status`].
-    pub async fn join(creds: Credentials, channel_id: String, devices: Devices) -> Result<Self> {
+    pub async fn join(
+        creds: Credentials,
+        channel_id: String,
+        devices: Devices,
+        invite: Option<Invite>,
+    ) -> Result<Self> {
         let api = crate::api::Client::new(creds.clone());
-        let resp = api
-            .rooms_join(&channel_id, "", false)
-            .await
-            .context("room creation failed")?;
-
-        let call = resp.get("call").cloned().unwrap_or(serde_json::Value::Null);
+        let call = match api.rooms_join(&channel_id, "", false).await {
+            Ok(resp) => resp.get("call").cloned().unwrap_or(serde_json::Value::Null),
+            // A guest cannot join through a conversation that is not theirs:
+            // the room itself, then the invite's own media (#61).
+            Err(e) => match invite {
+                Some(inv) => {
+                    info!("rooms.join on {channel_id} refused ({e:#}): trying the invite's room");
+                    join_from_invite(&api, &inv)
+                        .await
+                        .ok_or(e)
+                        .context("room creation failed")?
+                }
+                None => return Err(e).context("room creation failed"),
+            },
+        };
         let fw = call
             .get("free_willy")
             .cloned()
@@ -326,6 +363,25 @@ impl Call {
 const SPEAKER_VOLUME_THRESHOLD: u32 = 10;
 
 /// The room and the user out of a Chime external id, `<team>-<room>-<user>`.
+/// Gets into an invited room without its conversation: `rooms.join` by the
+/// room's id, else the media the invite came with. `None` if neither works.
+async fn join_from_invite(api: &crate::api::Client, inv: &Invite) -> Option<serde_json::Value> {
+    if !inv.room.is_empty() {
+        match api.rooms_join_room(&inv.room).await {
+            Ok(resp) => match resp.get("call").filter(|c| c.get("free_willy").is_some()) {
+                Some(call) => return Some(call.clone()),
+                None => warn!("rooms.join by room id: no media in the answer"),
+            },
+            Err(e) => warn!("rooms.join by room id refused: {e:#}"),
+        }
+    }
+    let call = inv.as_call();
+    if call.is_some() {
+        info!("joining with the media from the invite");
+    }
+    call
+}
+
 fn room_and_user_from_external_id(ext: &str) -> Option<(String, String)> {
     let mut parts = ext.split('-');
     let (_team, room, user) = (parts.next()?, parts.next()?, parts.next()?);
@@ -754,6 +810,26 @@ mod mute_tests {
 mod huddle_data_tests {
     use super::*;
     use crate::calls::huddle_data::Incoming;
+
+    /// The invite's media stands in for `rooms.join`'s `call`: same keys,
+    /// the room as `call_id` (#61). No media, nothing to join with.
+    #[test]
+    fn an_invite_gives_a_call_shaped_like_rooms_join() {
+        let fw =
+            serde_json::json!({"meeting": {"MeetingId": "m"}, "attendee": {"AttendeeId": "a"}});
+        let inv = Invite {
+            room: "R1".into(),
+            free_willy: Some(fw.clone()),
+        };
+        let call = inv.as_call().expect("a call");
+        assert_eq!(call["call_id"], "R1");
+        assert_eq!(call["free_willy"], fw);
+        let bare = Invite {
+            room: "R1".into(),
+            free_willy: None,
+        };
+        assert!(bare.as_call().is_none());
+    }
 
     #[test]
     fn our_room_and_user_come_from_the_external_id() {

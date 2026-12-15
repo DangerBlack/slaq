@@ -29,8 +29,13 @@ pub struct Room {
 pub enum Event {
     /// A channel's room has changed.
     Room { channel: String, room: Room },
-    /// Someone is calling us in this conversation.
-    Invite { channel: String, caller: String },
+    /// Someone is calling us in this conversation. `join` is what the invite
+    /// carries to get in without the conversation, for guests (#61).
+    Invite {
+        channel: String,
+        caller: String,
+        join: Option<crate::calls::live::Invite>,
+    },
     /// The invite was withdrawn.
     Cancel { channel: String },
 }
@@ -50,9 +55,14 @@ pub fn parse(raw: &Value) -> Option<Event> {
             if channel.is_empty() {
                 return None;
             }
+            let room = get("call_id");
+            let free_willy = raw.get("free_willy").filter(|v| v.is_object()).cloned();
+            let join = (!room.is_empty() || free_willy.is_some())
+                .then_some(crate::calls::live::Invite { room, free_willy });
             Some(Event::Invite {
                 channel,
                 caller: get("sender_user_id"),
+                join,
             })
         }
         "huddle_invite_cancel" => {
@@ -154,9 +164,31 @@ mod tests {
             e,
             Some(Event::Invite {
                 channel: "D0AAAAAAAAA".into(),
-                caller: "U0CHIAMANTE".into()
+                caller: "U0CHIAMANTE".into(),
+                join: Some(crate::calls::live::Invite {
+                    room: "R0BBBBBBBBB".into(),
+                    free_willy: None,
+                }),
             })
         );
+    }
+
+    /// The invite's media block is kept: a guest may need it to get in (#61).
+    #[test]
+    fn an_invite_keeps_its_room_and_media() {
+        let fw = json!({"meeting": {"MeetingId": "m"}, "attendee": {"AttendeeId": "a"}});
+        let e = parse(&json!({
+            "type": "huddle_invite",
+            "call_id": "R0BBBBBBBBB",
+            "channel_id": "D0AAAAAAAAA",
+            "sender_user_id": "U0CHIAMANTE",
+            "free_willy": fw,
+        }));
+        let Some(Event::Invite { join: Some(j), .. }) = e else {
+            panic!("{e:?}")
+        };
+        assert_eq!(j.room, "R0BBBBBBBBB");
+        assert_eq!(j.free_willy, Some(fw));
     }
 
     #[test]
