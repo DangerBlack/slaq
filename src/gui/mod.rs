@@ -2305,6 +2305,97 @@ fn apply_settings_edit(d: &mut crate::app::ModSettingsDialog, edit: SettingsEdit
     }
 }
 
+/// Where a staged file is aimed: a conversation, and the thread in it (#77).
+type StageKey = (String, Option<String>);
+
+/// Slack's limit for one file.
+const MAX_UPLOAD_BYTES: u64 = 1 << 30;
+
+/// A file waiting in a composer until the message is sent (#77): dropping,
+/// pasting or picking a file no longer uploads it on the spot.
+struct Staged {
+    path: std::path::PathBuf,
+    name: String,
+    size: Option<u64>,
+    /// A pasted image's temporary file: removed if it is discarded.
+    temp: bool,
+    /// A small picture, for images; uploaded to a texture when first drawn.
+    thumb: Option<egui::ColorImage>,
+    texture: Option<egui::TextureHandle>,
+}
+
+impl Staged {
+    /// Reads what the strip shows about a file: name, size, and a thumbnail
+    /// if it is an image. Blocking (it may decode a picture): call it off the
+    /// graphics thread.
+    fn from_path(path: std::path::PathBuf) -> Self {
+        let size = std::fs::metadata(&path).ok().map(|m| m.len());
+        // A picture past this is not decoded just for a thumbnail.
+        const THUMB_MAX: u64 = 64 << 20;
+        let thumb = size
+            .filter(|s| *s <= THUMB_MAX)
+            .and_then(|_| image::ImageReader::open(&path).ok())
+            .and_then(|r| r.with_guessed_format().ok())
+            .filter(|r| r.format().is_some())
+            .and_then(|r| r.decode().ok())
+            .map(|img| thumbnail_of(&img));
+        Staged {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path,
+            size,
+            temp: false,
+            thumb,
+            texture: None,
+        }
+    }
+
+    fn too_big(&self) -> bool {
+        self.size.is_some_and(|s| s > MAX_UPLOAD_BYTES)
+    }
+
+    /// Lets go of it without sending: a pasted image's temp file goes too.
+    fn discard(self) {
+        if self.temp {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Reads files for the strip on a blocking worker and hands them to the GUI.
+async fn stage_paths(
+    tx: std::sync::mpsc::Sender<(StageKey, Staged)>,
+    key: StageKey,
+    paths: Vec<std::path::PathBuf>,
+    ctx: egui::Context,
+) {
+    let _ = tokio::task::spawn_blocking(move || {
+        for p in paths {
+            let _ = tx.send((key.clone(), Staged::from_path(p)));
+        }
+        ctx.request_repaint();
+    })
+    .await;
+}
+
+/// At most `n` characters, with an ellipsis when cut.
+fn truncate_chars(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(n.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// The strip's thumbnail of a picture, at most 264x184 (twice the chip).
+fn thumbnail_of(img: &image::DynamicImage) -> egui::ColorImage {
+    let t = img.thumbnail(264, 184).to_rgba8();
+    egui::ColorImage::from_rgba_unmultiplied([t.width() as usize, t.height() as usize], t.as_raw())
+}
+
 struct Gui {
     app: App,
     images: Images,
@@ -2357,6 +2448,11 @@ struct Gui {
     /// one presence is asserted regardless of the window's focus.
     presence_manual: Option<bool>,
     thread_input: String,
+    /// Files waiting in a composer, by where they are aimed (#77).
+    staged: HashMap<StageKey, Vec<Staged>>,
+    /// Files read off the graphics thread (picker, drop) arrive here.
+    stage_tx: std::sync::mpsc::Sender<(StageKey, Staged)>,
+    stage_rx: std::sync::mpsc::Receiver<(StageKey, Staged)>,
     search: String,
     emoji_search: String,
     /// A message to forward: (source channel, ts, text for the preview).
@@ -3661,6 +3757,10 @@ impl Gui {
                 .rounding(10.0)
                 .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                 .show(ui, |ui| {
+                    let stage_key = self.stage_key(None);
+                    if let Some(k) = &stage_key {
+                        self.staged_strip(ui, k);
+                    }
                     ui.horizontal(|ui| {
                         // The box width, estimated *before* the buttons, so the wrapped
                         // height — and so the height the buttons anchor to — is known when
@@ -3687,7 +3787,7 @@ impl Gui {
                             .on_hover_text(t!("gui.attach_file_hover").to_string())
                             .clicked()
                         }) {
-                            self.pick_file(None);
+                            self.pick_file(ui.ctx(), None);
                         }
                         let width = (ui.available_width()
                             - 3.0 * COMPOSER_BTN_W
@@ -3838,10 +3938,18 @@ impl Gui {
                             .clicked()
                         });
                         if (send_clicked || (!consumed && sent(&resp, ui)))
-                            && !self.input.trim().is_empty()
+                            && self.can_send(stage_key.as_ref(), &self.input)
                         {
                             self.send();
                             resp.request_focus();
+                        }
+                        // Esc in the composer lets go of the staged files.
+                        if let Some(k) = stage_key.as_ref().filter(|k| self.staged.contains_key(*k))
+                            // egui drops the focus on the Esc itself, before we look.
+                            && (resp.has_focus() || resp.lost_focus())
+                            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                        {
+                            self.discard_staged(k);
                         }
                     });
                 });
@@ -4199,6 +4307,7 @@ impl Gui {
             self.kick_confirm_dialog(ctx);
         }
 
+        self.drain_staged();
         self.handle_dropped_files(ctx);
 
         if self.viewing.is_some() {
@@ -4261,6 +4370,7 @@ impl Gui {
     /// thread. Shared by [`run`] and the UI snapshot tests, so both exercise
     /// exactly the same construction.
     fn new(app: App, cookie: Option<String>, rt: tokio::runtime::Handle) -> Self {
+        let (stage_tx, stage_rx) = std::sync::mpsc::channel();
         Gui {
             app,
             images: Images::with_cookie(cookie),
@@ -4280,6 +4390,9 @@ impl Gui {
             presence_sent: None,
             presence_manual: None,
             thread_input: String::new(),
+            staged: HashMap::new(),
+            stage_tx,
+            stage_rx,
             search: String::new(),
             emoji_search: String::new(),
             forwarding: None,
@@ -6588,7 +6701,7 @@ impl Gui {
 
     /// Intercepts `Ctrl+V` when there is an image on the clipboard.
     ///
-    /// If there is, it uploads it and removes the paste event, otherwise the
+    /// If there is, it stages it in the composer (#77) and removes the paste event, otherwise the
     /// composer would write any leftover text into itself. If there is not, it
     /// touches nothing and the text paste goes on normally.
     ///
@@ -6609,16 +6722,16 @@ impl Gui {
         self.paste_image(thread);
     }
 
-    /// Uploads the image on the clipboard, if there is one.
+    /// Stages the image on the clipboard in the composer, if there is one (#77).
     ///
     /// egui only exposes the clipboard's text, so `Ctrl+V` on a screenshot did
     /// nothing. We read it from the system directly and save a temporary PNG,
     /// because uploading to Slack starts from a file.
     ///
-    /// True if something was uploaded: in that case the text paste must not
+    /// True if something was staged: in that case the text paste must not
     /// happen, or the file path would be added to the composer.
     fn paste_image(&mut self, thread: Option<String>) -> bool {
-        let Some(channel) = self.current_channel() else {
+        let Some(key) = self.stage_key(thread) else {
             return false;
         };
         let mut board = match arboard::Clipboard::new() {
@@ -6663,21 +6776,25 @@ impl Gui {
                 return false;
             }
         };
-        if let Err(e) =
-            image::DynamicImage::ImageRgba8(buf).write_to(&mut file, image::ImageFormat::Png)
-        {
+        let img = image::DynamicImage::ImageRgba8(buf);
+        let thumb = thumbnail_of(&img);
+        if let Err(e) = img.write_to(&mut file, image::ImageFormat::Png) {
             tracing::warn!("image not saved: {e}");
             let _ = std::fs::remove_file(&path);
             return false;
         }
         drop(file);
 
-        let comment = if thread.is_some() {
-            std::mem::take(&mut self.thread_input)
-        } else {
-            std::mem::take(&mut self.input)
-        };
-        self.app.upload(channel, path, comment, thread);
+        // It waits in the composer with the other staged files (#77).
+        let size = std::fs::metadata(&path).ok().map(|m| m.len());
+        self.staged.entry(key).or_default().push(Staged {
+            path,
+            name,
+            size,
+            temp: true,
+            thumb: Some(thumb),
+            texture: None,
+        });
         true
     }
 
@@ -6689,9 +6806,23 @@ impl Gui {
     /// With `thread` set the attachment ends up inside that thread, and the
     /// comment comes from the thread's box rather than the channel's: they are two
     /// distinct compositions and must not be mixed.
-    fn pick_file(&mut self, thread: Option<String>) {
-        // An attachment aimed at a thread goes to that thread's conversation,
-        // which may not be the one currently selected.
+    fn pick_file(&mut self, ctx: &egui::Context, thread: Option<String>) {
+        let Some(key) = self.stage_key(thread) else {
+            return;
+        };
+        let tx = self.stage_tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            if let Some(files) = rfd::AsyncFileDialog::new().pick_files().await {
+                let paths: Vec<_> = files.iter().map(|f| f.path().to_path_buf()).collect();
+                stage_paths(tx, key, paths, ctx).await;
+            }
+        });
+    }
+
+    /// Where a file aimed at the main composer (`thread` none) or at the
+    /// open thread goes: the thread's conversation may not be the selected one.
+    fn stage_key(&self, thread: Option<String>) -> Option<StageKey> {
         let channel = if thread.is_some() {
             self.snap
                 .thread_channel
@@ -6699,29 +6830,182 @@ impl Gui {
                 .or_else(|| self.current_channel())
         } else {
             self.current_channel()
-        };
-        let Some(channel) = channel else {
+        }?;
+        Some((channel, thread))
+    }
+
+    /// Files read off the graphics thread join their composer's strip.
+    fn drain_staged(&mut self) {
+        while let Ok((key, file)) = self.stage_rx.try_recv() {
+            self.staged.entry(key).or_default().push(file);
+        }
+    }
+
+    /// Lets go of every file staged for `key`, without sending them.
+    fn discard_staged(&mut self, key: &StageKey) {
+        for f in self.staged.remove(key).unwrap_or_default() {
+            f.discard();
+        }
+    }
+
+    /// Uploads the files staged for `key`, the comment on the first only.
+    fn upload_staged(&mut self, key: &StageKey, comment: String) {
+        let mut comment = comment;
+        for f in self.staged.remove(key).unwrap_or_default() {
+            self.app.upload(
+                key.0.clone(),
+                f.path,
+                std::mem::take(&mut comment),
+                key.1.clone(),
+            );
+        }
+    }
+
+    /// Whether the composer for `key` may send: text or files, and no file
+    /// over Slack's limit.
+    fn can_send(&self, key: Option<&StageKey>, text: &str) -> bool {
+        let files = key.and_then(|k| self.staged.get(k));
+        let blocked = files.is_some_and(|f| f.iter().any(Staged::too_big));
+        !blocked && (!text.trim().is_empty() || files.is_some_and(|f| !f.is_empty()))
+    }
+
+    /// The strip of staged files above a composer (#77): a thumbnail for a
+    /// picture, name and size for the rest, an × on each. Esc with the
+    /// composer focused clears it.
+    fn staged_strip(&mut self, ui: &mut egui::Ui, key: &StageKey) {
+        let Some(files) = self.staged.get_mut(key) else {
             return;
         };
-        let comment = if thread.is_some() {
-            std::mem::take(&mut self.thread_input)
-        } else {
-            std::mem::take(&mut self.input)
-        };
-        let app = self.app.clone();
-        self.rt.spawn(async move {
-            if let Some(files) = rfd::AsyncFileDialog::new().pick_files().await {
-                let mut comment = comment;
-                for f in files {
-                    app.upload(
-                        channel.clone(),
-                        f.path().to_path_buf(),
-                        std::mem::take(&mut comment),
-                        thread.clone(),
+        if files.is_empty() {
+            return;
+        }
+        let mut remove = None;
+        let paperclip = Some(self.icon_texture(ui.ctx(), "paperclip"));
+        let files = self.staged.get_mut(key).expect("checked above");
+        ui.horizontal_wrapped(|ui| {
+            for (i, f) in files.iter_mut().enumerate() {
+                let bad = f.too_big();
+                let (w, h) = if f.thumb.is_some() && !bad {
+                    (132.0, 92.0)
+                } else {
+                    (220.0, 92.0)
+                };
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+                let p = ui.painter_at(rect);
+                let border = if bad {
+                    pal().danger
+                } else {
+                    pal().border_strong
+                };
+                p.rect(
+                    rect,
+                    8.0,
+                    pal().bg_elevated,
+                    egui::Stroke::new(1.0_f32, border),
+                );
+                if let (Some(thumb), false) = (f.thumb.as_ref(), bad) {
+                    let tex = f.texture.get_or_insert_with(|| {
+                        ui.ctx().load_texture(
+                            format!("staged-{}", f.path.display()),
+                            thumb.clone(),
+                            egui::TextureOptions::LINEAR,
+                        )
+                    });
+                    let size = tex.size_vec2();
+                    let scale = (w / size.x).max(h / size.y);
+                    let shown = size * scale;
+                    let uv = egui::Rect::from_center_size(
+                        egui::pos2(0.5, 0.5),
+                        egui::vec2(w / shown.x, h / shown.y),
+                    );
+                    // A photo, untinted: `Image`'s default tint.
+                    egui::Image::new(egui::load::SizedTexture::new(tex.id(), size))
+                        .uv(uv)
+                        .rounding(8.0)
+                        .paint_at(ui, rect.shrink(1.0));
+                    let band = egui::Rect::from_min_max(
+                        egui::pos2(rect.left(), rect.bottom() - 20.0),
+                        rect.right_bottom(),
+                    );
+                    p.rect_filled(band, 0.0, pal().tint(pal().scrim, 190));
+                    p.text(
+                        band.left_center() + egui::vec2(6.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        truncate_chars(&f.name, 18),
+                        egui::FontId::proportional(11.0),
+                        pal().text_primary,
+                    );
+                } else {
+                    let icon = egui::Rect::from_min_size(
+                        rect.left_center() + egui::vec2(12.0, -24.0),
+                        egui::vec2(40.0, 48.0),
+                    );
+                    p.rect_filled(icon, 6.0, pal().bg_hover);
+                    if let Some(tex) = &paperclip {
+                        p.image(
+                            tex.id(),
+                            egui::Rect::from_center_size(icon.center(), egui::vec2(20.0, 20.0)),
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            pal().text_secondary,
+                        );
+                    }
+                    let x = icon.right() + 10.0;
+                    p.text(
+                        egui::pos2(x, rect.center().y - 9.0),
+                        egui::Align2::LEFT_CENTER,
+                        truncate_chars(&f.name, 20),
+                        egui::FontId::proportional(14.0),
+                        pal().text_primary,
+                    );
+                    let detail = match (bad, f.size) {
+                        (true, _) => t!("gui.staged_too_big").to_string(),
+                        (false, Some(s)) => human_size(s as i64),
+                        (false, None) => String::new(),
+                    };
+                    p.text(
+                        egui::pos2(x, rect.center().y + 10.0),
+                        egui::Align2::LEFT_CENTER,
+                        detail,
+                        egui::FontId::proportional(12.0),
+                        if bad {
+                            pal().danger
+                        } else {
+                            pal().text_secondary
+                        },
                     );
                 }
+                let close = egui::Rect::from_min_size(
+                    rect.right_top() + egui::vec2(-29.0, 5.0),
+                    egui::vec2(24.0, 24.0),
+                );
+                let r = ui
+                    .put(
+                        close,
+                        egui::Button::new("×")
+                            .rounding(12.0)
+                            .fill(pal().tint(pal().scrim, 210)),
+                    )
+                    .on_hover_text(t!("gui.staged_remove", name = f.name.as_str()).to_string());
+                if r.clicked() {
+                    remove = Some(i);
+                }
             }
+            let n = files.len();
+            ui.label(
+                egui::RichText::new(t!("gui.staged_hint", n = n).to_string())
+                    .weak()
+                    .small(),
+            );
         });
+        ui.add_space(4.0);
+        if let Some(i) = remove {
+            if let Some(files) = self.staged.get_mut(key) {
+                files.remove(i).discard();
+                if files.is_empty() {
+                    self.staged.remove(key);
+                }
+            }
+        }
     }
 
     /// True while a modal dialog is on screen.
@@ -6795,33 +7079,13 @@ impl Gui {
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|p| self.thread_rect.contains(p));
         let thread = on_thread.then(|| self.snap.thread_parent.clone()).flatten();
-        let channel = if thread.is_some() {
-            self.snap
-                .thread_channel
-                .clone()
-                .or_else(|| self.current_channel())
-        } else {
-            self.current_channel()
-        };
-        let Some(channel) = channel else {
+        let Some(key) = self.stage_key(thread) else {
             return;
         };
-
-        // The comment goes with the first file only: repeating it on each
-        // would fill the channel.
-        let mut comment = if thread.is_some() {
-            std::mem::take(&mut self.thread_input)
-        } else {
-            std::mem::take(&mut self.input)
-        };
-        for path in dropped {
-            self.app.upload(
-                channel.clone(),
-                path,
-                std::mem::take(&mut comment),
-                thread.clone(),
-            );
-        }
+        // It waits in that composer until the message is sent (#77).
+        let tx = self.stage_tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(stage_paths(tx, key, dropped, ctx));
     }
 
     /// The full-resolution image above everything else.
@@ -8821,6 +9085,14 @@ impl Gui {
                         .rounding(10.0)
                         .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                         .show(ui, |ui| {
+                            let stage_key = self
+                                .snap
+                                .thread_parent
+                                .clone()
+                                .and_then(|p| self.stage_key(Some(p)));
+                            if let Some(k) = &stage_key {
+                                self.staged_strip(ui, k);
+                            }
                             ui.horizontal(|ui| {
                                 // See the main composer: the height comes from the **wrapped**
                                 // text, measured with the box width estimated before the
@@ -8847,7 +9119,7 @@ impl Gui {
                                     .clicked()
                                 }) {
                                     let parent = self.snap.thread_parent.clone();
-                                    self.pick_file(parent);
+                                    self.pick_file(ui.ctx(), parent);
                                 }
                                 let w = (ui.available_width()
                                     - COMPOSER_BTN_W
@@ -8924,10 +9196,18 @@ impl Gui {
                                     .clicked()
                                 });
                                 if (send_clicked || (!consumed && sent(&resp, ui)))
-                                    && !self.thread_input.trim().is_empty()
+                                    && self.can_send(stage_key.as_ref(), &self.thread_input)
                                 {
                                     self.reply();
                                     resp.request_focus();
+                                }
+                                if let Some(k) =
+                                    stage_key.as_ref().filter(|k| self.staged.contains_key(*k))
+                                    // egui drops the focus on the Esc itself, before we look.
+                                    && (resp.has_focus() || resp.lost_focus())
+                                    && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                                {
+                                    self.discard_staged(k);
                                 }
                             });
                         });
@@ -9371,7 +9651,14 @@ impl Gui {
             .trim_end()
             .to_string();
         let text = self.resolve_mentions(&raw);
-        self.app.send_message(channel, text, Some(parent));
+        let key = (channel.clone(), Some(parent.clone()));
+        if self.staged.get(&key).is_some_and(|f| !f.is_empty())
+            && crate::app::split_slash_command(&text).is_none()
+        {
+            self.upload_staged(&key, text);
+        } else {
+            self.app.send_message(channel, text, Some(parent));
+        }
     }
 
     /// The round "back to the latest" button over the bottom-right corner of
@@ -9504,7 +9791,16 @@ impl Gui {
             // is an artefact of this interface.
             let raw = std::mem::take(&mut self.input).trim_end().to_string();
             let text = self.resolve_mentions(&raw);
-            self.app.send_message(id, text, None);
+            let key = (id.clone(), None);
+            // Staged files go with the text as their comment (#77).
+            // A command runs as a command; the files keep waiting.
+            if self.staged.get(&key).is_some_and(|f| !f.is_empty())
+                && crate::app::split_slash_command(&text).is_none()
+            {
+                self.upload_staged(&key, text);
+            } else {
+                self.app.send_message(id, text, None);
+            }
         }
     }
 
@@ -12305,6 +12601,117 @@ mod snapshot_tests {
 
     /// A grouped message (same author, just after) has no avatar, but its text
     /// starts where the text of the message above does, not 6px to the left.
+    #[test]
+    /// Dropped, pasted or picked files wait above the composer until the
+    /// message is sent (#77): a thumbnail for a picture, name and size for
+    /// the rest. Text or files make it sendable, a file over Slack's limit
+    /// blocks it, another conversation has nothing staged, and discarding
+    /// empties the strip.
+    #[test]
+    fn staged_files_wait_in_the_composer() {
+        let (_rt, gui) = demo_gui();
+        let mut h = driven_gui(gui);
+        h.run();
+        let key = h.state().stage_key(None).expect("a conversation is open");
+        let shot = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            400,
+            300,
+            image::Rgba([90, 110, 160, 255]),
+        ));
+        let dir = std::env::temp_dir();
+        h.state_mut().staged.insert(
+            key.clone(),
+            vec![
+                Staged {
+                    path: dir.join("slaq-test-incollata.png"),
+                    name: "incollata-180512.png".into(),
+                    size: Some(48_000),
+                    temp: false,
+                    thumb: Some(thumbnail_of(&shot)),
+                    texture: None,
+                },
+                Staged {
+                    path: dir.join("slaq-test-report.pdf"),
+                    name: "report-incidente.pdf".into(),
+                    size: Some(1_468_006),
+                    temp: false,
+                    thumb: None,
+                    texture: None,
+                },
+            ],
+        );
+        h.run();
+        snapshot(&h, "staged_strip");
+
+        assert!(h.state().can_send(Some(&key), ""));
+        let other: StageKey = ("C_OTHER".into(), None);
+        assert!(!h.state().can_send(Some(&other), ""));
+        h.state_mut().staged.get_mut(&key).unwrap()[1].size = Some(MAX_UPLOAD_BYTES + 1);
+        assert!(!h.state().can_send(Some(&key), "ciao"));
+        h.state_mut().discard_staged(&key);
+        assert!(!h.state().staged.contains_key(&key));
+    }
+
+    /// Esc in the focused composer lets go of the staged files: egui drops
+    /// the focus on that same key, so the check must not need it (#77).
+    #[test]
+    fn esc_in_the_composer_clears_the_strip() {
+        let (_rt, gui) = demo_gui();
+        let mut h = driven_gui(gui);
+        h.run();
+        let key = h.state().stage_key(None).expect("a conversation is open");
+        h.state_mut().staged.insert(
+            key.clone(),
+            vec![Staged {
+                path: std::env::temp_dir().join("slaq-test-esc.pdf"),
+                name: "esc.pdf".into(),
+                size: Some(10),
+                temp: false,
+                thumb: None,
+                texture: None,
+            }],
+        );
+        h.ctx.memory_mut(|m| m.request_focus(main_composer_id()));
+        h.run();
+        h.press_key(egui::Key::Escape);
+        h.run();
+        assert!(
+            !h.state().staged.contains_key(&key),
+            "Esc did not clear the staged files"
+        );
+    }
+
+    /// A file read off the graphics thread joins its composer's strip, and
+    /// a picture gets a thumbnail; nothing is uploaded on the way (#77).
+    #[test]
+    fn a_picked_or_dropped_file_is_staged_not_sent() {
+        let dir = std::env::temp_dir().join(format!("slaq-stage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("pic.png");
+        image::RgbaImage::from_pixel(50, 40, image::Rgba([1, 2, 3, 255]))
+            .save(&png)
+            .unwrap();
+        let txt = dir.join("notes.txt");
+        std::fs::write(&txt, "ciao").unwrap();
+
+        let (rt, mut gui) = demo_gui();
+        let key: StageKey = ("C1".into(), Some("1.0".into()));
+        rt.block_on(stage_paths(
+            gui.stage_tx.clone(),
+            key.clone(),
+            vec![png.clone(), txt.clone()],
+            egui::Context::default(),
+        ));
+        gui.drain_staged();
+        let files = &gui.staged[&key];
+        assert_eq!(files.len(), 2);
+        assert!(files[0].thumb.is_some(), "a picture has a thumbnail");
+        assert!(files[1].thumb.is_none());
+        assert_eq!(files[1].size, Some(4));
+        assert_eq!(files[1].name, "notes.txt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_grouped_message_lines_up_with_the_one_above() {
         let (_rt, gui) = demo_gui();
