@@ -113,7 +113,7 @@ What to install first (distro packages, a browser for the login, etc.):
 - **Calls:** `call`, `huddle`.
 - **Mods:** `mods` (list, grant/revoke, channels and hosts, folders, secrets)
   and `mod` (run one headless).
-- **Debug:** `listen`, `notify-test`.
+- **Debug:** `listen`, `notify-test`, `logs` (prints the logs folder).
 
 ### Calls from the terminal
 
@@ -156,6 +156,7 @@ workspace.
 | Installed mods | `~/.config/slaq/mods/<mod>/` (or `$SLAQ_MODS_DIR`) |
 | What you granted each mod; their settings | `~/.config/slaq/mods-grants.json`, `mods-settings.json` (secrets: system keyring) |
 | Each mod's private data | `~/.local/share/slaq/mods/<mod id>/` |
+| Logs | `~/.local/share/slaq/logs/`, one file a day, the last 7 (Settings › Logs opens the folder) |
 
 The cache is what makes reopening instant: channels and history come from disk
 first, and the network only fills in what changed. `slaq cache clear` throws

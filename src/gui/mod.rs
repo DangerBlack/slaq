@@ -10662,6 +10662,25 @@ impl Gui {
                     }
                 }
 
+                // Where the logs are, for a bug report (#75).
+                if let Some(dir) = crate::logs::dir() {
+                    ui.separator();
+                    ui.label(egui::RichText::new(t!("gui.logs").to_string()).strong());
+                    ui.horizontal(|ui| {
+                        if ui.button(t!("gui.logs_open").to_string()).clicked() {
+                            let _ = std::fs::create_dir_all(&dir);
+                            if let Err(e) = crate::app::download::open(&dir) {
+                                tracing::warn!("logs folder not opened: {e:#}");
+                            }
+                        }
+                        ui.label(
+                            egui::RichText::new(t!("gui.logs_kept", days = crate::logs::KEEP))
+                                .weak()
+                                .small(),
+                        );
+                    });
+                }
+
                 ui.separator();
                 ui.label(egui::RichText::new(build_info()).weak().small());
             });

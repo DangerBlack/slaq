@@ -5111,6 +5111,13 @@ impl App {
                             guest: false,
                             invite: None,
                         });
+                        // An invite for another room is stale: a rejoin
+                        // must not reach for a meeting that is over.
+                        if e.invite.as_ref().is_some_and(|i| {
+                            !i.room.is_empty() && !room.id.is_empty() && i.room != room.id
+                        }) {
+                            e.invite = None;
+                        }
                         e.room_id = room.id;
                         e.participants = room.participants;
                         if joined {
@@ -5159,6 +5166,8 @@ impl App {
                     h.caller = Some(caller);
                     h.ringing = true;
                     h.guest = guest;
+                    // A fresh invite replaces the last one; a re-ring that
+                    // carries nothing does not erase it.
                     if join.is_some() {
                         h.invite = join;
                     }
@@ -8144,6 +8153,8 @@ impl App {
             let invite = {
                 let mut s = state.write().await;
                 s.status = t!("app.call_starting").to_string();
+                // `Call::join` reaches for it only when Slack refuses the
+                // conversation, as it does to a guest (#61).
                 s.huddles.get(&channel).and_then(|h| h.invite.clone())
             };
             match crate::calls::live::Call::join(creds, channel, Default::default(), invite).await {
@@ -9393,9 +9404,49 @@ mod huddle_state_tests {
             },
         )
         .await;
-        let s = st.read().await;
-        assert!(s.huddles["D1"].guest);
-        assert_eq!(s.huddles["D1"].invite, Some(join));
+        {
+            let s = st.read().await;
+            assert!(s.huddles["D1"].guest);
+            assert_eq!(s.huddles["D1"].invite, Some(join));
+        }
+        // The same room keeps it; another room makes it stale.
+        App::apply_huddle(&st, room(&["U_CHIAMA"])).await;
+        assert!(st.read().await.huddles["D1"].invite.is_some());
+        App::apply_huddle(
+            &st,
+            Event::Room {
+                channel: "D1".into(),
+                room: Room {
+                    id: "R2".into(),
+                    participants: vec!["U_CHIAMA".into()],
+                    ended: false,
+                },
+            },
+        )
+        .await;
+        assert!(st.read().await.huddles["D1"].invite.is_none());
+    }
+
+    /// An invite with media but no room id names no room, so no room update
+    /// can make it stale.
+    #[tokio::test]
+    async fn an_invite_without_a_room_survives_room_updates() {
+        muted();
+        let st = stato();
+        App::apply_huddle(
+            &st,
+            Event::Invite {
+                channel: "D1".into(),
+                caller: "U_CHIAMA".into(),
+                join: Some(crate::calls::live::Invite {
+                    room: String::new(),
+                    free_willy: Some(serde_json::json!({"meeting": {}, "attendee": {}})),
+                }),
+            },
+        )
+        .await;
+        App::apply_huddle(&st, room(&["U_CHIAMA"])).await;
+        assert!(st.read().await.huddles["D1"].invite.is_some());
     }
 
     #[tokio::test]

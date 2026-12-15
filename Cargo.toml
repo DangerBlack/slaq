@@ -1,6 +1,6 @@
 [package]
 name = "slaq"
-version = "0.14.2"
+version = "0.15.0"
 edition = "2024"
 description = "A lightweight native client for Slack, with huddles"
 authors = ["Daniele Baschieri"]
@@ -48,6 +48,8 @@ serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# The daily log file (#75).
+tracing-appender = "0.2"
 # A real OS store on every platform. keyring 3 enables **no backend** by
 # default and silently falls back to an in-memory mock, so every secret (mod
 # API keys, tokens saved there) vanished when slaq exited. Linux uses the

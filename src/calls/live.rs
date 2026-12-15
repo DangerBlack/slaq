@@ -199,20 +199,20 @@ impl Call {
         invite: Option<Invite>,
     ) -> Result<Self> {
         let api = crate::api::Client::new(creds.clone());
-        let call = match api.rooms_join(&channel_id, "", false).await {
-            Ok(resp) => resp.get("call").cloned().unwrap_or(serde_json::Value::Null),
-            // A guest cannot join through a conversation that is not theirs:
-            // the room itself, then the invite's own media (#61).
-            Err(e) => match invite {
-                Some(inv) => {
-                    info!("rooms.join on {channel_id} refused ({e:#}): trying the invite's room");
-                    join_from_invite(&api, &inv)
-                        .await
-                        .ok_or(e)
-                        .context("room creation failed")?
-                }
-                None => return Err(e).context("room creation failed"),
-            },
+        // A guest cannot join through a conversation that is not theirs: on a
+        // refusal, the room itself, then the invite's own media (#61). Only on
+        // a refusal: an answer that names a room must not be left dangling
+        // for another one.
+        let call = match (api.rooms_join(&channel_id, "", false).await, invite) {
+            (Ok(resp), _) => resp.get("call").cloned().unwrap_or(serde_json::Value::Null),
+            (Err(e), Some(inv)) if is_refusal(&e) => {
+                info!("rooms.join on {channel_id} refused ({e:#}): trying the invite's room");
+                join_from_invite(&api, &inv)
+                    .await
+                    .ok_or(e)
+                    .context("room creation failed")?
+            }
+            (Err(e), _) => return Err(e).context("room creation failed"),
         };
         let fw = call
             .get("free_willy")
@@ -362,7 +362,22 @@ impl Call {
 
 const SPEAKER_VOLUME_THRESHOLD: u32 = 10;
 
-/// The room and the user out of a Chime external id, `<team>-<room>-<user>`.
+/// Whether Slack answered and said no to the conversation, as it does to a
+/// guest (#61). The network failing, a rate limit, a broken session or a
+/// fault on Slack's side stay the error they are.
+fn is_refusal(e: &anyhow::Error) -> bool {
+    const NOT_A_REFUSAL: [&str; 6] = [
+        "ratelimited",
+        "invalid_auth",
+        "not_authed",
+        "account_inactive",
+        "internal_error",
+        "fatal_error",
+    ];
+    let text = format!("{e:#}");
+    text.contains("Slack API ") && !NOT_A_REFUSAL.iter().any(|c| text.contains(c))
+}
+
 /// Gets into an invited room without its conversation: `rooms.join` by the
 /// room's id, else the media the invite came with. `None` if neither works.
 async fn join_from_invite(api: &crate::api::Client, inv: &Invite) -> Option<serde_json::Value> {
@@ -382,6 +397,7 @@ async fn join_from_invite(api: &crate::api::Client, inv: &Invite) -> Option<serd
     call
 }
 
+/// The room and the user out of a Chime external id, `<team>-<room>-<user>`.
 fn room_and_user_from_external_id(ext: &str) -> Option<(String, String)> {
     let mut parts = ext.split('-');
     let (_team, room, user) = (parts.next()?, parts.next()?, parts.next()?);
@@ -810,6 +826,18 @@ mod mute_tests {
 mod huddle_data_tests {
     use super::*;
     use crate::calls::huddle_data::Incoming;
+
+    /// Only Slack refusing the conversation sends a guest to the invite.
+    #[test]
+    fn only_a_refusal_falls_back_to_the_invite() {
+        let err = |s: &str| anyhow::anyhow!("Slack API rooms.join error: {s} (HTTP 200 OK)");
+        assert!(is_refusal(&err("permission_denied")));
+        assert!(is_refusal(&err("restricted_action")));
+        assert!(!is_refusal(&err("ratelimited")));
+        assert!(!is_refusal(&err("invalid_auth")));
+        assert!(!is_refusal(&err("internal_error")));
+        assert!(!is_refusal(&anyhow::anyhow!("error sending request")));
+    }
 
     /// The invite's media stands in for `rooms.join`'s `call`: same keys,
     /// the room as `call_id` (#61). No media, nothing to join with.

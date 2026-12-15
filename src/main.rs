@@ -37,6 +37,7 @@ mod auth;
 mod calls;
 #[cfg(feature = "gui")]
 mod gui;
+mod logs;
 // The GUI design system: colour roles, by name. GUI-only (it speaks egui).
 mod huddle;
 #[cfg(feature = "mods")]
@@ -112,6 +113,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print the folder slaq writes its logs to (one file a day, the last 7)
+    Logs,
     /// Start the graphical client
     #[cfg(feature = "gui")]
     Gui {
@@ -1169,16 +1172,59 @@ async fn main() -> Result<()> {
 
     init_locale();
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive(tracing::Level::INFO.into()),
-        )
-        .init();
+    {
+        use tracing_subscriber::filter::{FilterExt, LevelFilter, filter_fn};
+        use tracing_subscriber::prelude::*;
+        // The terminal, on stderr so a command's output stays clean, filtered
+        // by `RUST_LOG`; the fatal error is printed plainly instead (below).
+        let terminal = tracing_subscriber::fmt::layer()
+            .with_writer(std::io::stderr)
+            .with_filter(
+                tracing_subscriber::EnvFilter::from_default_env()
+                    .add_directive(tracing::Level::INFO.into())
+                    .and(filter_fn(|m| m.target() != FATAL)),
+            );
+        // The daily file (#75), without colours: `RUST_LOG` as the terminal,
+        // but never above INFO, so a `RUST_LOG=debug` session does not leave
+        // message text on disk.
+        let file = logs::appender().map(|w| {
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(w)
+                .with_filter(
+                    tracing_subscriber::EnvFilter::from_default_env()
+                        .add_directive(tracing::Level::INFO.into())
+                        .and(LevelFilter::INFO),
+                )
+        });
+        tracing_subscriber::registry()
+            .with(terminal)
+            .with(file)
+            .init();
+    }
 
     let cli = Cli::parse();
+    // An error that ends slaq goes to the log file too, not only to the
+    // terminal nobody kept (#75).
+    if let Err(e) = run(cli).await {
+        tracing::error!(target: FATAL, "{e:#}");
+        eprintln!("Error: {e:#}");
+        std::process::exit(1);
+    }
+    Ok(())
+}
 
+/// The log target of the error that ends slaq: it goes to the file, while
+/// the terminal gets it as a plain `Error:` line on stderr.
+const FATAL: &str = "slaq::fatal";
+
+/// Runs the command asked for on the command line.
+async fn run(cli: Cli) -> Result<()> {
     match cli.command {
+        Command::Logs => match logs::dir() {
+            Some(d) => println!("{}", d.display()),
+            None => anyhow::bail!("neither XDG_DATA_HOME nor HOME is set"),
+        },
         Command::Tui { workspace } => {
             let creds = auth::load_credentials(workspace.as_deref())?;
             let mut app = app::App::new(creds);
