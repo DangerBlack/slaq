@@ -199,20 +199,28 @@ impl Call {
         invite: Option<Invite>,
     ) -> Result<Self> {
         let api = crate::api::Client::new(creds.clone());
-        let call = match api.rooms_join(&channel_id, "", false).await {
-            Ok(resp) => resp.get("call").cloned().unwrap_or(serde_json::Value::Null),
-            // A guest cannot join through a conversation that is not theirs:
-            // the room itself, then the invite's own media (#61).
-            Err(e) => match invite {
-                Some(inv) => {
-                    info!("rooms.join on {channel_id} refused ({e:#}): trying the invite's room");
-                    join_from_invite(&api, &inv)
-                        .await
-                        .ok_or(e)
-                        .context("room creation failed")?
+        // A guest cannot join through a conversation that is not theirs: on a
+        // refusal, or an answer with no media, the room itself, then the
+        // invite's own media (#61).
+        let call = match (api.rooms_join(&channel_id, "", false).await, invite) {
+            (Ok(resp), inv) => {
+                let call = resp.get("call").cloned().unwrap_or(serde_json::Value::Null);
+                match inv {
+                    Some(inv) if call.get("free_willy").is_none() => {
+                        info!("rooms.join on {channel_id}: no media, trying the invite's room");
+                        join_from_invite(&api, &inv).await.unwrap_or(call)
+                    }
+                    _ => call,
                 }
-                None => return Err(e).context("room creation failed"),
-            },
+            }
+            (Err(e), Some(inv)) => {
+                info!("rooms.join on {channel_id} refused ({e:#}): trying the invite's room");
+                join_from_invite(&api, &inv)
+                    .await
+                    .ok_or(e)
+                    .context("room creation failed")?
+            }
+            (Err(e), None) => return Err(e).context("room creation failed"),
         };
         let fw = call
             .get("free_willy")

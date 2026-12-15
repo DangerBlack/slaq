@@ -1173,19 +1173,27 @@ async fn main() -> Result<()> {
     init_locale();
 
     {
+        use tracing_subscriber::filter::{FilterExt, LevelFilter, filter_fn};
         use tracing_subscriber::prelude::*;
-        // The terminal as before, plus a daily file (#75), without colours.
+        // The terminal, on stderr so a command's output stays clean, filtered
+        // by `RUST_LOG`; the fatal error is printed plainly instead (below).
+        let terminal = tracing_subscriber::fmt::layer()
+            .with_writer(std::io::stderr)
+            .with_filter(
+                tracing_subscriber::EnvFilter::from_default_env()
+                    .add_directive(tracing::Level::INFO.into())
+                    .and(filter_fn(|m| m.target() != FATAL)),
+            );
+        // The daily file (#75), without colours and never above INFO: a
+        // `RUST_LOG=debug` session must not leave message text on disk.
         let file = logs::appender().map(|w| {
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
                 .with_writer(w)
+                .with_filter(LevelFilter::INFO)
         });
         tracing_subscriber::registry()
-            .with(
-                tracing_subscriber::EnvFilter::from_default_env()
-                    .add_directive(tracing::Level::INFO.into()),
-            )
-            .with(tracing_subscriber::fmt::layer())
+            .with(terminal)
             .with(file)
             .init();
     }
@@ -1194,11 +1202,16 @@ async fn main() -> Result<()> {
     // An error that ends slaq goes to the log file too, not only to the
     // terminal nobody kept (#75).
     if let Err(e) = run(cli).await {
-        tracing::error!("{e:#}");
+        tracing::error!(target: FATAL, "{e:#}");
+        eprintln!("Error: {e:#}");
         std::process::exit(1);
     }
     Ok(())
 }
+
+/// The log target of the error that ends slaq: it goes to the file, while
+/// the terminal gets it as a plain `Error:` line on stderr.
+const FATAL: &str = "slaq::fatal";
 
 /// Runs the command asked for on the command line.
 async fn run(cli: Cli) -> Result<()> {

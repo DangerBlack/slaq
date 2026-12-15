@@ -5111,6 +5111,14 @@ impl App {
                             guest: false,
                             invite: None,
                         });
+                        // An invite for another room is stale: a rejoin
+                        // must not reach for a meeting that is over.
+                        if e.invite
+                            .as_ref()
+                            .is_some_and(|i| !room.id.is_empty() && i.room != room.id)
+                        {
+                            e.invite = None;
+                        }
                         e.room_id = room.id;
                         e.participants = room.participants;
                         if joined {
@@ -9393,9 +9401,27 @@ mod huddle_state_tests {
             },
         )
         .await;
-        let s = st.read().await;
-        assert!(s.huddles["D1"].guest);
-        assert_eq!(s.huddles["D1"].invite, Some(join));
+        {
+            let s = st.read().await;
+            assert!(s.huddles["D1"].guest);
+            assert_eq!(s.huddles["D1"].invite, Some(join));
+        }
+        // The same room keeps it; another room makes it stale.
+        App::apply_huddle(&st, room(&["U_CHIAMA"])).await;
+        assert!(st.read().await.huddles["D1"].invite.is_some());
+        App::apply_huddle(
+            &st,
+            Event::Room {
+                channel: "D1".into(),
+                room: Room {
+                    id: "R2".into(),
+                    participants: vec!["U_CHIAMA".into()],
+                    ended: false,
+                },
+            },
+        )
+        .await;
+        assert!(st.read().await.huddles["D1"].invite.is_none());
     }
 
     #[tokio::test]

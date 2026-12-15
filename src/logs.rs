@@ -6,8 +6,9 @@
 //! was started from the menu and nobody kept the terminal. The folder is
 //! inside slaq's data dir, which mods cannot reach.
 //!
-//! The content is the terminal's: ids, call states, errors, at INFO. Nothing
-//! logs message text, tokens or cookies at that level.
+//! The content is the terminal's at INFO: ids, call states, errors. The file
+//! stays at INFO whatever `RUST_LOG` says: nothing logs message text, tokens
+//! or cookies at that level, while debug and trace may.
 
 use std::path::PathBuf;
 
@@ -31,6 +32,15 @@ pub fn dir() -> Option<PathBuf> {
 pub fn appender() -> Option<tracing_appender::rolling::RollingFileAppender> {
     let dir = dir()?;
     std::fs::create_dir_all(&dir).ok()?;
+    // Ids, call states and errors are nobody else's business: private, like
+    // the cache's folder, even on a first run that never opens the cache.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for d in [Some(dir.as_path()), dir.parent()].into_iter().flatten() {
+            let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+        }
+    }
     tracing_appender::rolling::RollingFileAppender::builder()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
         .filename_prefix("slaq")
