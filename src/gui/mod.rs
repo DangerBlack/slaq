@@ -3945,10 +3945,9 @@ impl Gui {
                         }
                         // Esc in the composer lets go of the staged files.
                         if let Some(k) = stage_key.as_ref().filter(|k| self.staged.contains_key(*k))
-                            && resp.has_focus()
-                            && ui.input_mut(|i| {
-                                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                            })
+                            // egui drops the focus on the Esc itself, before we look.
+                            && (resp.has_focus() || resp.lost_focus())
+                            && ui.input(|i| i.key_pressed(egui::Key::Escape))
                         {
                             self.discard_staged(k);
                         }
@@ -9204,10 +9203,9 @@ impl Gui {
                                 }
                                 if let Some(k) =
                                     stage_key.as_ref().filter(|k| self.staged.contains_key(*k))
-                                    && resp.has_focus()
-                                    && ui.input_mut(|i| {
-                                        i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                                    })
+                                    // egui drops the focus on the Esc itself, before we look.
+                                    && (resp.has_focus() || resp.lost_focus())
+                                    && ui.input(|i| i.key_pressed(egui::Key::Escape))
                                 {
                                     self.discard_staged(k);
                                 }
@@ -9654,7 +9652,9 @@ impl Gui {
             .to_string();
         let text = self.resolve_mentions(&raw);
         let key = (channel.clone(), Some(parent.clone()));
-        if self.staged.get(&key).is_some_and(|f| !f.is_empty()) {
+        if self.staged.get(&key).is_some_and(|f| !f.is_empty())
+            && crate::app::split_slash_command(&text).is_none()
+        {
             self.upload_staged(&key, text);
         } else {
             self.app.send_message(channel, text, Some(parent));
@@ -9793,7 +9793,10 @@ impl Gui {
             let text = self.resolve_mentions(&raw);
             let key = (id.clone(), None);
             // Staged files go with the text as their comment (#77).
-            if self.staged.get(&key).is_some_and(|f| !f.is_empty()) {
+            // A command runs as a command; the files keep waiting.
+            if self.staged.get(&key).is_some_and(|f| !f.is_empty())
+                && crate::app::split_slash_command(&text).is_none()
+            {
                 self.upload_staged(&key, text);
             } else {
                 self.app.send_message(id, text, None);
@@ -12647,6 +12650,35 @@ mod snapshot_tests {
         assert!(!h.state().can_send(Some(&key), "ciao"));
         h.state_mut().discard_staged(&key);
         assert!(!h.state().staged.contains_key(&key));
+    }
+
+    /// Esc in the focused composer lets go of the staged files: egui drops
+    /// the focus on that same key, so the check must not need it (#77).
+    #[test]
+    fn esc_in_the_composer_clears_the_strip() {
+        let (_rt, gui) = demo_gui();
+        let mut h = driven_gui(gui);
+        h.run();
+        let key = h.state().stage_key(None).expect("a conversation is open");
+        h.state_mut().staged.insert(
+            key.clone(),
+            vec![Staged {
+                path: std::env::temp_dir().join("slaq-test-esc.pdf"),
+                name: "esc.pdf".into(),
+                size: Some(10),
+                temp: false,
+                thumb: None,
+                texture: None,
+            }],
+        );
+        h.ctx.memory_mut(|m| m.request_focus(main_composer_id()));
+        h.run();
+        h.press_key(egui::Key::Escape);
+        h.run();
+        assert!(
+            !h.state().staged.contains_key(&key),
+            "Esc did not clear the staged files"
+        );
     }
 
     /// A file read off the graphics thread joins its composer's strip, and
