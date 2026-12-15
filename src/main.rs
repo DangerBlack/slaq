@@ -35,9 +35,9 @@ mod api;
 mod app;
 mod auth;
 mod calls;
-mod logs;
 #[cfg(feature = "gui")]
 mod gui;
+mod logs;
 // The GUI design system: colour roles, by name. GUI-only (it speaks egui).
 mod huddle;
 #[cfg(feature = "mods")]
@@ -1203,12 +1203,10 @@ async fn main() -> Result<()> {
 /// Runs the command asked for on the command line.
 async fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Logs => {
-            match logs::dir() {
-                Some(d) => println!("{}", d.display()),
-                None => anyhow::bail!("neither XDG_DATA_HOME nor HOME is set"),
-            }
-        }
+        Command::Logs => match logs::dir() {
+            Some(d) => println!("{}", d.display()),
+            None => anyhow::bail!("neither XDG_DATA_HOME nor HOME is set"),
+        },
         Command::Tui { workspace } => {
             let creds = auth::load_credentials(workspace.as_deref())?;
             let mut app = app::App::new(creds);

@@ -9,6 +9,17 @@ The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
 
+## Update — 2026-12-15 — 0.15.0
+
+- **Logs on disk (#75).** Besides the terminal, slaq now writes its log to
+  `~/.local/share/slaq/logs/`, one file a day, the last 7 kept. Errors that
+  end slaq are in it too. `slaq logs` prints the folder and Settings › Logs
+  opens it. Nothing leaves the machine: no telemetry.
+- **Joining a huddle as a guest works (#61).** Invited into a huddle in a
+  conversation that is not yours (a DM between two other people), slaq now
+  gets in through the room the invite names, instead of failing with
+  `rooms.join … permission_denied`. The rejoin bar takes the same way.
+
 ## Update — 2026-12-15 — 0.14.2
 
 - **Joining a huddle as a guest works (#61).** Invited into a huddle in a
