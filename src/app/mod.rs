@@ -5166,8 +5166,11 @@ impl App {
                     h.caller = Some(caller);
                     h.ringing = true;
                     h.guest = guest;
-                    // A fresh invite replaces the last one, empty or not.
-                    h.invite = join;
+                    // A fresh invite replaces the last one; a re-ring that
+                    // carries nothing does not erase it.
+                    if join.is_some() {
+                        h.invite = join;
+                    }
                     s.status = t!("app.incoming_call", who = who).to_string();
                     notify = Some((dove, t!("app.calling_you", who = who).to_string()));
                 }
@@ -8150,23 +8153,13 @@ impl App {
             let invite = {
                 let mut s = state.write().await;
                 s.status = t!("app.call_starting").to_string();
-                // Only a guest needs the invite: in our own conversations
-                // `rooms.join` is the way, and its errors are the real ones.
-                s.huddles
-                    .get(&channel)
-                    .filter(|h| h.guest)
-                    .and_then(|h| h.invite.clone())
+                // `Call::join` reaches for it only when Slack refuses the
+                // conversation, as it does to a guest (#61).
+                s.huddles.get(&channel).and_then(|h| h.invite.clone())
             };
-            match crate::calls::live::Call::join(creds, channel.clone(), Default::default(), invite)
-                .await
-            {
+            match crate::calls::live::Call::join(creds, channel, Default::default(), invite).await {
                 Ok(call) => {
                     let mut s = state.write().await;
-                    // The invite's attendee is spent once in: a rejoin goes
-                    // by the room id, not the same join token again.
-                    if let Some(i) = s.huddles.get_mut(&channel).and_then(|h| h.invite.as_mut()) {
-                        i.free_willy = None;
-                    }
                     s.call = Some(Arc::new(call));
                     s.status = t!("app.in_call").to_string();
                     wake(&s);

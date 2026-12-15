@@ -362,19 +362,11 @@ impl Call {
 
 const SPEAKER_VOLUME_THRESHOLD: u32 = 10;
 
-/// The room and the user out of a Chime external id, `<team>-<room>-<user>`.
-/// Whether Slack said no to us in that conversation, as it does to a guest
-/// (#61), rather than the network or a rate limit failing.
+/// Whether Slack answered and said no, as it does to a guest (#61), rather
+/// than the network failing or a rate limit: those stay the error they are.
 fn is_refusal(e: &anyhow::Error) -> bool {
     let text = format!("{e:#}");
-    [
-        "permission_denied",
-        "not_in_channel",
-        "channel_not_found",
-        "access_denied",
-    ]
-    .iter()
-    .any(|code| text.contains(code))
+    text.contains("Slack API ") && !text.contains("ratelimited")
 }
 
 /// Gets into an invited room without its conversation: `rooms.join` by the
@@ -396,6 +388,7 @@ async fn join_from_invite(api: &crate::api::Client, inv: &Invite) -> Option<serd
     call
 }
 
+/// The room and the user out of a Chime external id, `<team>-<room>-<user>`.
 fn room_and_user_from_external_id(ext: &str) -> Option<(String, String)> {
     let mut parts = ext.split('-');
     let (_team, room, user) = (parts.next()?, parts.next()?, parts.next()?);
@@ -830,7 +823,7 @@ mod huddle_data_tests {
     fn only_a_refusal_falls_back_to_the_invite() {
         let err = |s: &str| anyhow::anyhow!("Slack API rooms.join error: {s} (HTTP 200 OK)");
         assert!(is_refusal(&err("permission_denied")));
-        assert!(is_refusal(&err("not_in_channel")));
+        assert!(is_refusal(&err("restricted_action")));
         assert!(!is_refusal(&err("ratelimited")));
         assert!(!is_refusal(&anyhow::anyhow!("error sending request")));
     }
