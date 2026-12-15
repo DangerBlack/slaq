@@ -205,14 +205,14 @@ impl Call {
         // for another one.
         let call = match (api.rooms_join(&channel_id, "", false).await, invite) {
             (Ok(resp), _) => resp.get("call").cloned().unwrap_or(serde_json::Value::Null),
-            (Err(e), Some(inv)) => {
+            (Err(e), Some(inv)) if is_refusal(&e) => {
                 info!("rooms.join on {channel_id} refused ({e:#}): trying the invite's room");
                 join_from_invite(&api, &inv)
                     .await
                     .ok_or(e)
                     .context("room creation failed")?
             }
-            (Err(e), None) => return Err(e).context("room creation failed"),
+            (Err(e), _) => return Err(e).context("room creation failed"),
         };
         let fw = call
             .get("free_willy")
@@ -363,6 +363,20 @@ impl Call {
 const SPEAKER_VOLUME_THRESHOLD: u32 = 10;
 
 /// The room and the user out of a Chime external id, `<team>-<room>-<user>`.
+/// Whether Slack said no to us in that conversation, as it does to a guest
+/// (#61), rather than the network or a rate limit failing.
+fn is_refusal(e: &anyhow::Error) -> bool {
+    let text = format!("{e:#}");
+    [
+        "permission_denied",
+        "not_in_channel",
+        "channel_not_found",
+        "access_denied",
+    ]
+    .iter()
+    .any(|code| text.contains(code))
+}
+
 /// Gets into an invited room without its conversation: `rooms.join` by the
 /// room's id, else the media the invite came with. `None` if neither works.
 async fn join_from_invite(api: &crate::api::Client, inv: &Invite) -> Option<serde_json::Value> {
@@ -810,6 +824,16 @@ mod mute_tests {
 mod huddle_data_tests {
     use super::*;
     use crate::calls::huddle_data::Incoming;
+
+    /// Only Slack refusing the conversation sends a guest to the invite.
+    #[test]
+    fn only_a_refusal_falls_back_to_the_invite() {
+        let err = |s: &str| anyhow::anyhow!("Slack API rooms.join error: {s} (HTTP 200 OK)");
+        assert!(is_refusal(&err("permission_denied")));
+        assert!(is_refusal(&err("not_in_channel")));
+        assert!(!is_refusal(&err("ratelimited")));
+        assert!(!is_refusal(&anyhow::anyhow!("error sending request")));
+    }
 
     /// The invite's media stands in for `rooms.join`'s `call`: same keys,
     /// the room as `call_id` (#61). No media, nothing to join with.

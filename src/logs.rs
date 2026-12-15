@@ -7,8 +7,10 @@
 //! inside slaq's data dir, which mods cannot reach.
 //!
 //! The content is the terminal's at INFO: ids, call states, errors. The file
-//! stays at INFO whatever `RUST_LOG` says: nothing logs message text, tokens
-//! or cookies at that level, while debug and trace may.
+//! stays at INFO whatever `RUST_LOG` says, because debug and trace can carry
+//! raw events (message text) and headers. Warnings and errors carry the
+//! error's own text, the toasts' included (a file path, a mod's message). No
+//! tokens or cookies are logged.
 
 use std::path::PathBuf;
 
