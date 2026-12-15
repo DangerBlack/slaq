@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-14 (the latest update entry is first). The order is by *how often it forces you to reopen
+Status as of 2026-12-15 (the latest update entry is first). The order is by *how often it forces you to reopen
 Slack*, not by difficulty.
 
 Effort legend: **S** a few hours · **M** a day · **L** several days.
@@ -8,6 +8,15 @@ Effort legend: **S** a few hours · **M** a day · **L** several days.
 The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
+
+## Update — 2026-12-15 — 0.14.2
+
+- **Joining a huddle as a guest works (#61).** Invited into a huddle in a
+  conversation that is not yours (a DM between two other people), answering
+  failed with `rooms.join … permission_denied`: slaq asked for the room through
+  that conversation. Now it falls back to the room id the invite carries and,
+  if that is refused too, to the invite's own meeting and attendee. The rejoin
+  bar takes the same way.
 
 ## Update — 2026-12-14 — 0.14.1
 

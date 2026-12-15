@@ -1481,6 +1481,16 @@ impl Client {
         .await
     }
 
+    /// `rooms.join` by the room's id rather than its conversation: how a
+    /// guest invited into someone else's DM gets in (#61).
+    pub async fn rooms_join_room(&self, room_id: &str) -> Result<serde_json::Value> {
+        self.call_raw(
+            "rooms.join",
+            vec![("id", room_id), ("regions", ""), ("multidevice", "false")],
+        )
+        .await
+    }
+
     /// Rings someone into a huddle already running: `rooms.notifyMember`.
     ///
     /// It is what the official client's "Invite people" sends, one call per

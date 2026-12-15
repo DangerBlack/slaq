@@ -12574,6 +12574,7 @@ mod snapshot_tests {
                     caller: Some("U_ANA".into()),
                     ringing: false,
                     guest: true,
+                    invite: None,
                 },
             );
         });

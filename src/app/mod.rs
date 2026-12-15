@@ -1226,6 +1226,9 @@ pub struct Huddle {
     /// and, once the ring is over, nothing on screen would lead back to it.
     /// Until the huddle ends or we dismiss it, a bar offers to rejoin (#61).
     pub guest: bool,
+    /// What the invite carried to get in without the conversation: a guest's
+    /// `rooms.join` on someone else's DM is refused (#61).
+    pub invite: Option<crate::calls::live::Invite>,
 }
 
 #[derive(Clone)]
@@ -5106,6 +5109,7 @@ impl App {
                             caller: None,
                             ringing: false,
                             guest: false,
+                            invite: None,
                         });
                         e.room_id = room.id;
                         e.participants = room.participants;
@@ -5121,7 +5125,11 @@ impl App {
                         h.ringing = false;
                     }
                 }
-                huddles::Event::Invite { channel, caller } => {
+                huddles::Event::Invite {
+                    channel,
+                    caller,
+                    join,
+                } => {
                     let who = s
                         .user_names
                         .get(&caller)
@@ -5146,10 +5154,14 @@ impl App {
                         caller: None,
                         ringing: false,
                         guest: false,
+                        invite: None,
                     });
                     h.caller = Some(caller);
                     h.ringing = true;
                     h.guest = guest;
+                    if join.is_some() {
+                        h.invite = join;
+                    }
                     s.status = t!("app.incoming_call", who = who).to_string();
                     notify = Some((dove, t!("app.calling_you", who = who).to_string()));
                 }
@@ -8129,8 +8141,12 @@ impl App {
             if state.read().await.call.is_some() {
                 return;
             }
-            state.write().await.status = t!("app.call_starting").to_string();
-            match crate::calls::live::Call::join(creds, channel, Default::default()).await {
+            let invite = {
+                let mut s = state.write().await;
+                s.status = t!("app.call_starting").to_string();
+                s.huddles.get(&channel).and_then(|h| h.invite.clone())
+            };
+            match crate::calls::live::Call::join(creds, channel, Default::default(), invite).await {
                 Ok(call) => {
                     let mut s = state.write().await;
                     s.call = Some(Arc::new(call));
@@ -9344,6 +9360,7 @@ mod huddle_state_tests {
             Event::Invite {
                 channel: "D1".into(),
                 caller: "U_CHIAMA".into(),
+                join: None,
             },
         )
         .await;
@@ -9357,12 +9374,37 @@ mod huddle_state_tests {
     /// An invite into a conversation that is not ours (a DM between two
     /// other people) is a guest huddle: no row leads back to it, so it gets a
     /// rejoin bar (#61). An invite in one of ours is not.
+    /// The invite's room and media stay on the huddle until it ends, so the
+    /// answer and a later rejoin can get in without the conversation (#61).
+    #[tokio::test]
+    async fn a_guest_huddle_keeps_what_the_invite_carried() {
+        muted();
+        let join = crate::calls::live::Invite {
+            room: "R1".into(),
+            free_willy: Some(serde_json::json!({"meeting": {}, "attendee": {}})),
+        };
+        let st = stato();
+        App::apply_huddle(
+            &st,
+            Event::Invite {
+                channel: "D1".into(),
+                caller: "U_CHIAMA".into(),
+                join: Some(join.clone()),
+            },
+        )
+        .await;
+        let s = st.read().await;
+        assert!(s.huddles["D1"].guest);
+        assert_eq!(s.huddles["D1"].invite, Some(join));
+    }
+
     #[tokio::test]
     async fn an_invite_outside_our_conversations_is_a_guest_huddle() {
         muted();
         let invite = || Event::Invite {
             channel: "D1".into(),
             caller: "U_CHIAMA".into(),
+            join: None,
         };
         let st = stato();
         App::apply_huddle(&st, invite()).await;
@@ -9406,6 +9448,7 @@ mod huddle_state_tests {
             Event::Invite {
                 channel: "D1".into(),
                 caller: "U_CHIAMA".into(),
+                join: None,
             },
         )
         .await;
@@ -9434,6 +9477,7 @@ mod huddle_state_tests {
             Event::Invite {
                 channel: "D1".into(),
                 caller: "U_CHIAMA".into(),
+                join: None,
             },
         )
         .await;
