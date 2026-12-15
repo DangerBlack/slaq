@@ -35,6 +35,7 @@ mod api;
 mod app;
 mod auth;
 mod calls;
+mod logs;
 #[cfg(feature = "gui")]
 mod gui;
 // The GUI design system: colour roles, by name. GUI-only (it speaks egui).
@@ -112,6 +113,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print the folder slaq writes its logs to (one file a day, the last 7)
+    Logs,
     /// Start the graphical client
     #[cfg(feature = "gui")]
     Gui {
@@ -1169,16 +1172,43 @@ async fn main() -> Result<()> {
 
     init_locale();
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive(tracing::Level::INFO.into()),
-        )
-        .init();
+    {
+        use tracing_subscriber::prelude::*;
+        // The terminal as before, plus a daily file (#75), without colours.
+        let file = logs::appender().map(|w| {
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(w)
+        });
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::EnvFilter::from_default_env()
+                    .add_directive(tracing::Level::INFO.into()),
+            )
+            .with(tracing_subscriber::fmt::layer())
+            .with(file)
+            .init();
+    }
 
     let cli = Cli::parse();
+    // An error that ends slaq goes to the log file too, not only to the
+    // terminal nobody kept (#75).
+    if let Err(e) = run(cli).await {
+        tracing::error!("{e:#}");
+        std::process::exit(1);
+    }
+    Ok(())
+}
 
+/// Runs the command asked for on the command line.
+async fn run(cli: Cli) -> Result<()> {
     match cli.command {
+        Command::Logs => {
+            match logs::dir() {
+                Some(d) => println!("{}", d.display()),
+                None => anyhow::bail!("neither XDG_DATA_HOME nor HOME is set"),
+            }
+        }
         Command::Tui { workspace } => {
             let creds = auth::load_credentials(workspace.as_deref())?;
             let mut app = app::App::new(creds);
