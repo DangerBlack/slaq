@@ -31,16 +31,25 @@ pub fn dir() -> Option<PathBuf> {
 /// logs to the terminal only, as before, rather than not starting.
 pub fn appender() -> Option<tracing_appender::rolling::RollingFileAppender> {
     let dir = dir()?;
-    std::fs::create_dir_all(&dir).ok()?;
     // Ids, call states and errors are nobody else's business: private, like
     // the cache's folder, even on a first run that never opens the cache.
+    // Created private, and made private if it already existed; if that
+    // fails, no file rather than a readable one.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        for d in [Some(dir.as_path()), dir.parent()].into_iter().flatten() {
-            let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .ok()?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).ok()?;
+        if let Some(parent) = dir.parent() {
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
     }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(&dir).ok()?;
     tracing_appender::rolling::RollingFileAppender::builder()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
         .filename_prefix("slaq")

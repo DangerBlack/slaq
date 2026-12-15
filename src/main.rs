@@ -1184,13 +1184,18 @@ async fn main() -> Result<()> {
                     .add_directive(tracing::Level::INFO.into())
                     .and(filter_fn(|m| m.target() != FATAL)),
             );
-        // The daily file (#75), without colours and never above INFO: a
-        // `RUST_LOG=debug` session must not leave message text on disk.
+        // The daily file (#75), without colours: `RUST_LOG` as the terminal,
+        // but never above INFO, so a `RUST_LOG=debug` session does not leave
+        // message text on disk.
         let file = logs::appender().map(|w| {
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
                 .with_writer(w)
-                .with_filter(LevelFilter::INFO)
+                .with_filter(
+                    tracing_subscriber::EnvFilter::from_default_env()
+                        .add_directive(tracing::Level::INFO.into())
+                        .and(LevelFilter::INFO),
+                )
         });
         tracing_subscriber::registry()
             .with(terminal)

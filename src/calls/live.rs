@@ -200,19 +200,11 @@ impl Call {
     ) -> Result<Self> {
         let api = crate::api::Client::new(creds.clone());
         // A guest cannot join through a conversation that is not theirs: on a
-        // refusal, or an answer with no media, the room itself, then the
-        // invite's own media (#61).
+        // refusal, the room itself, then the invite's own media (#61). Only on
+        // a refusal: an answer that names a room must not be left dangling
+        // for another one.
         let call = match (api.rooms_join(&channel_id, "", false).await, invite) {
-            (Ok(resp), inv) => {
-                let call = resp.get("call").cloned().unwrap_or(serde_json::Value::Null);
-                match inv {
-                    Some(inv) if call.get("free_willy").is_none() => {
-                        info!("rooms.join on {channel_id}: no media, trying the invite's room");
-                        join_from_invite(&api, &inv).await.unwrap_or(call)
-                    }
-                    _ => call,
-                }
-            }
+            (Ok(resp), _) => resp.get("call").cloned().unwrap_or(serde_json::Value::Null),
             (Err(e), Some(inv)) => {
                 info!("rooms.join on {channel_id} refused ({e:#}): trying the invite's room");
                 join_from_invite(&api, &inv)

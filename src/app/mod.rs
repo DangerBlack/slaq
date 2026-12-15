@@ -5113,10 +5113,9 @@ impl App {
                         });
                         // An invite for another room is stale: a rejoin
                         // must not reach for a meeting that is over.
-                        if e.invite
-                            .as_ref()
-                            .is_some_and(|i| !room.id.is_empty() && i.room != room.id)
-                        {
+                        if e.invite.as_ref().is_some_and(|i| {
+                            !i.room.is_empty() && !room.id.is_empty() && i.room != room.id
+                        }) {
                             e.invite = None;
                         }
                         e.room_id = room.id;
@@ -9422,6 +9421,28 @@ mod huddle_state_tests {
         )
         .await;
         assert!(st.read().await.huddles["D1"].invite.is_none());
+    }
+
+    /// An invite with media but no room id names no room, so no room update
+    /// can make it stale.
+    #[tokio::test]
+    async fn an_invite_without_a_room_survives_room_updates() {
+        muted();
+        let st = stato();
+        App::apply_huddle(
+            &st,
+            Event::Invite {
+                channel: "D1".into(),
+                caller: "U_CHIAMA".into(),
+                join: Some(crate::calls::live::Invite {
+                    room: String::new(),
+                    free_willy: Some(serde_json::json!({"meeting": {}, "attendee": {}})),
+                }),
+            },
+        )
+        .await;
+        App::apply_huddle(&st, room(&["U_CHIAMA"])).await;
+        assert!(st.read().await.huddles["D1"].invite.is_some());
     }
 
     #[tokio::test]
