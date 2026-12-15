@@ -362,11 +362,20 @@ impl Call {
 
 const SPEAKER_VOLUME_THRESHOLD: u32 = 10;
 
-/// Whether Slack answered and said no, as it does to a guest (#61), rather
-/// than the network failing or a rate limit: those stay the error they are.
+/// Whether Slack answered and said no to the conversation, as it does to a
+/// guest (#61). The network failing, a rate limit, a broken session or a
+/// fault on Slack's side stay the error they are.
 fn is_refusal(e: &anyhow::Error) -> bool {
+    const NOT_A_REFUSAL: [&str; 6] = [
+        "ratelimited",
+        "invalid_auth",
+        "not_authed",
+        "account_inactive",
+        "internal_error",
+        "fatal_error",
+    ];
     let text = format!("{e:#}");
-    text.contains("Slack API ") && !text.contains("ratelimited")
+    text.contains("Slack API ") && !NOT_A_REFUSAL.iter().any(|c| text.contains(c))
 }
 
 /// Gets into an invited room without its conversation: `rooms.join` by the
@@ -825,6 +834,8 @@ mod huddle_data_tests {
         assert!(is_refusal(&err("permission_denied")));
         assert!(is_refusal(&err("restricted_action")));
         assert!(!is_refusal(&err("ratelimited")));
+        assert!(!is_refusal(&err("invalid_auth")));
+        assert!(!is_refusal(&err("internal_error")));
         assert!(!is_refusal(&anyhow::anyhow!("error sending request")));
     }
 
