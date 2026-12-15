@@ -25,7 +25,8 @@ message search, permalinks, forwarding, slash commands (`/remind`, `/me`, …),
 and saving for later or pinning a message to its channel — both synced with
 Slack, the saved ones listed in their own view, the pinned ones in the channel
 info panel. `@` and `#` autocompletion. Paste a
-screenshot straight from the clipboard with `Ctrl+V`. Full mrkdwn rendering
+screenshot straight from the clipboard with `Ctrl+V`; dropped, pasted and
+picked files wait above the composer, with a preview, until you send. Full mrkdwn rendering
 with avatars, colour emoji and workspace custom emoji. Each person's name
 takes their avatar's colour, the same everywhere. A "New" line marks where
 the unread messages start, and a button brings you back to the latest. A

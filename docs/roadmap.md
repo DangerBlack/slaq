@@ -9,6 +9,15 @@ The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
 
+## Update — 2026-12-15 — 0.16.0
+
+- **Attachments wait in the composer (#77).** Dropping a file, pasting an
+  image or picking one with the paperclip no longer uploads it on the spot:
+  it waits above the composer (main or thread) with a thumbnail, or its
+  name and size. × removes one, Esc clears them, Enter sends them with the
+  text as the first file's comment. Files stay with their conversation, and
+  one over Slack's 1 GB limit is marked and blocks sending.
+
 ## Update — 2026-12-15 — 0.15.0
 
 - **Logs on disk (#75).** Besides the terminal, slaq now writes its log to
