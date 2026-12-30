@@ -9,26 +9,28 @@
 //! 2. Provided manually by the user
 //! 3. Stored securely in the OS keychain
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod browser;
 pub mod cookie;
 pub mod default_ws;
 #[cfg(target_os = "linux")]
 mod linux_leveldb;
 pub mod token;
+#[cfg(feature = "webview-login")]
+pub mod webview;
 
 /// Complete the login by driving the installed Chromium/Chrome over CDP
 /// (`slaq login --browser`).
 ///
-/// Linux only: it launches a dedicated temporary profile, follows the OAuth
-/// flow and returns the session secrets, which are stored like the manual path.
-/// Other platforms report that the path is not implemented yet.
+/// Linux and Windows: it launches a dedicated temporary profile, follows the
+/// OAuth flow and returns the session secrets, which are stored like the manual
+/// path. Other platforms report that the path is not implemented yet.
 pub async fn login_via_browser(workspace: Option<&str>) -> Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         browser::run(workspace).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = workspace;
         anyhow::bail!(

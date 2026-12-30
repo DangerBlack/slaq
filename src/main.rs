@@ -70,7 +70,9 @@ fn init_locale() {
                 .or_else(|_| std::env::var("LANG"))
                 .unwrap_or_default()
                 .to_lowercase();
-            if sys.starts_with("en") {
+            // Windows sets none of those variables, so an unset locale there
+            // says nothing about the user: English is the safer guess.
+            if sys.starts_with("en") || (cfg!(windows) && sys.is_empty()) {
                 "en".to_string()
             } else {
                 "it".to_string()
@@ -148,9 +150,13 @@ enum Command {
         /// Extract tokens from Slack Desktop's local storage
         #[arg(long)]
         from_desktop: bool,
-        /// Log in through the installed Chromium/Chrome over CDP (Linux)
+        /// Log in through the installed Chromium/Chrome over CDP
         #[arg(long)]
         browser: bool,
+        /// Log in through an embedded webview window (needs the
+        /// `webview-login` build feature)
+        #[arg(long)]
+        webview: bool,
         /// Workspace URL
         #[arg(short, long)]
         workspace: Option<String>,
@@ -1258,8 +1264,23 @@ async fn run(cli: Cli) -> Result<()> {
             xoxd,
             from_desktop,
             browser,
+            webview,
             workspace,
         } => {
+            if webview {
+                #[cfg(feature = "webview-login")]
+                {
+                    let ws = workspace.clone();
+                    tokio::task::spawn_blocking(move || auth::webview::run(ws)).await??;
+                    return Ok(());
+                }
+                #[cfg(not(feature = "webview-login"))]
+                {
+                    anyhow::bail!(
+                        "this build has no webview login; rebuild with `--features webview-login`"
+                    );
+                }
+            }
             if browser {
                 auth::login_via_browser(workspace.as_deref()).await?;
                 return Ok(());
