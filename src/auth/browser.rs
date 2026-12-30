@@ -276,13 +276,15 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
 
     let dbsc = cdp.dbsc_log();
     if dbsc.is_empty() {
-        eprintln!(
-            "login: no DBSC headers seen in this window. If slaq is later rejected with \
-             dbsc_cookie_invalid, the binding happened in a window we did not drive; \
-             rerun with SLAQ_LOGIN_DEBUG=1."
-        );
+        eprintln!("login: DBSC disabled for this login; the stored session is not device-bound.");
     } else {
-        eprintln!("login: DBSC handshake observed ({} header(s)):", dbsc.len());
+        // Any DBSC traffic seen here is the identity provider's own (e.g. Google
+        // binding its sign-in session), not Slack binding the session we stored
+        // — Slack's binding is disabled for this window.
+        eprintln!(
+            "login: {} DBSC header(s) seen, from the identity provider, not Slack's session:",
+            dbsc.len()
+        );
         for line in dbsc {
             eprintln!("login:   {line}");
         }
