@@ -25,6 +25,11 @@ vp8 = ["dep:shiguredo_libvpx", "dep:xcap"]
 # The mod host: loads and runs WASM components (see docs/mods/). Optional, so
 # the default build is unaffected until the host is ready.
 mods = ["dep:wasmtime", "dep:zip"]
+# Embedded webview login (wry): opens an in-app Slack sign-in window instead of
+# driving an external browser, with one unified code path across Linux
+# (WebKitGTK), macOS (WKWebView) and Windows (WebView2). Spike / optional, so
+# the default build does not pull in a webview stack.
+webview-login = ["dep:wry", "dep:tao"]
 
 [dependencies]
 # Mod host runtime (WebAssembly component model). Optional, behind `mods`.
@@ -40,6 +45,11 @@ wasmtime = { version = "51.0.1", optional = true, default-features = false, feat
 ] }
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", features = ["json", "cookies", "gzip", "stream"] }
+# Embedded webview login, optional behind `webview-login`. One API over the
+# system webview on each OS (WebKitGTK / WKWebView / WebView2), no bundled
+# engine. `tao` supplies the window and event loop the webview mounts in.
+wry = { version = "0.58", optional = true }
+tao = { version = "0.38", optional = true }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 futures = "0.3"

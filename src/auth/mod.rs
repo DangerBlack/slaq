@@ -16,6 +16,8 @@ pub mod default_ws;
 #[cfg(target_os = "linux")]
 mod linux_leveldb;
 pub mod token;
+#[cfg(feature = "webview-login")]
+pub mod webview;
 
 /// Complete the login by driving the installed Chromium/Chrome over CDP
 /// (`slaq login --browser`).

@@ -9916,9 +9916,9 @@ impl Gui {
             let ws_opt = if ws.is_empty() {
                 None
             } else {
-                Some(ws.as_str())
+                Some(ws.clone())
             };
-            match crate::auth::login_via_browser(ws_opt).await {
+            match run_signin(ws_opt).await {
                 Ok(()) => {
                     let restart = std::env::current_exe().and_then(|exe| {
                         std::process::Command::new(&exe)
@@ -15894,4 +15894,34 @@ mod snapshot_tests {
         s.selected_channel = index;
         crate::app::wake(&s);
     }
+}
+
+/// Run the interactive sign-in for the GUI's sign-in button.
+///
+/// With the `webview-login` feature, the sign-in happens in an embedded webview
+/// window (no external browser); otherwise it drives the installed Chromium
+/// over CDP. Both mint an unbound session and store it the same way.
+#[cfg(feature = "webview-login")]
+async fn run_signin(workspace: Option<String>) -> anyhow::Result<()> {
+    // Run the webview login in a *separate process*: a second (webview) event
+    // loop inside the GUI's own process terminates it on Windows. The child
+    // opens the sign-in window, stores the session and exits; we wait for it,
+    // inheriting the environment so it finds HOME and the runtime libraries.
+    let exe = std::env::current_exe()?;
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.arg("login").arg("--webview");
+    if let Some(ws) = workspace.filter(|w| !w.is_empty()) {
+        cmd.arg("--workspace").arg(ws);
+    }
+    let status = cmd.status().await?;
+    if status.success() {
+        Ok(())
+    } else {
+        anyhow::bail!("the sign-in window closed before completing")
+    }
+}
+
+#[cfg(not(feature = "webview-login"))]
+async fn run_signin(workspace: Option<String>) -> anyhow::Result<()> {
+    crate::auth::login_via_browser(workspace.as_deref()).await
 }
