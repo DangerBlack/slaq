@@ -94,3 +94,21 @@ that the session is a bearer credential, not device-bound.
 
 Run it from a shell where `HOME` and the UCRT64 `PATH` are set (see above).
 Manual `slaq login --xoxc … --xoxd …` also works on every platform.
+
+### Embedded webview login (optional)
+
+Built with `--features webview-login`, `slaq login --webview` signs in through
+an in-app window using the system webview (`wry`: WebView2 on Windows,
+WebKitGTK on Linux) instead of an external browser. The GUI's sign-in button
+uses it when the feature is built, launching `slaq login --webview` as a
+separate process — a second webview event loop inside the GUI's own process
+terminates it, so it cannot be embedded in the running GUI.
+
+It disables DBSC the same way, presents a desktop-Chrome user agent (WebView2's
+default makes Google serve a locked-down 2FA page), and after sign-in follows
+Slack's redirect to the web client in the same window rather than letting it
+hand off to the desktop app. `SLAQ_WEBVIEW_DEBUG=1` opens devtools and logs the
+frame tree for troubleshooting.
+
+macOS is not covered yet: its webview event loop must run on the main thread,
+which this off-main-thread setup does not provide.
