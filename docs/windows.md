@@ -76,3 +76,21 @@ set "HOME=%USERPROFILE%"
 ```
 
 Then `slaq.exe gui`, `slaq.exe --help`, etc.
+
+## 4. Login
+
+`slaq login --browser` drives an installed Chromium-family browser (Chrome,
+Chromium, Brave or Edge) over the DevTools protocol to complete the Slack
+sign-in, then stores the session in Windows Credential Manager. It finds the
+browser in its standard install location (none of them are on `PATH`);
+`SLAQ_BROWSER` overrides the choice.
+
+The login browser runs with Device Bound Session Credentials disabled
+(`--disable-features=DeviceBoundSessions`). Chrome/Edge otherwise bind the
+Slack session to a per-device key, after which the stored cookie is rejected
+from any other client with `dbsc_cookie_invalid`; disabled, the sign-in mints
+an ordinary session that works from slaq's own HTTP client. The trade-off is
+that the session is a bearer credential, not device-bound.
+
+Run it from a shell where `HOME` and the UCRT64 `PATH` are set (see above).
+Manual `slaq login --xoxc … --xoxd …` also works on every platform.
