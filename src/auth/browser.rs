@@ -25,6 +25,21 @@ use crate::auth::store_credentials;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+#[cfg(windows)]
+const BROWSER_CANDIDATES: [&str; 4] = ["chrome.exe", "chromium.exe", "brave.exe", "msedge.exe"];
+
+/// Where the Windows installers put each browser, relative to
+/// `%ProgramFiles%`, `%ProgramFiles(x86)%` and `%LOCALAPPDATA%`: none of them
+/// adds itself to `PATH`, so the `PATH` search alone finds nothing there.
+#[cfg(windows)]
+const WINDOWS_INSTALL_PATHS: [&str; 4] = [
+    r"Google\Chrome\Application\chrome.exe",
+    r"Chromium\Application\chrome.exe",
+    r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    r"Microsoft\Edge\Application\msedge.exe",
+];
+
+#[cfg(not(windows))]
 const BROWSER_CANDIDATES: [&str; 8] = [
     "google-chrome",
     "google-chrome-stable",
@@ -90,6 +105,13 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
         .arg("--remote-debugging-port=0")
         .arg("--no-first-run")
         .arg("--no-default-browser-check")
+        // Turn off Device Bound Session Credentials in this dedicated login
+        // browser. With DBSC on, Chrome/Edge binds the Slack session to a
+        // non-exportable TPM key and the copied cookie is rejected elsewhere
+        // with `dbsc_cookie_invalid`. Disabled, the login mints an unbound
+        // session that works from slaq's own HTTP client, with no DBSC
+        // implementation needed. Only this throwaway profile is affected.
+        .arg("--disable-features=DeviceBoundSessions,DeviceBoundSessionsRefreshQuota,PersistDeviceBoundSessions")
         .arg(format!("--app={start}"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -109,6 +131,7 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
     let mut token: Option<String> = None;
     let mut cookie: Option<String> = None;
     let mut last_url = String::new();
+    let mut picker_skipped: Option<Instant> = None;
 
     while Instant::now() < deadline {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -140,6 +163,19 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
         if stripped != last_url && !stripped.is_empty() {
             eprintln!("login: navigated to {stripped}");
             last_url = stripped.clone();
+            // After sign-in Slack lands on `<workspace>/ssb/redirect`, which
+            // hands the session to the desktop app through a `slack://` link
+            // and otherwise waits for a click on "use Slack in your browser".
+            // Where the official app is installed (the usual case on Windows)
+            // that link opens it and the login stalls here: go to the web
+            // client ourselves, which is where the secrets are read from.
+            if is_desktop_handoff(&stripped) {
+                eprintln!("login: skipping the desktop app hand-off");
+                let _ = cdp
+                    .call("Page.navigate", json!({ "url": "https://app.slack.com/client" }))
+                    .await;
+                continue;
+            }
         }
 
         let tok = eval_string(&mut cdp, TOKEN_JS).await.unwrap_or_default();
@@ -149,6 +185,15 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
         if token.is_none() {
             if let Some(captured) = cdp.captured_token() {
                 token = Some(captured);
+            }
+        }
+        // Slack carries the login across several windows (sign-in popup,
+        // workspace picker, the client itself). We may stay attached to one
+        // while the booted client lives in another, so the per-page scrape
+        // above sees no token. Scan every Slack page target for it.
+        if token.is_none() {
+            if let Some(found) = scan_targets_for_token(port, debug).await {
+                token = Some(found);
             }
         }
 
@@ -177,8 +222,26 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
             );
         }
 
-        if is_complete_url(&href, match_host.as_deref()) && token.is_some() && cookie.is_some() {
+        // A token only exists once a signed-in client has booted, so token +
+        // cookie together is a sufficient, window-independent completion
+        // signal — no need to also confirm the attached page's URL, which may
+        // be a stale window we no longer care about.
+        if token.is_some() && cookie.is_some() {
             break;
+        }
+
+        // Already signed in (the `d` cookie is there) but still on the sign-in
+        // page: that is the workspace picker, and its links hand over to the
+        // desktop app through `slack://` without ever leaving this page. Open
+        // the web client instead, which loads the signed-in workspace.
+        let on_picker = stripped.starts_with("slack.com/signin");
+        let retry_due = picker_skipped.is_none_or(|at| at.elapsed() > Duration::from_secs(20));
+        if on_picker && cookie.is_some() && token.is_none() && retry_due {
+            eprintln!("login: already signed in, opening the web client");
+            picker_skipped = Some(Instant::now());
+            let _ = cdp
+                .call("Page.navigate", json!({ "url": "https://app.slack.com/client" }))
+                .await;
         }
     }
 
@@ -195,6 +258,35 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
         cookie.len(),
         token.len()
     );
+
+    // Optional capture phase: Slack registers its DBSC key while the client
+    // boots, just after we have the token and would otherwise close. With
+    // SLAQ_DBSC_CAPTURE=<seconds> set, reload the client and keep draining
+    // network events so that registration and the first refresh are logged.
+    if let Some(secs) = capture_seconds() {
+        eprintln!("login: DBSC capture: reloading the client and watching for {secs}s…");
+        let _ = cdp.call("Page.reload", json!({ "ignoreCache": true })).await;
+        let until = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < until {
+            // Each call drains queued CDP events through `capture_from_event`.
+            let _ = eval_string(&mut cdp, "1").await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    let dbsc = cdp.dbsc_log();
+    if dbsc.is_empty() {
+        eprintln!(
+            "login: no DBSC headers seen in this window. If slaq is later rejected with \
+             dbsc_cookie_invalid, the binding happened in a window we did not drive; \
+             rerun with SLAQ_LOGIN_DEBUG=1."
+        );
+    } else {
+        eprintln!("login: DBSC handshake observed ({} header(s)):", dbsc.len());
+        for line in dbsc {
+            eprintln!("login:   {line}");
+        }
+    }
 
     graceful_close(port, &browser_ws).await;
     Ok(())
@@ -217,6 +309,7 @@ struct CdpClient {
     captured_token: Option<String>,
     requests_seen: u64,
     debug: bool,
+    dbsc_log: Vec<String>,
 }
 
 impl CdpClient {
@@ -230,6 +323,7 @@ impl CdpClient {
             captured_token: None,
             requests_seen: 0,
             debug,
+            dbsc_log: Vec::new(),
         })
     }
 
@@ -241,10 +335,67 @@ impl CdpClient {
         self.requests_seen
     }
 
+    /// Everything the login saw of Slack's Device Bound Session Credentials
+    /// exchange, for the end-of-run summary. See [`scan_dbsc`].
+    fn dbsc_log(&self) -> &[String] {
+        &self.dbsc_log
+    }
+
     fn capture_from_event(&mut self, message: &Value) {
         let method = message.get("method").and_then(Value::as_str).unwrap_or("");
         if self.debug && !method.is_empty() {
             eprintln!("login[debug]: event {method}");
+        }
+        // Record the DBSC handshake Chrome performs so we can see Slack's exact
+        // dialect (header names, endpoints, algorithms, the bound cookie's name
+        // and TTL) without implementing it blind. Values are a nonce challenge
+        // and endpoint paths, not secrets, but cookie values and tokens are
+        // redacted in `scan_dbsc` regardless.
+        if method == "Network.responseReceived" {
+            let url = message["params"]["response"]
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let headers = &message["params"]["response"]["headers"];
+            for line in scan_dbsc("response", url, headers) {
+                if !self.dbsc_log.contains(&line) {
+                    eprintln!("login: DBSC {line}");
+                    self.dbsc_log.push(line);
+                }
+            }
+        }
+        if method == "Network.requestWillBeSent" {
+            let url = message["params"]["request"]
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let headers = &message["params"]["request"]["headers"];
+            for line in scan_dbsc("request", url, headers) {
+                if !self.dbsc_log.contains(&line) {
+                    eprintln!("login: DBSC {line}");
+                    self.dbsc_log.push(line);
+                }
+            }
+        }
+        // Chrome redacts security-sensitive headers (Set-Cookie and the DBSC
+        // family among them) from the events above, but delivers the raw set
+        // in the *ExtraInfo events. Those carry headers directly under `params`
+        // and are keyed by request id rather than URL.
+        if method == "Network.responseReceivedExtraInfo"
+            || method == "Network.requestWillBeSentExtraInfo"
+        {
+            let dir = if method.starts_with("Network.response") {
+                "response"
+            } else {
+                "request"
+            };
+            let headers = &message["params"]["headers"];
+            for line in scan_dbsc(dir, "(extra-info)", headers) {
+                if !self.dbsc_log.contains(&line) {
+                    eprintln!("login: DBSC {line}");
+                    self.dbsc_log.push(line);
+                }
+            }
         }
         if method == "Network.requestWillBeSent" {
             self.requests_seen += 1;
@@ -518,9 +669,33 @@ fn prepare_profile(profile: &Path) {
         }
     }
     let marker = format!("--user-data-dir={}", profile.display());
+    #[cfg(not(windows))]
     let _ = Command::new("pkill").args(["-f", "--", &marker]).status();
+    // Windows has no `pkill -f`: match the command line through CIM instead.
+    // The marker travels in the environment so no quoting can break the script.
+    #[cfg(windows)]
+    let _ = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:SLAQ_PROFILE_MARKER) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+        ])
+        .env("SLAQ_PROFILE_MARKER", &marker)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
+#[cfg(windows)]
+fn profile_dir() -> Result<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .context("LOCALAPPDATA is not set")?;
+    Ok(PathBuf::from(base).join("slaq").join("browser-login"))
+}
+
+#[cfg(not(windows))]
 fn profile_dir() -> Result<PathBuf> {
     let base = match std::env::var_os("XDG_DATA_HOME") {
         Some(value) if !value.is_empty() => PathBuf::from(value),
@@ -683,6 +858,16 @@ fn cookie_urls(workspace: Option<&str>) -> Vec<String> {
     urls
 }
 
+/// Seconds to keep watching the client after login for the DBSC handshake,
+/// from `SLAQ_DBSC_CAPTURE`. Unset or zero disables the capture phase.
+fn capture_seconds() -> Option<u64> {
+    std::env::var("SLAQ_DBSC_CAPTURE")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&s| s > 0)
+        .map(|s| s.min(300))
+}
+
 fn debug_enabled() -> bool {
     std::env::var_os("SLAQ_LOGIN_DEBUG")
         .map(|value| !value.is_empty())
@@ -692,7 +877,23 @@ fn debug_enabled() -> bool {
 fn find_browser() -> Result<PathBuf> {
     let selected = std::env::var_os("SLAQ_BROWSER");
     let path = std::env::var_os("PATH");
-    find_browser_in(selected.as_deref(), path.as_deref()).ok_or_else(|| {
+    let found = find_browser_in(selected.as_deref(), path.as_deref());
+    #[cfg(windows)]
+    let found = found.or_else(|| {
+        if selected.is_some() {
+            return None;
+        }
+        let roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+            .iter()
+            .filter_map(|var| std::env::var_os(var).filter(|v| !v.is_empty()))
+            .map(PathBuf::from)
+            .collect();
+        WINDOWS_INSTALL_PATHS
+            .iter()
+            .flat_map(|rel| roots.iter().map(move |root| root.join(rel)))
+            .find(|p| p.is_file())
+    });
+    found.ok_or_else(|| {
         if selected.is_some() {
             anyhow!("SLAQ_BROWSER does not name an available browser executable")
         } else {
@@ -708,10 +909,14 @@ fn find_browser_in(
     selected: Option<&std::ffi::OsStr>,
     path: Option<&std::ffi::OsStr>,
 ) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     let executable = |p: &Path| {
+        use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     };
+    // Windows has no execute bit: a file with that name is the browser.
+    #[cfg(not(unix))]
+    let executable = |p: &Path| p.is_file();
     if let Some(selected) = selected {
         let name = Path::new(selected);
         if name.is_absolute() || name.components().count() > 1 {
@@ -732,13 +937,123 @@ fn find_browser_in(
     None
 }
 
-fn is_complete_url(url: &str, match_host: Option<&str>) -> bool {
-    if url.contains("app.slack.com/client") {
-        return true;
+/// Looks for the `xoxc` token in every Slack page the browser currently has
+/// open, not just the one we are driving. Returns the first token found.
+///
+/// The login hands off across windows, so the booted client that holds the
+/// token can be a target we never attached to. Each page exposes its own CDP
+/// WebSocket via `/json`; we connect to the Slack ones and run [`TOKEN_JS`]
+/// (which reads it from `localConfig_v2` in that page's localStorage). Targets
+/// already held by the main driver, or ones that error, are skipped.
+async fn scan_targets_for_token(port: u16, debug: bool) -> Option<String> {
+    let url = format!("http://127.0.0.1:{port}/json");
+    let targets = reqwest::Client::new()
+        .get(&url)
+        .send()
+        .await
+        .ok()?
+        .json::<Value>()
+        .await
+        .ok()?;
+    for target in targets.as_array()? {
+        if target.get("type").and_then(Value::as_str) != Some("page") {
+            continue;
+        }
+        let turl = target.get("url").and_then(Value::as_str).unwrap_or("");
+        if !turl.contains("slack.com") {
+            continue;
+        }
+        let Some(ws) = target.get("webSocketDebuggerUrl").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(mut cdp) = CdpClient::connect(ws, debug).await else {
+            continue;
+        };
+        if let Ok(tok) = eval_string(&mut cdp, TOKEN_JS).await {
+            if !tok.is_empty() {
+                if debug {
+                    eprintln!("login[debug]: token found on target {}", strip_query(turl));
+                }
+                return Some(tok);
+            }
+        }
     }
-    match match_host {
-        Some(host) if !host.is_empty() => url.contains(host) && !url.contains("/signin"),
-        _ => false,
+    None
+}
+
+/// Pulls any Device Bound Session Credentials headers out of one CDP network
+/// event and renders them as redacted, one-per-line summaries.
+///
+/// DBSC uses two header-name generations: the legacy `Sec-Session-*` family
+/// (`Sec-Session-Registration`, `Sec-Session-Challenge`, `Sec-Session-Id`) and
+/// the newer `Secure-Session-*` / `Sec-Secure-Session-Id` family. We match both
+/// so we see whichever Slack emits. The matched values are a registration
+/// challenge (a nonce), endpoint paths and algorithm lists — not secrets — but
+/// any cookie value or `xox*` token that turns up is still redacted.
+fn scan_dbsc(direction: &str, url: &str, headers: &Value) -> Vec<String> {
+    let Some(map) = headers.as_object() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (name, value) in map {
+        let lower = name.to_lowercase();
+        let is_dbsc = lower.starts_with("sec-session-")
+            || lower.starts_with("secure-session-")
+            || lower.starts_with("sec-secure-session-")
+            || lower == "sec-session-id";
+        if !is_dbsc {
+            continue;
+        }
+        let raw = value.as_str().unwrap_or("");
+        // Redact cookie/token material defensively; show the rest, truncated.
+        let shown = if lower.contains("cookie") {
+            "<redacted>".to_string()
+        } else {
+            let clean = redact_tokens(raw);
+            if clean.len() > 240 {
+                format!("{}…", &clean[..240])
+            } else {
+                clean
+            }
+        };
+        out.push(format!("{direction} {} :: {name}: {shown}", strip_query(url)));
+    }
+    out
+}
+
+/// Masks `xoxc-`/`xoxd-` tokens anywhere in a string.
+fn redact_tokens(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find("xox") {
+        let (head, tail) = rest.split_at(pos);
+        out.push_str(head);
+        let is_tok = tail.as_bytes().get(3).is_some_and(|b| *b == b'-')
+            && matches!(tail.as_bytes().get(2), Some(b'c') | Some(b'd') | Some(b'b') | Some(b'p'));
+        if is_tok {
+            out.push_str("<redacted>");
+            let end = tail
+                .char_indices()
+                .skip(4)
+                .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '%'))
+                .map(|(i, _)| i)
+                .unwrap_or(tail.len());
+            rest = &tail[end..];
+        } else {
+            out.push_str(&tail[..3]);
+            rest = &tail[3..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// True for the page that passes a finished sign-in to the desktop app.
+/// Takes the `host/path` form produced by [`strip_query`].
+fn is_desktop_handoff(stripped: &str) -> bool {
+    match stripped.split_once('/') {
+        Some((host, path)) => host.ends_with(".slack.com") && path.starts_with("ssb/"),
+        None => false,
     }
 }
 
@@ -798,6 +1113,7 @@ mod tests {
         assert_eq!(pick_page_ws(&targets, None).as_deref(), Some("ws://home"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn browser_selection_supports_edge_and_explicit_override() {
         use std::os::unix::fs::PermissionsExt;
