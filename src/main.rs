@@ -70,7 +70,9 @@ fn init_locale() {
                 .or_else(|_| std::env::var("LANG"))
                 .unwrap_or_default()
                 .to_lowercase();
-            if sys.starts_with("en") {
+            // Windows sets none of those variables, so an unset locale there
+            // says nothing about the user: English is the safer guess.
+            if sys.starts_with("en") || (cfg!(windows) && sys.is_empty()) {
                 "en".to_string()
             } else {
                 "it".to_string()
