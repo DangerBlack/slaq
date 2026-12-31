@@ -1,7 +1,10 @@
 # Release: on a `vX.Y.Z` tag, build the Linux binary with
-# scripts/release-build.sh (the same recipe used by hand), attest where it was
-# built, and open a *draft* GitHub release with the zip and its checksum. The
-# notes start from the version's section of docs/roadmap.md: edit, then publish.
+# scripts/release-build.sh and the Windows one with
+# scripts/release-build-windows.sh (the same recipes used by hand), attest
+# where they were built, and open a *draft* GitHub release with the zips and
+# their checksums. The two builds run in parallel; a failed one stops the
+# release, which is never published with a platform missing. The notes start from the version's
+# section of docs/roadmap.md: edit, then publish.
 #
 # The light theme mod ships alongside, as light-theme-M.N.P.zip (its own
 # version), installable with `slaq mods install <asset url> --grant`.
@@ -22,14 +25,50 @@ permissions:
   contents: read
 
 jobs:
-  release:
+  windows:
+    runs-on: windows-2025
+    steps:
+      # The build scripts are bash: keep their LF line endings.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The GNU host toolchain (no MSVC build, see docs/windows.md).
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+          components: llvm-tools
+
+      # UCRT64 for the native dependencies; `inherit` keeps cargo on PATH.
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-clang
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nasm
+            make diffutils zip
+
+      - name: Build and package
+        shell: msys2 {0}
+        run: scripts/release-build-windows.sh dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: |
+            dist/slaq-*-windows-x86_64.zip
+            dist/slaq-*-windows-x86_64.zip.sha256
+            dist/slaq-*-windows-x86_64/slaq.exe
+          if-no-files-found: error
+
+  linux:
     # Pinned, not -latest: the runner's glibc becomes the floor users need
     # (2.39 here). Moving to a newer image raises it, so do it on purpose.
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write       # create the release
-      id-token: write       # sign the provenance attestation
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -62,11 +101,44 @@ jobs:
       - name: Build and package
         run: scripts/release-build.sh dist
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: |
+            dist/slaq-*-linux-x86_64.zip
+            dist/slaq-*-linux-x86_64.zip.sha256
+            dist/slaq-*-linux-x86_64/slaq
+            dist/light-theme-*.zip
+            dist/light-theme-*.zip.sha256
+          if-no-files-found: error
+
+  # Both builds run in parallel; the release waits for both, so it is never
+  # published with a platform missing.
+  release:
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write       # create the release
+      id-token: write       # sign the provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Version
+        run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/slaq-${{ env.VERSION }}-linux-x86_64.zip
             dist/slaq-${{ env.VERSION }}-linux-x86_64/slaq
+            dist/slaq-${{ env.VERSION }}-windows-x86_64.zip
+            dist/slaq-${{ env.VERSION }}-windows-x86_64/slaq.exe
             dist/light-theme-*.zip
 
       - name: Draft release
@@ -79,4 +151,6 @@ jobs:
             --title "slaq $VERSION" --notes-file notes.md \
             "dist/slaq-$VERSION-linux-x86_64.zip" \
             "dist/slaq-$VERSION-linux-x86_64.zip.sha256" \
+            "dist/slaq-$VERSION-windows-x86_64.zip" \
+            "dist/slaq-$VERSION-windows-x86_64.zip.sha256" \
             dist/light-theme-*.zip dist/light-theme-*.zip.sha256

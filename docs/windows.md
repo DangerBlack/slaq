@@ -2,8 +2,10 @@
 
 slaq builds and runs on Windows 10/11 (x86_64). There is no MSVC build: it
 uses the GNU toolchain and MSYS2's UCRT64 environment for the native
-dependencies (Opus, libvpx, OpenH264, rav1d). These notes cover a from-source
-build; prebuilt Windows binaries are not published yet.
+dependencies (Opus, libvpx, OpenH264, rav1d). Each release also ships a
+prebuilt `slaq-X.Y.Z-windows-x86_64.zip` (made by
+`scripts/release-build-windows.sh`, with the runtime DLLs next to `slaq.exe`);
+these notes cover building from source.
 
 ## 1. Toolchain
 

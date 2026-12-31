@@ -1157,8 +1157,30 @@ fn resolve_users(store: &store::Store, queries: &[String]) -> Vec<String> {
         .collect()
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // Before any thread exists: the tokio runtime is built below, so setting
+    // the environment here is safe.
+    #[cfg(windows)]
+    windows_home_fallback();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async_main())
+}
+
+/// slaq finds its config, cache and logs through `HOME`. MSYS2 shells set it;
+/// Explorer and `cmd` do not, so a double-clicked `slaq.exe` could not start.
+/// Fall back to the user's profile folder, which is what `HOME` means there.
+#[cfg(windows)]
+fn windows_home_fallback() {
+    let unset = std::env::var_os("HOME").is_none_or(|v| v.is_empty());
+    if let (true, Some(profile)) = (unset, std::env::var_os("USERPROFILE")) {
+        // SAFETY: called first thing in `main`, before any other thread starts.
+        unsafe { std::env::set_var("HOME", profile) };
+    }
+}
+
+async fn async_main() -> Result<()> {
     // Running as the out-of-process mod compile worker: do the compile and exit
     // before starting the UI or parsing arguments. Keyed on an explicit hidden
     // argv sentinel (plus the env paths), so a stray environment variable cannot
