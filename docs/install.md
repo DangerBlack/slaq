@@ -106,7 +106,7 @@ The launcher expects `~/.local/bin` to be on the desktop session's `PATH`.
 
 ```bash
 ./target/release/slaq login     # opens the browser, log in, saves the session
-./target/release/slaq gui       # or: slaq tui
+./target/release/slaq           # the GUI; or: slaq tui
 ```
 
 - Credentials (`xoxc`/`xoxd`) go into the system **keyring**, otherwise into

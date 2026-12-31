@@ -2,7 +2,7 @@
 Type=Application
 Name=Slaq
 Comment=Native Slack client
-Exec=slaq gui
+Exec=slaq
 Icon=slaq
 StartupWMClass=slaq
 Terminal=false

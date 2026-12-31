@@ -43,7 +43,7 @@ slaq login
 
 Sign in to your workspace in the browser window that opens; slaq keeps the
 session in the system keyring. Then start **slaq** from the applications menu,
-or `slaq gui` from a terminal.
+or `slaq` from a terminal.
 
 If `slaq` is "command not found", `~/.local/bin` is not on your `PATH` yet:
 log out and back in, or run `~/.local/bin/slaq login`. The menu entry works

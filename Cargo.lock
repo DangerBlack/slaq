@@ -7489,6 +7489,7 @@ dependencies = [
  "uuid",
  "wasmtime",
  "webrtc",
+ "windows-sys 0.61.2",
  "xcap",
  "xcb",
  "zip",

@@ -36,7 +36,7 @@ install -Dm644 "$here/slaq.svg" "$icon"
 # before ~/.local/bin is on the session's PATH and without an icon-theme cache
 # (Cinnamon's menu showed no icon for a bare `Icon=slaq`).
 mkdir -p "$(dirname "$desktop")"
-sed -e "s|^Exec=slaq |Exec=\"$bin\" |" -e "s|^Icon=slaq\$|Icon=$icon|" \
+sed -e "s|^Exec=slaq\$|Exec=\"$bin\"|" -e "s|^Exec=slaq |Exec=\"$bin\" |" -e "s|^Icon=slaq\$|Icon=$icon|" \
     "$here/slaq.desktop" > "$desktop.tmp"
 chmod 644 "$desktop.tmp"
 mv "$desktop.tmp" "$desktop"

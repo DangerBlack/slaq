@@ -114,6 +114,10 @@ rust-i18n = "4.2.4"
 # `slaq mods install`: unpack a mod archive. Deflate only (no zopfli), behind `mods`.
 zip = { version = "9.3.0", optional = true, default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+[target.'cfg(windows)'.dependencies]
+# Detach from Explorer's console window before opening the GUI (#91).
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # X11 MIT-SHM capture fast path (src/calls/screen/shm.rs, Linux only).
 xcb = { version = "1.7", features = ["shm"] }

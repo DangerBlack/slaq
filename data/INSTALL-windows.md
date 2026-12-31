@@ -7,7 +7,7 @@ works and what doesn't are welcome at https://github.com/DangerBlack/slaq/issues
 
 1. Unzip this folder anywhere, for example `%LOCALAPPDATA%\Programs\slaq`.
    Keep the `.dll` files next to `slaq.exe`: it needs them.
-2. Run `slaq.exe gui` (or double-click `slaq.exe` and use the sign-in button).
+2. Double-click `slaq.exe` and use the sign-in button (or run `slaq.exe` from a terminal).
 
 To update, replace the folder with the new release. Your session, settings
 and cache live outside it, under your user folder.
