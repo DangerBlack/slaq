@@ -86,6 +86,7 @@ nav .wrap { display: flex; align-items: center; justify-content: space-between; 
   transition: transform .15s, box-shadow .2s, background .2s, border-color .2s;
 }
 .btn:hover { transform: translateY(-2px); box-shadow: 0 12px 30px -10px rgba(110,139,255,0.7); text-decoration: none; }
+[hidden] { display: none !important; }
 .btn.ghost { background: transparent; color: var(--text); border-color: var(--line-2); }
 .btn.ghost:hover { border-color: var(--muted); box-shadow: none; }
 .btn.small { padding: 8px 15px; font-size: 14px; }
@@ -284,13 +285,13 @@ footer a { color: var(--text-2); }
 <header class="hero" id="top">
   <div class="wrap hero-grid">
     <div>
-      <div class="eyebrow"><span class="dot"></span><span id="eyebrow-ver">Open source · Linux · written in Rust</span></div>
+      <div class="eyebrow"><span class="dot"></span><span id="eyebrow-ver">Open source · Linux · Windows · written in Rust</span></div>
       <h1>Slack with <span class="num">89%</span> less memory.</h1>
       <p class="lede">The official client is a web page inside Electron and sits at <b>around 1&nbsp;GB of RAM</b> all day. slaq is a native client: same workspace, same channels, <b>huddles and screen sharing included</b>, in 113&nbsp;MiB.</p>
       <div class="cta">
         <a class="btn" href="#download">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
-          Download for Linux
+          <span id="herolbl">Download for Linux</span>
         </a>
         <a class="btn ghost" href="#demo">See it</a>
       </div>
@@ -420,11 +421,15 @@ footer a { color: var(--text-2); }
       <div>
         <div class="kicker">Download</div>
         <h2>Get slaq.</h2>
-        <div class="rel" id="rel">Linux x86_64 · the newest release from GitHub</div>
+        <div class="rel" id="rel">Linux and Windows x86_64 · the newest release from GitHub</div>
         <div class="cta">
           <a class="btn" id="dlbtn" href="https://github.com/DangerBlack/slaq/releases/latest">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
             <span id="dllbl">Download for Linux</span>
+          </a>
+          <a class="btn ghost" id="dlwin" href="https://github.com/DangerBlack/slaq/releases/latest" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+            <span>Download for Windows</span>
           </a>
           <a class="btn ghost" href="https://github.com/DangerBlack/slaq">Source on GitHub</a>
         </div>
@@ -442,6 +447,7 @@ footer a { color: var(--text-2); }
           <div class="copy"><code>slaq login</code><button>copy</button></div>
         </li>
         <li>Other distributions, building from source: <a href="https://github.com/DangerBlack/slaq/blob/main/docs/install.md">docs/install.md</a>.</li>
+        <li id="win-steps"><b>Windows 10/11</b> (community-tested): download the Windows zip from the <a href="https://github.com/DangerBlack/slaq/releases/latest">latest release</a>, unzip it anywhere, keep the <code>.dll</code> files next to <code>slaq.exe</code> and double-click it; the sign-in button opens Chrome or Edge. To update, replace the folder. Building from source: <a href="https://github.com/DangerBlack/slaq/blob/main/docs/windows.md">docs/windows.md</a>.</li>
       </ol>
     </div>
   </div>
@@ -791,14 +797,31 @@ document.querySelectorAll('.copy button').forEach(b => b.addEventListener('click
 fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } })
   .then(r => r.ok ? r.json() : Promise.reject(r.status))
   .then(rel => {
+    const ours = a => a && a.browser_download_url.startsWith(`https://github.com/${REPO}/`);
     const zip = (rel.assets || []).find(a => /linux-x86_64\.zip$/.test(a.name));
+    const win = (rel.assets || []).find(a => /windows-x86_64\.zip$/.test(a.name));
+    const mb = a => `${(a.size / 1048576).toFixed(1)} MB`;
     const date = new Date(rel.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
     const ver = esc(rel.tag_name);
-    $('#rel').innerHTML = `<b>${ver}</b> · released ${esc(date)}${zip ? ` · ${(zip.size / 1048576).toFixed(1)} MB zip` : ''} · Linux x86_64`;
-    $('#eyebrow-ver').textContent = `${rel.tag_name} · open source · Linux · written in Rust`;
-    if (zip && zip.browser_download_url.startsWith(`https://github.com/${REPO}/`)) {
+    const sizes = [zip && `Linux ${mb(zip)}`, ours(win) && `Windows ${mb(win)}`].filter(Boolean).join(' · ');
+    $('#rel').innerHTML = `<b>${ver}</b> · released ${esc(date)}${sizes ? ` · ${sizes}` : ''} · x86_64`;
+    $('#eyebrow-ver').textContent = `${rel.tag_name} · open source · Linux${ours(win) ? ' · Windows' : ''} · written in Rust`;
+    if (ours(zip)) {
       $('#dlbtn').href = zip.browser_download_url;
-      $('#dllbl').textContent = `Download ${rel.tag_name}`;
+      $('#dllbl').textContent = `Download ${rel.tag_name} for Linux`;
+    }
+    if (ours(win)) {
+      $('#dlwin').href = win.browser_download_url;
+      $('#dlwin').hidden = false;
+      // A visitor on Windows gets Windows first.
+      if (/Windows/.test(navigator.userAgent)) {
+        $('#herolbl').textContent = 'Download for Windows';
+        $('#dlwin').classList.remove('ghost');
+        $('#dlbtn').classList.add('ghost');
+      }
+    } else {
+      // No Windows build in this release: say only what can be downloaded.
+      $('#win-steps').hidden = true;
     }
   })
   .catch(() => {});
