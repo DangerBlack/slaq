@@ -23,9 +23,9 @@ ignore = [
     "RUSTSEC-2026-0543",
     "RUSTSEC-2026-0441",
     "RUSTSEC-2026-0620",
-    # `zbus` 4.4 / `zvariant` 4.2 — accessibility bridge and keyring on the
-    # user's own session bus: denial of service, not secret disclosure. Needs
-    # eframe and keyring upgrades. Reasons in `deny.toml`.
+    # `zbus` 4.4 / `zvariant` 4.2 — only egui 0.30's accessibility bridge on
+    # the user's own session bus: denial of service, no secrets. Fixed by the
+    # eframe upgrade (#86). Reasons in `deny.toml`.
     "RUSTSEC-2026-0724",
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",

@@ -836,18 +836,22 @@ mod tests {
         dir.join("mods-settings.json")
     }
 
-    /// Regression: keyring 3 with no backend feature silently uses an
+    /// Regression: keyring 3 with no backend feature silently used an
     /// in-memory mock, so every secret vanished when slaq exited (a mod's API
-    /// key was lost on each restart). The compiled-in store must outlive the
-    /// process.
+    /// key was lost on each restart). keyring 4's `v1` API always picks the
+    /// native store; where one is reachable, it must outlive the process.
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn keyring_store_persists() {
-        use keyring::credential::CredentialPersistence;
-        let p = keyring::default::default_credential_builder().persistence();
+        use keyring_core::CredentialPersistence;
+        // No session bus (a bare CI runner): nothing to check.
+        if keyring::Entry::store_status().is_err() {
+            return;
+        }
+        let store = keyring_core::get_default_store().expect("the native store is set");
         assert!(
             !matches!(
-                p,
+                store.persistence(),
                 CredentialPersistence::ProcessOnly | CredentialPersistence::EntryOnly
             ),
             "the keyring store does not persist (an in-memory mock)"
