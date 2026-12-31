@@ -172,7 +172,10 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
             if is_desktop_handoff(&stripped) {
                 eprintln!("login: skipping the desktop app hand-off");
                 let _ = cdp
-                    .call("Page.navigate", json!({ "url": "https://app.slack.com/client" }))
+                    .call(
+                        "Page.navigate",
+                        json!({ "url": "https://app.slack.com/client" }),
+                    )
                     .await;
                 continue;
             }
@@ -240,7 +243,10 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
             eprintln!("login: already signed in, opening the web client");
             picker_skipped = Some(Instant::now());
             let _ = cdp
-                .call("Page.navigate", json!({ "url": "https://app.slack.com/client" }))
+                .call(
+                    "Page.navigate",
+                    json!({ "url": "https://app.slack.com/client" }),
+                )
                 .await;
         }
     }
@@ -258,37 +264,6 @@ pub async fn run(workspace: Option<&str>) -> Result<()> {
         cookie.len(),
         token.len()
     );
-
-    // Optional capture phase: Slack registers its DBSC key while the client
-    // boots, just after we have the token and would otherwise close. With
-    // SLAQ_DBSC_CAPTURE=<seconds> set, reload the client and keep draining
-    // network events so that registration and the first refresh are logged.
-    if let Some(secs) = capture_seconds() {
-        eprintln!("login: DBSC capture: reloading the client and watching for {secs}s…");
-        let _ = cdp.call("Page.reload", json!({ "ignoreCache": true })).await;
-        let until = Instant::now() + Duration::from_secs(secs);
-        while Instant::now() < until {
-            // Each call drains queued CDP events through `capture_from_event`.
-            let _ = eval_string(&mut cdp, "1").await;
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    }
-
-    let dbsc = cdp.dbsc_log();
-    if dbsc.is_empty() {
-        eprintln!("login: DBSC disabled for this login; the stored session is not device-bound.");
-    } else {
-        // Any DBSC traffic seen here is the identity provider's own (e.g. Google
-        // binding its sign-in session), not Slack binding the session we stored
-        // — Slack's binding is disabled for this window.
-        eprintln!(
-            "login: {} DBSC header(s) seen, from the identity provider, not Slack's session:",
-            dbsc.len()
-        );
-        for line in dbsc {
-            eprintln!("login:   {line}");
-        }
-    }
 
     graceful_close(port, &browser_ws).await;
     Ok(())
@@ -311,7 +286,6 @@ struct CdpClient {
     captured_token: Option<String>,
     requests_seen: u64,
     debug: bool,
-    dbsc_log: Vec<String>,
 }
 
 impl CdpClient {
@@ -325,7 +299,6 @@ impl CdpClient {
             captured_token: None,
             requests_seen: 0,
             debug,
-            dbsc_log: Vec::new(),
         })
     }
 
@@ -337,67 +310,10 @@ impl CdpClient {
         self.requests_seen
     }
 
-    /// Everything the login saw of Slack's Device Bound Session Credentials
-    /// exchange, for the end-of-run summary. See [`scan_dbsc`].
-    fn dbsc_log(&self) -> &[String] {
-        &self.dbsc_log
-    }
-
     fn capture_from_event(&mut self, message: &Value) {
         let method = message.get("method").and_then(Value::as_str).unwrap_or("");
         if self.debug && !method.is_empty() {
             eprintln!("login[debug]: event {method}");
-        }
-        // Record the DBSC handshake Chrome performs so we can see Slack's exact
-        // dialect (header names, endpoints, algorithms, the bound cookie's name
-        // and TTL) without implementing it blind. Values are a nonce challenge
-        // and endpoint paths, not secrets, but cookie values and tokens are
-        // redacted in `scan_dbsc` regardless.
-        if method == "Network.responseReceived" {
-            let url = message["params"]["response"]
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let headers = &message["params"]["response"]["headers"];
-            for line in scan_dbsc("response", url, headers) {
-                if !self.dbsc_log.contains(&line) {
-                    eprintln!("login: DBSC {line}");
-                    self.dbsc_log.push(line);
-                }
-            }
-        }
-        if method == "Network.requestWillBeSent" {
-            let url = message["params"]["request"]
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let headers = &message["params"]["request"]["headers"];
-            for line in scan_dbsc("request", url, headers) {
-                if !self.dbsc_log.contains(&line) {
-                    eprintln!("login: DBSC {line}");
-                    self.dbsc_log.push(line);
-                }
-            }
-        }
-        // Chrome redacts security-sensitive headers (Set-Cookie and the DBSC
-        // family among them) from the events above, but delivers the raw set
-        // in the *ExtraInfo events. Those carry headers directly under `params`
-        // and are keyed by request id rather than URL.
-        if method == "Network.responseReceivedExtraInfo"
-            || method == "Network.requestWillBeSentExtraInfo"
-        {
-            let dir = if method.starts_with("Network.response") {
-                "response"
-            } else {
-                "request"
-            };
-            let headers = &message["params"]["headers"];
-            for line in scan_dbsc(dir, "(extra-info)", headers) {
-                if !self.dbsc_log.contains(&line) {
-                    eprintln!("login: DBSC {line}");
-                    self.dbsc_log.push(line);
-                }
-            }
         }
         if method == "Network.requestWillBeSent" {
             self.requests_seen += 1;
@@ -860,16 +776,6 @@ fn cookie_urls(workspace: Option<&str>) -> Vec<String> {
     urls
 }
 
-/// Seconds to keep watching the client after login for the DBSC handshake,
-/// from `SLAQ_DBSC_CAPTURE`. Unset or zero disables the capture phase.
-fn capture_seconds() -> Option<u64> {
-    std::env::var("SLAQ_DBSC_CAPTURE")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|&s| s > 0)
-        .map(|s| s.min(300))
-}
-
 fn debug_enabled() -> bool {
     std::env::var_os("SLAQ_LOGIN_DEBUG")
         .map(|value| !value.is_empty())
@@ -962,7 +868,9 @@ async fn scan_targets_for_token(port: u16, debug: bool) -> Option<String> {
             continue;
         }
         let turl = target.get("url").and_then(Value::as_str).unwrap_or("");
-        if !turl.contains("slack.com") {
+        // Only Slack's own pages: a token read from any other page's storage
+        // could be one that page planted.
+        if !is_slack_page(turl) {
             continue;
         }
         let Some(ws) = target.get("webSocketDebuggerUrl").and_then(Value::as_str) else {
@@ -983,71 +891,21 @@ async fn scan_targets_for_token(port: u16, debug: bool) -> Option<String> {
     None
 }
 
-/// Pulls any Device Bound Session Credentials headers out of one CDP network
-/// event and renders them as redacted, one-per-line summaries.
-///
-/// DBSC uses two header-name generations: the legacy `Sec-Session-*` family
-/// (`Sec-Session-Registration`, `Sec-Session-Challenge`, `Sec-Session-Id`) and
-/// the newer `Secure-Session-*` / `Sec-Secure-Session-Id` family. We match both
-/// so we see whichever Slack emits. The matched values are a registration
-/// challenge (a nonce), endpoint paths and algorithm lists — not secrets — but
-/// any cookie value or `xox*` token that turns up is still redacted.
-fn scan_dbsc(direction: &str, url: &str, headers: &Value) -> Vec<String> {
-    let Some(map) = headers.as_object() else {
-        return Vec::new();
+/// True for an `https` page on `slack.com` or one of its subdomains, by the
+/// URL's real host (not a substring that `evil.example/?slack.com` would pass).
+fn is_slack_page(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
     };
-    let mut out = Vec::new();
-    for (name, value) in map {
-        let lower = name.to_lowercase();
-        let is_dbsc = lower.starts_with("sec-session-")
-            || lower.starts_with("secure-session-")
-            || lower.starts_with("sec-secure-session-")
-            || lower == "sec-session-id";
-        if !is_dbsc {
-            continue;
-        }
-        let raw = value.as_str().unwrap_or("");
-        // Redact cookie/token material defensively; show the rest, truncated.
-        let shown = if lower.contains("cookie") {
-            "<redacted>".to_string()
-        } else {
-            let clean = redact_tokens(raw);
-            if clean.len() > 240 {
-                format!("{}…", &clean[..240])
-            } else {
-                clean
-            }
-        };
-        out.push(format!("{direction} {} :: {name}: {shown}", strip_query(url)));
-    }
-    out
-}
-
-/// Masks `xoxc-`/`xoxd-` tokens anywhere in a string.
-fn redact_tokens(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find("xox") {
-        let (head, tail) = rest.split_at(pos);
-        out.push_str(head);
-        let is_tok = tail.as_bytes().get(3).is_some_and(|b| *b == b'-')
-            && matches!(tail.as_bytes().get(2), Some(b'c') | Some(b'd') | Some(b'b') | Some(b'p'));
-        if is_tok {
-            out.push_str("<redacted>");
-            let end = tail
-                .char_indices()
-                .skip(4)
-                .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '%'))
-                .map(|(i, _)| i)
-                .unwrap_or(tail.len());
-            rest = &tail[end..];
-        } else {
-            out.push_str(&tail[..3]);
-            rest = &tail[3..];
-        }
-    }
-    out.push_str(rest);
-    out
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("");
+    let host = host.split(':').next().unwrap_or("");
+    host == "slack.com" || host.ends_with(".slack.com")
 }
 
 /// True for the page that passes a finished sign-in to the desktop app.
@@ -1113,6 +971,18 @@ mod tests {
         );
         // Nothing better: any Slack page, as before.
         assert_eq!(pick_page_ws(&targets, None).as_deref(), Some("ws://home"));
+    }
+
+    #[test]
+    fn only_slack_pages_are_scanned_for_the_token() {
+        assert!(is_slack_page("https://app.slack.com/client/T1"));
+        assert!(is_slack_page("https://slack.com/signin"));
+        assert!(is_slack_page("https://acme.slack.com:443/ssb/redirect"));
+        assert!(!is_slack_page("https://evil.example/?next=slack.com"));
+        assert!(!is_slack_page("https://slack.com.evil.example/"));
+        assert!(!is_slack_page("https://notslack.com/"));
+        assert!(!is_slack_page("https://slack.com@evil.example/"));
+        assert!(!is_slack_page("http://app.slack.com/client"));
     }
 
     #[cfg(unix)]
