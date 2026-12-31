@@ -187,7 +187,7 @@ impl Gui {
     /// It sits above everything because it is the only thing with a deadline: the
     /// caller hangs up, and a system notification that goes by while you are
     /// looking elsewhere is not enough to avoid missing the call.
-    pub(super) fn ring_bar(&mut self, ctx: &egui::Context) {
+    pub(super) fn ring_bar(&mut self, ui: &mut egui::Ui) {
         let Some((channel, caller)) = self
             .snap
             .huddles
@@ -195,14 +195,14 @@ impl Gui {
             .find(|(_, h)| h.ringing)
             .map(|(id, h)| (id.clone(), h.caller.clone()))
         else {
-            self.rejoin_bar(ctx);
+            self.rejoin_bar(ui);
             return;
         };
         let chi = caller
             .and_then(|u| self.snap.user_names.get(&u).cloned())
             .unwrap_or_else(|| t!("gui.someone").to_string());
 
-        egui::TopBottomPanel::top("ring").show(ctx, |ui| {
+        egui::Panel::top("ring").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 draw_huddle(ui, true);
@@ -224,7 +224,7 @@ impl Gui {
     /// sidebar row leads to it: once the ring was answered, a dropped call
     /// left no way back and the others had to call again. The bar stays
     /// while the huddle runs and we are not in it, until we dismiss it.
-    fn rejoin_bar(&mut self, ctx: &egui::Context) {
+    fn rejoin_bar(&mut self, ui: &mut egui::Ui) {
         if self.snap.call.is_some() {
             return;
         }
@@ -240,7 +240,7 @@ impl Gui {
         let who = caller
             .and_then(|u| self.snap.user_names.get(&u).cloned())
             .unwrap_or_else(|| t!("gui.someone").to_string());
-        egui::TopBottomPanel::top("rejoin").show(ctx, |ui| {
+        egui::Panel::top("rejoin").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 draw_huddle(ui, false);
@@ -326,8 +326,9 @@ impl Gui {
             .with_title(t!("gui.huddle_title").to_string())
             .with_inner_size([640.0, 420.0]);
 
-        ctx.show_viewport_immediate(id, builder, |ctx, _class| {
-            egui::TopBottomPanel::bottom("huddle_controls").show(ctx, |ui| {
+        ctx.show_viewport_immediate(id, builder, |vui, _class| {
+            let ctx = &vui.ctx().clone();
+            egui::Panel::bottom("huddle_controls").show(vui, |ui| {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
@@ -357,6 +358,7 @@ impl Gui {
                             hand.rect.expand(1.0),
                             4.0,
                             egui::Stroke::new(2.0_f32, pal().success),
+                            egui::StrokeKind::Middle,
                         );
                     }
                     if hand.clicked() {
@@ -428,10 +430,10 @@ impl Gui {
             // taller than the old fixed reserve).
             let sharing = self.screen_texture(ctx);
             if sharing.is_some() {
-                self.huddle_people_strip(ctx, &people);
+                self.huddle_people_strip(vui, &people);
             }
 
-            egui::CentralPanel::default().show(ctx, |ui| {
+            egui::CentralPanel::default().show(vui, |ui| {
                 let state = if let Some(e) = &call.error {
                     t!("gui.call_error", err = e).to_string()
                 } else if call.connected {
@@ -535,21 +537,21 @@ impl Gui {
     /// cut; a test asserts that.
     pub(super) fn huddle_people_strip(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         people: &[String],
     ) -> (f32, f32) {
         // The minimum is the height the tiles needed **last frame** (egui panels
         // settle in one frame), so a row is never cut — a guessed constant could
         // be too small for a longer name or a larger type scale. The cap stops a
         // long list from eating the screen; past it the strip scrolls.
-        let cap = (ctx.screen_rect().height() * 0.4).max(self.huddle_row_min);
+        let cap = (ui.ctx().content_rect().height() * 0.4).max(self.huddle_row_min);
         let mut needed = 0.0;
         let mut shown = 0.0;
         let mut row_h = 0.0;
-        let out = egui::TopBottomPanel::bottom("huddle_people")
-            .min_height(self.huddle_row_min)
-            .max_height(cap)
-            .show(ctx, |ui| {
+        let out = egui::Panel::bottom("huddle_people")
+            .min_size(self.huddle_row_min)
+            .max_size(cap)
+            .show(ui, |ui| {
                 let sc = egui::ScrollArea::vertical()
                     .id_salt("huddle_people_scroll")
                     .max_height(cap)
@@ -626,9 +628,9 @@ impl Gui {
                 let tex = self.texture(ui.ctx(), &avatar);
                 let speaking =
                     speaker.as_deref() == Some(u.as_str()) || (u == &me && self_level >= 8);
-                let tile = egui::Frame::none()
+                let tile = egui::Frame::NONE
                     .fill(ui.visuals().faint_bg_color)
-                    .rounding(8.0)
+                    .corner_radius(8.0)
                     .inner_margin(HUDDLE_MARGIN)
                     .show(ui, |ui| {
                         ui.set_width(HUDDLE_TILE_W);
@@ -638,7 +640,7 @@ impl Gui {
                                 Some(t) => ui.add(
                                     egui::Image::new(&t)
                                         .fit_to_exact_size(avatar)
-                                        .rounding(HUDDLE_AVATAR / 2.0),
+                                        .corner_radius(HUDDLE_AVATAR / 2.0),
                                 ),
                                 None => {
                                     let (rect, resp) =
