@@ -128,7 +128,7 @@ fn copy_url_menu(r: &egui::Response, url: &str) {
     r.context_menu(|ui| {
         if ui.button(t!("gui.copy_address").to_string()).clicked() {
             ui.ctx().copy_text(url.to_string());
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -136,13 +136,13 @@ fn copy_url_menu(r: &egui::Response, url: &str) {
 /// The main composer's fixed widget id — also the key its completion is
 /// owned by. Fixed, not egui's automatic one: see the `TextEdit` that uses it.
 fn main_composer_id() -> egui::Id {
-    egui::Id::new("composer_input")
+    egui::Id::unique("composer_input")
 }
 
 /// The same for the thread composer. The two are drawn in the same frame, so
 /// their ids are what tells one composer's completion from the other's.
 fn thread_composer_id() -> egui::Id {
-    egui::Id::new("thread_composer_input")
+    egui::Id::unique("thread_composer_input")
 }
 
 /// A key meant for the completion, not for the composer.
@@ -179,7 +179,7 @@ fn composer_box(ui: &egui::Ui, text: &str, width: f32) -> (f32, bool) {
         .override_font_id
         .clone()
         .unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()));
-    let (galley, line) = ui.fonts(|f| {
+    let (galley, line) = ui.fonts_mut(|f| {
         (
             f.layout(
                 text.to_owned(),
@@ -201,6 +201,14 @@ fn composer_box(ui: &egui::Ui, text: &str, width: f32) -> (f32, bool) {
     let rows = ((galley.size().y / line_h).ceil() as usize).max(1);
     let h = COMPOSER_PAD + rows.min(COMPOSER_MAX_ROWS) as f32 * COMPOSER_ROW;
     (h, rows > COMPOSER_MAX_ROWS)
+}
+
+/// The padding between a composer's bar and its text, each side: the
+/// default `TextEdit` margin, kept when the bar replaced its own frame.
+const COMPOSER_TEXT_MARGIN: egui::Vec2 = egui::vec2(4.0, 2.0);
+
+fn composer_text_margin() -> egui::Margin {
+    egui::Margin::symmetric(COMPOSER_TEXT_MARGIN.x as i8, COMPOSER_TEXT_MARGIN.y as i8)
 }
 
 /// Side of a composer button: a fixed square, so it never stretches with the
@@ -544,7 +552,7 @@ fn install_fonts(ctx: &egui::Context) {
 fn install_style(ctx: &egui::Context) {
     use egui::{FontFamily, FontId, TextStyle};
 
-    let mut style = (*ctx.style()).clone();
+    let mut style = (*ctx.global_style()).clone();
 
     // Colours come from the design system (one source of truth); this function
     // keeps only geometry — type scale, spacing, rounding.
@@ -579,8 +587,8 @@ fn install_style(ctx: &egui::Context) {
     // (the thread) that overflow made the panel grow a sliver every frame.
     sp.button_padding = egui::vec2(BUTTON_PADDING_X, 3.0);
     sp.interact_size = egui::vec2(28.0, 26.0);
-    sp.window_margin = egui::Margin::same(10.0);
-    sp.menu_margin = egui::Margin::same(8.0);
+    sp.window_margin = egui::Margin::same(10);
+    sp.menu_margin = egui::Margin::same(8);
     // Floating scrollbars overlay the content instead of reserving a strip,
     // which in the dark theme is a hard black column (it was showing between
     // the sidebar and the conversation).
@@ -588,9 +596,9 @@ fn install_style(ctx: &egui::Context) {
     sp.scroll.bar_width = 9.0;
 
     // One corner radius everywhere, and no size change between states.
-    let radius = egui::Rounding::same(8.0);
-    style.visuals.window_rounding = egui::Rounding::same(10.0);
-    style.visuals.menu_rounding = egui::Rounding::same(8.0);
+    let radius = egui::CornerRadius::same(8);
+    style.visuals.window_corner_radius = egui::CornerRadius::same(10);
+    style.visuals.menu_corner_radius = egui::CornerRadius::same(8);
     for w in [
         &mut style.visuals.widgets.noninteractive,
         &mut style.visuals.widgets.inactive,
@@ -598,7 +606,7 @@ fn install_style(ctx: &egui::Context) {
         &mut style.visuals.widgets.active,
         &mut style.visuals.widgets.open,
     ] {
-        w.rounding = radius;
+        w.corner_radius = radius;
         // `expansion` inflates the widget rectangle; leaving it non-zero is the
         // "button grows on hover" effect. Colour alone marks the state.
         w.expansion = 0.0;
@@ -610,7 +618,7 @@ fn install_style(ctx: &egui::Context) {
     // is the safety net for the widgets egui never handles.
     style.visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
 
-    ctx.set_style(style);
+    ctx.set_global_style(style);
 }
 
 /// The colour emoji, served by Slack itself.
@@ -745,9 +753,9 @@ fn selectable(
 /// what makes a dialog read as a decision and not a popover. Closing on the
 /// backdrop or Esc is [`egui::ModalResponse::should_close`].
 fn modal(ctx: &egui::Context, id: &str) -> egui::Modal {
-    egui::Modal::new(egui::Id::new(id))
+    egui::Modal::new(egui::Id::unique(id))
         .backdrop_color(pal().tint(pal().scrim, 0x8C))
-        .frame(egui::Frame::popup(&ctx.style()).fill(pal().bg_elevated))
+        .frame(egui::Frame::popup(&ctx.global_style()).fill(pal().bg_elevated))
 }
 
 /// Shows the pointing hand over anything that would be clicked.
@@ -868,10 +876,10 @@ fn same_day_in<Tz: chrono::TimeZone>(tz: &Tz, a: i64, b: i64) -> bool {
 /// `RichText::background_color` paints a tight rectangle; a pill needs its own
 /// rounded frame, so the number sits inside a filled, generously rounded frame.
 fn pill(ui: &mut egui::Ui, text: &str, fg: egui::Color32, bg: egui::Color32) -> egui::Response {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(bg)
-        .rounding(egui::Rounding::same(8.0))
-        .inner_margin(egui::Margin::symmetric(6.0, 1.0))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(6, 1))
         .show(ui, |ui| {
             ui.label(egui::RichText::new(text).small().strong().color(fg));
         })
@@ -1190,7 +1198,7 @@ fn paint_muted_badge(painter: &egui::Painter, avatar: egui::Rect) {
     // The microphone: a capsule, the cradle under it, the stand.
     let cap =
         egui::Rect::from_center_size(c - egui::vec2(0.0, r * 0.18), egui::vec2(r * 0.5, r * 0.8));
-    painter.rect_stroke(cap, r * 0.25, ink);
+    painter.rect_stroke(cap, r * 0.25, ink, egui::StrokeKind::Middle);
     painter.line_segment(
         [c + egui::vec2(0.0, r * 0.38), c + egui::vec2(0.0, r * 0.58)],
         ink,
@@ -1296,7 +1304,7 @@ enum Dir {
 /// Whether the loaded font can draw this text.
 fn drawable(ui: &egui::Ui, s: &str) -> bool {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    ui.fonts(|f| f.has_glyphs(&font, s))
+    ui.fonts_mut(|f| f.has_glyphs(&font, s))
 }
 
 /// Splits the unreads between those above and those below the visible
@@ -2984,8 +2992,8 @@ impl eframe::App for Gui {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.draw(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
     }
 }
 
@@ -2994,7 +3002,8 @@ impl Gui {
     ///
     /// Split out of [`eframe::App::update`] so the real UI can be driven by
     /// `egui_kittest` in tests — no eframe window required.
-    fn draw(&mut self, ctx: &egui::Context) {
+    fn draw(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         let _guard = self.rt.enter();
 
         // A new frame: bump the counter first, so a GIF drawn this frame stamps
@@ -3171,7 +3180,7 @@ impl Gui {
         }
 
         if !self.snap.authenticated && self.snap.call.is_none() {
-            self.login_screen(ctx);
+            self.login_screen(ui);
             return;
         }
 
@@ -3209,9 +3218,9 @@ impl Gui {
             self.app.close_channel_info();
         }
 
-        let top_bar = egui::TopBottomPanel::top("top")
-            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(pal().bg_panel))
-            .show(ctx, |ui| {
+        let top_bar = egui::Panel::top("top")
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(pal().bg_panel))
+            .show(ui, |ui| {
                 // egui's default vertical margin is only 2px, which left the
                 // profile avatar (28px) and the bell badge flush against the panel
                 // edges, so they looked clipped. A little air above and below keeps
@@ -3275,18 +3284,19 @@ impl Gui {
                     // matches the other bar buttons instead of shrinking to the
                     // width of "+".
                     let new_btn = egui::Button::new("+").min_size(egui::vec2(26.0, 26.0));
-                    egui::menu::menu_custom_button(ui, new_btn, |ui| {
-                        if ui.button(t!("gui.new_channel").to_string()).clicked() {
-                            self.new_channel = Some(NewChannel::default());
-                            ui.close_menu();
-                        }
-                        if ui.button(t!("gui.new_group_dm").to_string()).clicked() {
-                            self.people_pick = Some(PeoplePick::default());
-                            ui.close_menu();
-                        }
-                    })
-                    .response
-                    .on_hover_text(t!("gui.new_hover").to_string());
+                    egui::containers::menu::MenuButton::from_button(new_btn)
+                        .ui(ui, |ui| {
+                            if ui.button(t!("gui.new_channel").to_string()).clicked() {
+                                self.new_channel = Some(NewChannel::default());
+                                ui.close();
+                            }
+                            if ui.button(t!("gui.new_group_dm").to_string()).clicked() {
+                                self.people_pick = Some(PeoplePick::default());
+                                ui.close();
+                            }
+                        })
+                        .0
+                        .on_hover_text(t!("gui.new_hover").to_string());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let r = self.profile_button(ui);
                         self.profile_rect = r.rect;
@@ -3361,7 +3371,7 @@ impl Gui {
                                 // appears *before* the field once there is
                                 // something to clear, which shifted the auto id
                                 // and dropped the focus after the first letter.
-                                .id(egui::Id::new("msg_search"))
+                                .id(egui::Id::unique("msg_search"))
                                 .hint_text(t!("gui.search_messages_hint").to_string())
                                 .desired_width(SEARCH_W),
                         );
@@ -3396,8 +3406,8 @@ impl Gui {
         }
 
         self.schedule_popup(ctx);
-        self.ring_bar(ctx);
-        self.update_bar(ctx);
+        self.ring_bar(ui);
+        self.update_bar(ui);
 
         // Resizable within sensible bounds, and the width is remembered across
         // restarts (`AppState::sidebar_width`). It used to be pinned with
@@ -3410,12 +3420,12 @@ impl Gui {
         } else {
             crate::app::SIDEBAR_WIDTH_DEFAULT
         };
-        let channels_panel = egui::SidePanel::left("channels")
+        let channels_panel = egui::Panel::left("channels")
             .resizable(true)
-            .default_width(sidebar_w)
-            .width_range(crate::app::SIDEBAR_WIDTH_MIN..=crate::app::SIDEBAR_WIDTH_MAX)
-            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(pal().bg_panel))
-            .show(ctx, |ui| {
+            .default_size(sidebar_w)
+            .size_range(crate::app::SIDEBAR_WIDTH_MIN..=crate::app::SIDEBAR_WIDTH_MAX)
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(pal().bg_panel))
+            .show(ui, |ui| {
                 // The selected conversation is `bg_active` (a calm slate blue),
                 // distinct from the accent tint that text selection uses.
                 ui.visuals_mut().selection.bg_fill = pal().bg_active;
@@ -3428,7 +3438,7 @@ impl Gui {
                 let search_box = if self.search.is_empty() {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.search)
-                            .id(egui::Id::new("sidebar_search"))
+                            .id(egui::Id::unique("sidebar_search"))
                             .hint_text(t!("gui.search_hint").to_string())
                             .desired_width(w),
                     )
@@ -3436,7 +3446,7 @@ impl Gui {
                     ui.horizontal(|ui| {
                         let r = ui.add(
                             egui::TextEdit::singleline(&mut self.search)
-                                .id(egui::Id::new("sidebar_search"))
+                                .id(egui::Id::unique("sidebar_search"))
                                 .hint_text(t!("gui.search_hint").to_string())
                                 .desired_width(w - CLEAR_W),
                         );
@@ -3656,7 +3666,7 @@ impl Gui {
             self.app.set_sidebar_width(dragged);
         }
 
-        egui::TopBottomPanel::bottom("input").show(ctx, |ui| {
+        egui::Panel::bottom("input").show(ui, |ui| {
             // The typing line sits above the composer, and only in the
             // conversation (not while a centre view is open).
             let centre_open =
@@ -3691,7 +3701,7 @@ impl Gui {
                             [width, h],
                             egui::TextEdit::multiline(&mut buf)
                                 // Fixed id: see the main composer.
-                                .id(egui::Id::new("composer_edit"))
+                                .id(egui::Id::unique("composer_edit"))
                                 .desired_rows(1),
                         );
                         let save_tex = self.icon_texture(ui.ctx(), "check");
@@ -3751,11 +3761,11 @@ impl Gui {
             }
             // One rounded bar holding the field and its buttons, as in most
             // chat apps: the parts read as one control, not a form.
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal().bg_input)
                 .stroke(egui::Stroke::new(1.0_f32, pal().border_strong))
-                .rounding(10.0)
-                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::symmetric(6, 4))
                 .show(ui, |ui| {
                     let stage_key = self.stage_key(None);
                     if let Some(k) = &stage_key {
@@ -3831,16 +3841,21 @@ impl Gui {
                                 // layer would re-salt it.
                                 .id(owner)
                                 .desired_rows(1)
-                                .desired_width(width)
+                                // egui 0.38 counts the text margin in the width
+                                // (0.30 added it outside): `+ COMPOSER_TEXT_MARGIN`
+                                // keeps the field, and the buttons after it, where
+                                // they were.
+                                .desired_width(width + 2.0 * COMPOSER_TEXT_MARGIN.x)
                                 // With the popup open Tab has to pick the entry, not move
                                 // the focus: egui intercepts it at the start of the frame,
                                 // before it can be consumed, and `lock_focus` is the only way
                                 // to stop it.
                                 .lock_focus(lock)
-                                .min_size(egui::vec2(width, h))
+                                .min_size(egui::vec2(width + 2.0 * COMPOSER_TEXT_MARGIN.x, h))
                                 .hint_text(hint.as_str())
-                                // The bar around it is the frame.
-                                .frame(false)
+                                // The bar around it is the frame: no background or
+                                // stroke, the same text padding as before.
+                                .frame(egui::Frame::NONE.inner_margin(composer_text_margin()))
                                 .show(ui)
                         };
                         let (out, viewport) = if bounded {
@@ -3851,15 +3866,18 @@ impl Gui {
                             (area.inner, area.inner_rect)
                         } else {
                             let out = text_edit(ui);
-                            let rect = out.response.rect;
+                            // The text area, without the margin (what 0.30 returned).
+                            let rect = out.response.rect.shrink2(COMPOSER_TEXT_MARGIN);
                             (out, rect)
                         };
                         // The new-line key, for whoever looks for it, on the empty field.
                         let resp = if self.input.is_empty() {
                             out.response
+                                .response
+                                .clone()
                                 .on_hover_text(t!("gui.composer_newline_tip").to_string())
                         } else {
-                            out.response
+                            out.response.response.clone()
                         };
                         // Anchor the mention popup and the drop zone to the box (a scroll
                         // area's **viewport**, not its possibly taller content).
@@ -3878,7 +3896,7 @@ impl Gui {
 
                         let cursor = out
                             .cursor_range
-                            .map(|c| c.primary.ccursor.index)
+                            .map(|c| c.primary.index.0)
                             .unwrap_or_else(|| self.input.chars().count());
                         self.completion_update(ui, owner, cursor, resp.has_focus());
                         let consumed = self.completion_draw(ui, owner, action);
@@ -3900,7 +3918,7 @@ impl Gui {
                             // An empty `ts` makes the picker type into the composer
                             // instead of reacting to a message.
                             self.emoji_popup = Some(EmojiPopup {
-                                toolbar_id: egui::Id::new("composer-emoji"),
+                                toolbar_id: egui::Id::unique("composer-emoji"),
                                 channel: self.current_channel().unwrap_or_default(),
                                 ts: String::new(),
                                 anchor: emoji.rect,
@@ -3932,7 +3950,7 @@ impl Gui {
                                 [COMPOSER_BTN_W, COMPOSER_BTN_W],
                                 egui::Button::image(send_icon)
                                     .fill(pal().accent)
-                                    .rounding(8.0),
+                                    .corner_radius(8.0),
                             )
                             .on_hover_text(t!("gui.send_hover").to_string())
                             .clicked()
@@ -3957,14 +3975,14 @@ impl Gui {
         });
 
         if self.snap.thread_parent.is_some() {
-            self.thread_panel(ctx);
+            self.thread_panel(ui);
         }
 
         if self.snap.channel_info.is_some() {
-            self.channel_info_panel(ctx);
+            self.channel_info_panel(ui);
         }
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             // The call in progress sits above everything: it is the thing you
             // want to be able to end without hunting for it.
             self.call_bar(ui);
@@ -4081,8 +4099,8 @@ impl Gui {
                     let panel = ui.max_rect();
                     // A little inset so the conversation does not sit flush
                     // against the panel edges, which reads as cramped.
-                    egui::Frame::none()
-                        .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::symmetric(12, 8))
                         .show(ui, |ui| {
                             let mut prev: Option<&MessageEntry> = None;
                             // The first message newer than the read marker the
@@ -4166,8 +4184,9 @@ impl Gui {
             if let Some(r) = center_rect.or(jump_rect) {
                 let inner_h = out.inner_rect.height();
                 let max = (out.content_size.y - inner_h).max(0.0);
-                let target =
-                    (out.state.offset.y + r.center().y - out.inner_rect.center().y).clamp(0.0, max);
+                let target = (out.state.clamped_offset().y + r.center().y
+                    - out.inner_rect.center().y)
+                    .clamp(0.0, max);
                 self.msg_scroll_to = Some(target);
                 ui.ctx().request_repaint();
             }
@@ -4230,21 +4249,22 @@ impl Gui {
                 if self.highlight_channel.as_deref() != self.current_channel().as_deref() {
                     self.set_highlight(None);
                 } else if let Some(prev) = self.highlight_offset {
-                    if (out.state.offset.y - prev).abs() > 24.0 {
+                    if (out.state.clamped_offset().y - prev).abs() > 24.0 {
                         self.set_highlight(None);
                     }
                 } else {
-                    self.highlight_offset = Some(out.state.offset.y);
+                    self.highlight_offset = Some(out.state.clamped_offset().y);
                 }
             }
 
             // At the top the previous stretch is loaded. The threshold is
             // generous so it starts just before reaching the edge, and the jump is
             // less noticeable.
-            let at_top = out.state.offset.y <= 40.0;
+            let at_top = out.state.clamped_offset().y <= 40.0;
             let scrollable = out.content_size.y > out.inner_rect.height();
             self.scrolled_back = scrollable
-                && out.state.offset.y + out.inner_rect.height() < out.content_size.y - 40.0;
+                && out.state.clamped_offset().y + out.inner_rect.height()
+                    < out.content_size.y - 40.0;
             if self.scrolled_back && jump.is_none() {
                 self.to_latest_button(ui, &out);
             } else {
@@ -4256,7 +4276,7 @@ impl Gui {
             if let Some(before) = self.older_anchor {
                 let grown = out.content_size.y - before;
                 if grown > 1.0 {
-                    self.msg_scroll_to = Some(out.state.offset.y + grown);
+                    self.msg_scroll_to = Some(out.state.clamped_offset().y + grown);
                     self.older_anchor = None;
                     // The correction applies on the next frame: without asking for
                     // it immediately we wait for the next event, and the shift shows up
@@ -4496,7 +4516,7 @@ impl Gui {
                 ui.add(
                     egui::Image::new(&tex)
                         .fit_to_exact_size(egui::vec2(AVATAR_SIZE, AVATAR_SIZE))
-                        .rounding(AVATAR_ROUNDING),
+                        .corner_radius(AVATAR_ROUNDING),
                 );
             }
             None => {
@@ -4747,7 +4767,9 @@ impl Gui {
             egui::pos2(panel_rect.left(), row_rect.top()),
             egui::pos2(panel_rect.right(), row_rect.bottom()),
         );
-        let hover_id = egui::Id::new("message_row_hover").with(ui.id()).with(&m.ts);
+        let hover_id = egui::Id::unique("message_row_hover")
+            .with(ui.scope_id())
+            .with(&m.ts);
         let row_hover = ui.interact(band, hover_id, egui::Sense::hover());
         let row_hovered = row_hover.hovered();
         if continuation {
@@ -4781,7 +4803,7 @@ impl Gui {
                             .on_hover_text(crate::mods::sanitize(&a.mod_name))
                             .clicked()
                         {
-                            ui.close_menu();
+                            ui.close();
                             invoked = Some((a.mod_id.clone(), a.action_id.clone()));
                         }
                     }
@@ -4828,7 +4850,7 @@ impl Gui {
                 // beforehand (emoji, gap, count, margins), so the row is
                 // broken by hand.
                 let count = r.count.to_string();
-                let count_w = ui.fonts(|f| {
+                let count_w = ui.fonts_mut(|f| {
                     f.layout_no_wrap(
                         count.clone(),
                         egui::TextStyle::Small.resolve(ui.style()),
@@ -4838,11 +4860,11 @@ impl Gui {
                     .x
                 });
                 wrap_before(ui, 18.0 + 3.0 + count_w + 2.0 * 6.0 + 2.0);
-                let resp = egui::Frame::none()
+                let resp = egui::Frame::NONE
                     .fill(fill)
                     .stroke(stroke)
-                    .rounding(10.0)
-                    .inner_margin(egui::Margin::symmetric(6.0, 1.0))
+                    .corner_radius(10.0)
+                    .inner_margin(egui::Margin::symmetric(6, 1))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
@@ -4864,10 +4886,10 @@ impl Gui {
             // hover toolbar at the far edge of the row.
             let tex = self.icon_texture(ui.ctx(), "smile-plus");
             wrap_before(ui, 14.0 + 2.0 * 7.0);
-            let add = egui::Frame::none()
+            let add = egui::Frame::NONE
                 .fill(pal().reaction_bg)
-                .rounding(10.0)
-                .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::symmetric(7, 2))
                 .show(ui, |ui| {
                     ui.add(
                         egui::Image::new(&tex)
@@ -4881,7 +4903,7 @@ impl Gui {
                 .on_hover_text(t!("gui.add_reaction_hover").to_string());
             if add.clicked() {
                 self.emoji_popup = Some(EmojiPopup {
-                    toolbar_id: egui::Id::new(("reaction-pill", &m.ts)),
+                    toolbar_id: egui::Id::unique(("reaction-pill", &m.ts)),
                     channel: channel.clone(),
                     ts: m.ts.clone(),
                     anchor: add.rect,
@@ -4916,11 +4938,11 @@ impl Gui {
                         None,
                     ),
                 };
-                let resp = egui::Frame::none()
+                let resp = egui::Frame::NONE
                     .fill(fill)
                     .stroke(stroke)
-                    .rounding(8.0)
-                    .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::symmetric(10, 4))
                     .show(ui, |ui| {
                         if let Some(c) = ink {
                             ui.visuals_mut().override_text_color = Some(c);
@@ -5020,7 +5042,7 @@ impl Gui {
                         for (name, url) in custom {
                             let clicked = match self.texture(ui.ctx(), &url) {
                                 Some(tex) => ui
-                                    .add(egui::ImageButton::new(
+                                    .add(egui::Button::image(
                                         egui::Image::new(&tex)
                                             .fit_to_exact_size(egui::vec2(20.0, 20.0)),
                                     ))
@@ -5062,7 +5084,9 @@ impl Gui {
         row_hovered: bool,
         band: egui::Rect,
     ) {
-        let id = egui::Id::new("message_toolbar").with(ui.id()).with(&m.ts);
+        let id = egui::Id::unique("message_toolbar")
+            .with(ui.scope_id())
+            .with(&m.ts);
         let pointer = ui.ctx().pointer_hover_pos();
         let on_toolbar = self
             .toolbar
@@ -5109,7 +5133,7 @@ impl Gui {
             .constrain(true)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style())
-                    .inner_margin(egui::Margin::symmetric(4.0, 2.0))
+                    .inner_margin(egui::Margin::symmetric(4, 2))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
@@ -5136,7 +5160,7 @@ impl Gui {
                                             {
                                                 chosen =
                                                     Some((a.mod_id.clone(), a.action_id.clone()));
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                         }
                                     })
@@ -5347,7 +5371,7 @@ impl Gui {
             self.composer_rect.top() - 8.0,
         );
         let mut chosen: Option<i64> = None;
-        let area = egui::Area::new(egui::Id::new("schedule_popup"))
+        let area = egui::Area::new(egui::Id::unique("schedule_popup"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .pivot(egui::Align2::RIGHT_BOTTOM)
@@ -5405,7 +5429,7 @@ impl Gui {
             return;
         };
         let pos = anchor.left_bottom() + egui::vec2(0.0, 4.0);
-        let area = egui::Area::new(egui::Id::new("emoji_popup"))
+        let area = egui::Area::new(egui::Id::unique("emoji_popup"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .constrain(true)
@@ -5481,7 +5505,7 @@ impl Gui {
                     // Fixed id: the call bar is drawn before the find bar in the
                     // same panel, and it appears/disappears — the auto id would
                     // shift with it.
-                    .id(egui::Id::new("find_input"))
+                    .id(egui::Id::unique("find_input"))
                     .hint_text(t!("gui.find_hint").to_string())
                     .desired_width(220.0),
             );
@@ -6628,7 +6652,7 @@ impl Gui {
         // Anchored above the composer: inside the bottom panel the
         // layout coordinates are not enough to place it.
         let top = self.composer_rect.left_top();
-        let area = egui::Area::new(egui::Id::new("completamento"))
+        let area = egui::Area::new(egui::Id::unique("completamento"))
             .order(egui::Order::Foreground)
             .fixed_pos(egui::pos2(top.x, top.y - 8.0 - 22.0 * items.len() as f32))
             .show(ui.ctx(), |ui| {
@@ -6902,6 +6926,7 @@ impl Gui {
                     8.0,
                     pal().bg_elevated,
                     egui::Stroke::new(1.0_f32, border),
+                    egui::StrokeKind::Middle,
                 );
                 if let (Some(thumb), false) = (f.thumb.as_ref(), bad) {
                     let tex = f.texture.get_or_insert_with(|| {
@@ -6911,7 +6936,7 @@ impl Gui {
                             egui::TextureOptions::LINEAR,
                         )
                     });
-                    let size = tex.size_vec2();
+                    let size = tex.resolution_vec2();
                     let scale = (w / size.x).max(h / size.y);
                     let shown = size * scale;
                     let uv = egui::Rect::from_center_size(
@@ -6921,7 +6946,7 @@ impl Gui {
                     // A photo, untinted: `Image`'s default tint.
                     egui::Image::new(egui::load::SizedTexture::new(tex.id(), size))
                         .uv(uv)
-                        .rounding(8.0)
+                        .corner_radius(8.0)
                         .paint_at(ui, rect.shrink(1.0));
                     let band = egui::Rect::from_min_max(
                         egui::pos2(rect.left(), rect.bottom() - 20.0),
@@ -6982,7 +7007,7 @@ impl Gui {
                     .put(
                         close,
                         egui::Button::new("×")
-                            .rounding(12.0)
+                            .corner_radius(12.0)
                             .fill(pal().tint(pal().scrim, 210)),
                     )
                     .on_hover_text(t!("gui.staged_remove", name = f.name.as_str()).to_string());
@@ -7048,10 +7073,10 @@ impl Gui {
         // window accepts the file.
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
-            let r = ctx.screen_rect();
+            let r = ctx.content_rect();
             let p = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
-                egui::Id::new("drop"),
+                egui::Id::unique("drop"),
             ));
             p.rect_filled(r, 0.0, pal().tint(pal().scrim, 160));
             p.text(
@@ -7067,7 +7092,8 @@ impl Gui {
             i.raw
                 .dropped_files
                 .iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
         if dropped.is_empty() {
@@ -7101,8 +7127,8 @@ impl Gui {
             return;
         }
 
-        let screen = ctx.screen_rect();
-        egui::Area::new(egui::Id::new("visore"))
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::unique("visore"))
             .fixed_pos(screen.min)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -7131,7 +7157,7 @@ impl Gui {
                         match &tex {
                             Some(t) => {
                                 let avail = screen.size() - egui::vec2(48.0, 90.0);
-                                let sz = t.size_vec2();
+                                let sz = t.resolution_vec2();
                                 let k = (avail.x / sz.x).min(avail.y / sz.y).min(1.0);
                                 hit_image = ui
                                     .add(
@@ -7165,7 +7191,7 @@ impl Gui {
                 // The thumbnail keeps its proportions inside a box: Slack's
                 // images go up to a few thousand pixels.
                 let max = egui::vec2(w.min(420.0), 300.0);
-                let size = tex.size_vec2();
+                let size = tex.resolution_vec2();
                 let k = (max.x / size.x).min(max.y / size.y).min(1.0);
                 let r = ui
                     .add(
@@ -7199,6 +7225,7 @@ impl Gui {
                 6.0,
                 pal().bg_elevated,
                 egui::Stroke::new(1.0_f32, pal().border_subtle),
+                egui::StrokeKind::Middle,
             );
             let mut label = f.name.clone();
             if f.width > 0 && f.height > 0 {
@@ -7245,7 +7272,7 @@ impl Gui {
         r.context_menu(|ui| {
             if ui.button(t!("gui.open_on_slack").to_string()).clicked() {
                 open_external(ui.ctx(), &f.permalink);
-                ui.close_menu();
+                ui.close();
             }
         });
     }
@@ -7274,11 +7301,11 @@ impl Gui {
         const PAD: f32 = 10.0;
         let w = w.min(560.0);
         let inner = (w - 2.0 * PAD - 10.0).max(80.0);
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(pal().bg_elevated)
             .stroke(egui::Stroke::new(1.0_f32, pal().border_subtle))
-            .rounding(6.0)
-            .inner_margin(egui::Margin::same(PAD))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::same(PAD as i8))
             .show(ui, |ui| {
                 ui.set_max_width(w - 2.0 * PAD);
                 ui.allocate_ui(egui::vec2(w - 2.0 * PAD, 0.0), |ui| {
@@ -7339,7 +7366,7 @@ impl Gui {
                                 // image: click to open the full one.
                                 if let Some(tex) = self.texture(ui.ctx(), &a.thumb) {
                                     let max = egui::vec2(inner.min(420.0), 320.0);
-                                    let size = tex.size_vec2();
+                                    let size = tex.resolution_vec2();
                                     let k = (max.x / size.x).min(max.y / size.y).min(1.0);
                                     let r = ui
                                         .add(
@@ -7435,10 +7462,10 @@ impl Gui {
                     // made the panel grow a sliver every frame.
                     let lines = code.lines().count().max(1) as f32;
                     let h = lines * ui.text_style_height(&egui::TextStyle::Monospace) + 12.0;
-                    let block = egui::Frame::none()
+                    let block = egui::Frame::NONE
                         .fill(pal().code_bg)
                         .inner_margin(6.0)
-                        .rounding(4.0)
+                        .corner_radius(4.0)
                         .show(ui, |ui| {
                             // Solid bar here (the rest of the UI uses floating
                             // ones): an overflow must be visibly scrollable.
@@ -7482,7 +7509,9 @@ impl Gui {
                         size,
                     );
                     if ui.rect_contains_pointer(block.response.rect) {
-                        let id = ui.id().with(("copy_code", code.len(), at.top() as i32));
+                        let id = ui
+                            .scope_id()
+                            .with(("copy_code", code.len(), at.top() as i32));
                         let copy = ui.interact(at, id, egui::Sense::click());
                         let fill = if copy.hovered() {
                             pal().bg_elevated
@@ -7502,7 +7531,7 @@ impl Gui {
                         // a test — finds nothing there.
                         let name = t!("gui.copy_code_hover").to_string();
                         copy.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name)
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &name)
                         });
                         let copy = copy
                             .on_hover_text(name.clone())
@@ -7518,10 +7547,10 @@ impl Gui {
                     // spans the whole block, not a fixed-height stub: the bar is
                     // drawn over the frame once its height is known.
                     let bar = pal().quote_border;
-                    let frame = egui::Frame::none()
+                    let frame = egui::Frame::NONE
                         .fill(ui.visuals().faint_bg_color)
-                        .rounding(4.0)
-                        .inner_margin(egui::Margin::symmetric(10.0, 3.0))
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::symmetric(10, 3))
                         .show(ui, |ui| {
                             ui.set_min_width((width - 16.0).max(0.0));
                             self.spans(ui, &spans);
@@ -7636,7 +7665,7 @@ impl Gui {
                         meas.family = emph.family();
                         let avail = ui.available_width();
                         let at_row_start = ui.cursor().min.x <= ui.max_rect().left() + 0.5;
-                        let wider_than_col = ui.fonts(|fo| {
+                        let wider_than_col = ui.fonts_mut(|fo| {
                             fo.layout_no_wrap(t.clone(), meas, egui::Color32::PLACEHOLDER)
                                 .size()
                                 .x
@@ -7915,7 +7944,7 @@ impl Gui {
                     img.as_raw(),
                 )
             })
-            .unwrap_or_else(|_| egui::ColorImage::new([1, 1], egui::Color32::TRANSPARENT));
+            .unwrap_or_else(|_| egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT));
         let tex = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
         self.icon_textures.insert(name, tex.clone());
         tex
@@ -7943,7 +7972,7 @@ impl Gui {
     fn emoji_icon_button(&mut self, ui: &mut egui::Ui, name: &str) -> egui::Response {
         const SIZE: f32 = 20.0;
         if let Some(tex) = self.emoji_texture(ui.ctx(), name) {
-            return ui.add(egui::ImageButton::new(
+            return ui.add(egui::Button::image(
                 egui::Image::new(&tex).fit_to_exact_size(egui::vec2(SIZE, SIZE)),
             ));
         }
@@ -8298,7 +8327,7 @@ impl Gui {
             &self.unread_marks,
             out.inner_rect.top(),
             out.inner_rect.bottom(),
-            out.state.offset.y,
+            out.state.clamped_offset().y,
         );
 
         // The strips use the previous frame's values: if they change,
@@ -8631,7 +8660,7 @@ impl Gui {
         }
         let mut truncated_name = None;
         let inner = egui::Rect::from_min_max(rect.min + egui::vec2(6.0, 0.0), rect.max);
-        ui.allocate_new_ui(
+        ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(inner)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
@@ -8777,7 +8806,7 @@ impl Gui {
             };
             if ui.button(label).clicked() {
                 self.app.toggle_favorite(id.clone());
-                ui.close_menu();
+                ui.close();
             }
         });
     }
@@ -8849,12 +8878,20 @@ impl Gui {
         });
         let rect = row.response.rect.expand2(egui::vec2(0.0, 2.0));
         let r = ui
-            .interact(rect, ui.id().with(("replies", &m.ts)), egui::Sense::click())
+            .interact(
+                rect,
+                ui.scope_id().with(("replies", &m.ts)),
+                egui::Sense::click(),
+            )
             .on_hover_text(t!("gui.open_thread_hover").to_string())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if r.hovered() {
-            ui.painter()
-                .rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, pal().border_subtle));
+            ui.painter().rect_stroke(
+                rect,
+                6.0,
+                egui::Stroke::new(1.0_f32, pal().border_subtle),
+                egui::StrokeKind::Middle,
+            );
         }
         r.clicked()
     }
@@ -8865,7 +8902,7 @@ impl Gui {
         let url = self.snap.avatars.get(user).cloned().unwrap_or_default();
         match self.texture(ui.ctx(), &url) {
             Some(tex) => {
-                egui::Image::new(&tex).rounding(4.0).paint_at(ui, rect);
+                egui::Image::new(&tex).corner_radius(4.0).paint_at(ui, rect);
             }
             None => {
                 let who = self.snap.user_names.get(user).cloned().unwrap_or_default();
@@ -9027,17 +9064,17 @@ impl Gui {
             .frame(false),
         );
         let enabled = ui.is_enabled();
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
         r
     }
 
     /// Side panel with the open thread's replies.
-    fn thread_panel(&mut self, ctx: &egui::Context) {
-        let out = egui::SidePanel::right("thread")
-            .default_width(380.0)
-            .max_width(680.0)
-            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(pal().bg_panel))
-            .show(ctx, |ui| {
+    fn thread_panel(&mut self, ui: &mut egui::Ui) {
+        let out = egui::Panel::right("thread")
+            .default_size(380.0)
+            .max_size(680.0)
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(pal().bg_panel))
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading(t!("gui.thread").to_string());
                     // The conversation's name is cut to the room left before
@@ -9076,14 +9113,14 @@ impl Gui {
                 ui.separator();
 
                 let msgs = std::mem::take(&mut self.snap.thread_messages);
-                egui::TopBottomPanel::bottom("thread_input").show_inside(ui, |ui| {
+                egui::Panel::bottom("thread_input").show(ui, |ui| {
                     ui.add_space(4.0);
                     // The same single bar as the main composer.
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal().bg_input)
                         .stroke(egui::Stroke::new(1.0_f32, pal().border_strong))
-                        .rounding(10.0)
-                        .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                        .corner_radius(10.0)
+                        .inner_margin(egui::Margin::symmetric(6, 4))
                         .show(ui, |ui| {
                             let stage_key = self
                                 .snap
@@ -9145,11 +9182,15 @@ impl Gui {
                                         // must not collide.
                                         .id(owner)
                                         .desired_rows(1)
-                                        .desired_width(w)
+                                        // The margin counts in the width: see the
+                                        // main composer.
+                                        .desired_width(w + 2.0 * COMPOSER_TEXT_MARGIN.x)
                                         .lock_focus(lock)
-                                        .min_size(egui::vec2(w, h))
+                                        .min_size(egui::vec2(w + 2.0 * COMPOSER_TEXT_MARGIN.x, h))
                                         .hint_text(hint.as_str())
-                                        .frame(false)
+                                        .frame(
+                                            egui::Frame::NONE.inner_margin(composer_text_margin()),
+                                        )
                                         .show(ui)
                                 };
                                 let (out, viewport) = if bounded {
@@ -9160,10 +9201,10 @@ impl Gui {
                                     (area.inner, area.inner_rect)
                                 } else {
                                     let out = text_edit(ui);
-                                    let rect = out.response.rect;
+                                    let rect = out.response.rect.shrink2(COMPOSER_TEXT_MARGIN);
                                     (out, rect)
                                 };
-                                let resp = out.response;
+                                let resp = out.response.response.clone();
                                 self.composer_rect = viewport;
                                 self.composer_id = Some(resp.id);
                                 // The thread was just opened: take the caret, after the
@@ -9177,7 +9218,7 @@ impl Gui {
                                 }
                                 let cursor = out
                                     .cursor_range
-                                    .map(|c| c.primary.ccursor.index)
+                                    .map(|c| c.primary.index.0)
                                     .unwrap_or_else(|| self.thread_input.chars().count());
                                 self.completion_update(ui, owner, cursor, resp.has_focus());
                                 let consumed = self.completion_draw(ui, owner, action);
@@ -9190,7 +9231,7 @@ impl Gui {
                                         [COMPOSER_BTN_W, COMPOSER_BTN_W],
                                         egui::Button::image(send_icon)
                                             .fill(pal().accent)
-                                            .rounding(8.0),
+                                            .corner_radius(8.0),
                                     )
                                     .on_hover_text(t!("gui.send_hover").to_string())
                                     .clicked()
@@ -9287,12 +9328,12 @@ impl Gui {
                         self.highlight_ts = None;
                         self.highlight_offset = None;
                     } else if let Some(prev) = self.highlight_offset {
-                        if (thread_scroll.state.offset.y - prev).abs() > 24.0 {
+                        if (thread_scroll.state.clamped_offset().y - prev).abs() > 24.0 {
                             self.highlight_ts = None;
                             self.highlight_offset = None;
                         }
                     } else {
-                        self.highlight_offset = Some(thread_scroll.state.offset.y);
+                        self.highlight_offset = Some(thread_scroll.state.clamped_offset().y);
                     }
                 }
                 self.snap.thread_messages = msgs;
@@ -9301,12 +9342,12 @@ impl Gui {
     }
 
     /// Right panel with a channel's topic, purpose and member list.
-    fn channel_info_panel(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::right("channel_info")
-            .default_width(320.0)
+    fn channel_info_panel(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::right("channel_info")
+            .default_size(320.0)
             .resizable(true)
-            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(pal().bg_panel))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(pal().bg_panel))
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading(t!("gui.channel_info_title").to_string());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -9686,7 +9727,7 @@ impl Gui {
             egui::vec2(40.0, 40.0),
         );
         let mut resp = ui
-            .interact(btn, ui.id().with("to_latest"), egui::Sense::click())
+            .interact(btn, ui.scope_id().with("to_latest"), egui::Sense::click())
             .on_hover_text(t!("gui.to_latest").to_string());
         let p = ui.painter();
         let fill = if resp.hovered() {
@@ -9728,8 +9769,11 @@ impl Gui {
                 galley,
                 pal().text_on_accent,
             );
-            resp =
-                resp.union(ui.interact(pill, ui.id().with("to_latest_pill"), egui::Sense::click()));
+            resp = resp.union(ui.interact(
+                pill,
+                ui.scope_id().with("to_latest_pill"),
+                egui::Sense::click(),
+            ));
         }
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -9809,9 +9853,10 @@ impl Gui {
     /// It is the only thing drawn when unauthenticated: no chat UI, no account
     /// menu. The button starts the browser flow, a spinner stands in while it
     /// runs, and the status line carries the outcome if the restart fails.
-    fn login_screen(&mut self, ctx: &egui::Context) {
+    fn login_screen(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         let logging_in = self.logging_in.load(std::sync::atomic::Ordering::Relaxed);
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() - 200.0).max(0.0) / 2.0);
                 ui.label(egui::RichText::new("slaq").size(42.0).strong());
@@ -9831,7 +9876,7 @@ impl Gui {
                                 .strong(),
                         )
                         .fill(pal().accent)
-                        .rounding(8.0)
+                        .corner_radius(8.0)
                         .min_size(egui::vec2(220.0, 34.0)),
                     )
                     .clicked()
@@ -9955,10 +10000,10 @@ impl Gui {
             Some(tex) => egui::Button::image(
                 egui::Image::new(&tex)
                     .fit_to_exact_size(egui::vec2(22.0, 22.0))
-                    .rounding(11.0),
+                    .corner_radius(11.0),
             )
             .min_size(egui::vec2(SIZE, SIZE))
-            .rounding(14.0),
+            .corner_radius(14.0),
             None => {
                 let initials = self
                     .snap
@@ -9968,7 +10013,7 @@ impl Gui {
                     .unwrap_or_else(|| "?".to_string());
                 egui::Button::new(egui::RichText::new(initials).strong())
                     .min_size(egui::vec2(SIZE, SIZE))
-                    .rounding(14.0)
+                    .corner_radius(14.0)
             }
         };
         // A circular avatar: the button padding is dropped so the content
@@ -10097,7 +10142,7 @@ impl Gui {
         // so the Apply/Later row below it always fits: 420 on a normal
         // window-sized screen (the historical value), shrinking on a short one — a
         // list taller than the window pushed the buttons off it.
-        let list_h = (ctx.screen_rect().height() - 400.0).clamp(140.0, 420.0);
+        let list_h = (ctx.content_rect().height() - 400.0).clamp(140.0, 420.0);
         egui::Window::new(t!("gui.mods_title").to_string())
             .collapsible(false)
             .resizable(false)
@@ -10723,7 +10768,7 @@ impl Gui {
         };
         let mut close = false;
         egui::Window::new(crate::mods::sanitize(&panel.title))
-            .id(egui::Id::new((
+            .id(egui::Id::unique((
                 "mod-view",
                 panel.mod_id.clone(),
                 panel.view_id.clone(),
@@ -10779,8 +10824,8 @@ impl Gui {
         // A foreground modal: the dimming rect also **absorbs clicks**, so the UI
         // behind it is not live while the dialog is open, and the content is drawn
         // after it in the same layer (so its buttons win the hit test).
-        let screen = ctx.screen_rect();
-        egui::Area::new(egui::Id::new("mod-dialog"))
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::unique("mod-dialog"))
             .fixed_pos(screen.min)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -11002,7 +11047,7 @@ impl Gui {
         if alive.is_empty() {
             return;
         }
-        egui::Area::new(egui::Id::new("toasts"))
+        egui::Area::new(egui::Id::unique("toasts"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0))
             .interactable(false)
@@ -11015,10 +11060,10 @@ impl Gui {
                         } else {
                             ui.visuals().window_fill
                         };
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(fill)
-                            .rounding(8.0)
-                            .inner_margin(egui::Margin::symmetric(10.0, 7.0))
+                            .corner_radius(8.0)
+                            .inner_margin(egui::Margin::symmetric(10, 7))
                             .stroke(ui.visuals().window_stroke)
                             .show(ui, |ui| {
                                 ui.set_max_width(360.0);
@@ -11059,10 +11104,10 @@ impl Gui {
         // on a tall window that cap wasted the room, and on a short one the fixed
         // height pushed the tail off the bottom of the screen. Reserve the heading
         // and separator (plus a small margin) above it.
-        let list_h = (ctx.screen_rect().bottom() - pos.y - 90.0).clamp(120.0, 760.0);
+        let list_h = (ctx.content_rect().bottom() - pos.y - 90.0).clamp(120.0, 760.0);
         let mut to_open: Option<(String, String, Option<String>)> = None;
         let mut mark_all = false;
-        let area = egui::Area::new(egui::Id::new("notifiche_popover"))
+        let area = egui::Area::new(egui::Id::unique("notifiche_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .pivot(egui::Align2::RIGHT_TOP)
@@ -11200,7 +11245,7 @@ impl Gui {
             .cloned()
             .unwrap_or_else(|| me.clone());
         let pos = self.profile_rect.right_bottom() + egui::vec2(0.0, 4.0);
-        let area = egui::Area::new(egui::Id::new("profilo_popover"))
+        let area = egui::Area::new(egui::Id::unique("profilo_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .pivot(egui::Align2::RIGHT_TOP)
@@ -11246,6 +11291,7 @@ impl Gui {
                                         resp.rect.expand(2.0),
                                         4.0,
                                         egui::Stroke::new(1.5_f32, ui.visuals().selection.bg_fill),
+                                        egui::StrokeKind::Middle,
                                     );
                                 }
                                 if resp.clicked() {
@@ -11391,11 +11437,11 @@ impl Gui {
 impl Gui {
     /// A one-line notice that a newer release is out (#29): the version, a
     /// link to its page, and a way to dismiss it for that release.
-    fn update_bar(&mut self, ctx: &egui::Context) {
+    fn update_bar(&mut self, ui: &mut egui::Ui) {
         let Some((tag, url)) = self.snap.update_available.clone() else {
             return;
         };
-        egui::TopBottomPanel::top("update_bar").show(ctx, |ui| {
+        egui::Panel::top("update_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(t!("gui.update_available", version = tag).to_string());
                 if ui.link(t!("gui.update_download").to_string()).clicked() {
@@ -12092,6 +12138,7 @@ mod style_tests {
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
+    use egui_kittest::kittest::NodeT as _;
 
     /// A mod theme overrides only known roles; an unknown role or a malformed
     /// value leaves the default in place.
@@ -12120,7 +12167,7 @@ mod snapshot_tests {
     /// context before the window is shown.
     fn the_harness<'a>(
         size: egui::Vec2,
-        build: impl FnMut(&egui::Context) + 'a,
+        build: impl FnMut(&mut egui::Ui) + 'a,
     ) -> egui_kittest::Harness<'a, bool> {
         harness_in("it", size, 1.0, build)
     }
@@ -12135,7 +12182,7 @@ mod snapshot_tests {
     /// compared. Locally the comparison always runs.
     /// Serialises every wgpu renderer the suite creates.
     ///
-    /// `TestRenderer` (and `wgpu_snapshot`) each bring up a device of their
+    /// Each harness's wgpu renderer brings up a device of its
     /// own, and several of those at once on the software driver CI runs with
     /// takes the whole process down with a SIGSEGV. It happens after dozens of
     /// tests have already passed, so it reads as a random crash rather than as
@@ -12145,18 +12192,57 @@ mod snapshot_tests {
     ///
     /// A poisoned lock is taken anyway: one panicking test should fail on its
     /// own, not turn every later render into a second failure.
+    /// The text the frame put on the clipboard, if any.
+    fn copied_text(out: &egui::PlatformOutput) -> String {
+        out.commands
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// The id of [`full_viewport`]'s root `Ui`: panels shown in it store their
+    /// state under `test_root_id().with(<panel id>)`.
+    fn test_root_id() -> egui::Id {
+        egui::Id::unique("slaq_test_root")
+    }
+
+    /// Draws `f` into a root `Ui` covering the whole viewport, like the one
+    /// eframe hands the app. `egui_kittest` gives its ui closures a `Ui` inset
+    /// by an 8px margin, which would shift every panel off the window edges.
+    fn full_viewport(kui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
+        let ctx = kui.ctx().clone();
+        let mut root = egui::Ui::new(
+            ctx.clone(),
+            test_root_id(),
+            egui::UiBuilder::new()
+                .layer_id(egui::LayerId::background())
+                .max_rect(ctx.viewport_rect()),
+        );
+        f(&mut root);
+    }
+
     fn render_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn snapshot<S>(h: &egui_kittest::Harness<'_, S>, name: &str) {
+    fn snapshot<S>(h: &mut egui_kittest::Harness<'_, S>, name: &str) {
+        // An anchored window is placed from the size it had the frame before,
+        // and egui 0.38 asks for no repaint when that size changes: the
+        // harness calls it settled one frame early, with the window's bottom
+        // clipped. A few more frames let it land where the app shows it.
+        for _ in 0..3 {
+            h.step();
+        }
         let _rendering = render_lock();
         if std::env::var_os("SLAQ_SNAPSHOT_RENDER_ONLY").is_some() {
-            let _ = egui_kittest::wgpu::TestRenderer::new().render(h);
+            h.render().expect("render the frame");
             return;
         }
-        h.wgpu_snapshot(name);
+        h.snapshot(name);
     }
 
     /// [`the_harness`] in a given UI language and pixel density.
@@ -12164,44 +12250,50 @@ mod snapshot_tests {
         locale: &'static str,
         size: egui::Vec2,
         pixels_per_point: f32,
-        build: impl FnMut(&egui::Context) + 'a,
+        build: impl FnMut(&mut egui::Ui) + 'a,
     ) -> egui_kittest::Harness<'a, bool> {
         let mut build = build;
         egui_kittest::Harness::builder()
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .with_max_steps(16)
             .with_size(size)
             .with_pixels_per_point(pixels_per_point)
-            .build_state(
-                move |ctx, ready: &mut bool| {
-                    // Pin the UI language. `rust_i18n` keeps the locale in a
-                    // process-global that other tests also set (always to
-                    // "it"), so pinning the same value keeps a snapshot from
-                    // flipping its labels when the suite runs in parallel.
-                    rust_i18n::set_locale(locale);
-                    if !*ready {
-                        install_fonts(ctx);
-                        install_style(ctx);
-                        // Snapshots must show the settled UI. egui *fades*
-                        // windows and areas in, and a mid-fade capture is
-                        // translucent — the conversation ghosted through every
-                        // popover and dialog. Zeroing the animation time makes
-                        // the first drawn frame final. The app keeps its motion.
-                        ctx.style_mut(|s| s.animation_time = 0.0);
-                        *ready = true;
-                        return;
-                    }
-                    build(ctx);
+            .build_ui_state(
+                move |kui, ready: &mut bool| {
+                    full_viewport(kui, |ui| {
+                        let ctx = &ui.ctx().clone();
+                        // Pin the UI language. `rust_i18n` keeps the locale in a
+                        // process-global that other tests also set (always to
+                        // "it"), so pinning the same value keeps a snapshot from
+                        // flipping its labels when the suite runs in parallel.
+                        rust_i18n::set_locale(locale);
+                        if !*ready {
+                            install_fonts(ctx);
+                            install_style(ctx);
+                            // Snapshots must show the settled UI. egui *fades*
+                            // windows and areas in, and a mid-fade capture is
+                            // translucent — the conversation ghosted through every
+                            // popover and dialog. Zeroing the animation time makes
+                            // the first drawn frame final. The app keeps its motion.
+                            ctx.global_style_mut(|s| s.animation_time = 0.0);
+                            *ready = true;
+                            return;
+                        }
+                        build(ui);
+                    });
                 },
                 false,
             )
     }
 
     /// A small harness for a representative widget slice.
-    fn harness<'a>(build: impl FnMut(&egui::Context) + 'a) -> egui_kittest::Harness<'a, bool> {
+    fn harness<'a>(build: impl FnMut(&mut egui::Ui) + 'a) -> egui_kittest::Harness<'a, bool> {
         the_harness(egui::vec2(720.0, 460.0), build)
     }
 
     /// A harness at the size `run` opens the real window with.
-    fn app_harness<'a>(build: impl FnMut(&egui::Context) + 'a) -> egui_kittest::Harness<'a, bool> {
+    fn app_harness<'a>(build: impl FnMut(&mut egui::Ui) + 'a) -> egui_kittest::Harness<'a, bool> {
         the_harness(egui::vec2(1200.0, 820.0), build)
     }
 
@@ -12263,19 +12355,21 @@ mod snapshot_tests {
     /// run panics).
     #[test]
     fn the_bold_family_is_available() {
-        let mut h = harness(|ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut h = harness(|ui| {
+            let ctx = &ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.label(egui::RichText::new("ciao").family(egui::FontFamily::Name("bold".into())));
             });
         });
         h.run();
-        snapshot(&h, "bold_family");
+        snapshot(&mut h, "bold_family");
     }
 
     #[test]
     fn theme_and_widgets() {
-        let mut h = harness(|ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut h = harness(|ui| {
+            let ctx = &ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.heading("slaq");
                 ui.label("Testo normale, con *grassetto*, `codice` e :rocket:.");
                 ui.add_space(6.0);
@@ -12285,17 +12379,17 @@ mod snapshot_tests {
                     let _ = selectable(ui, true, "engineering");
                 });
                 ui.add_space(6.0);
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(ui.visuals().extreme_bg_color)
                     .inner_margin(6.0)
-                    .rounding(4.0)
+                    .corner_radius(4.0)
                     .show(ui, |ui| {
                         ui.monospace("fn main() {\n    println!(\"ciao\");\n}");
                     });
             });
         });
         h.run();
-        snapshot(&h, "theme_and_widgets");
+        snapshot(&mut h, "theme_and_widgets");
     }
 
     /// The exact bug we fixed: a content-sized `SidePanel` must not grow across
@@ -12309,23 +12403,32 @@ mod snapshot_tests {
                 ui.label("Marco Bianchi");
             });
         }
-        let mut h = harness(|ctx| {
-            egui::SidePanel::right("thread")
-                .default_width(380.0)
-                .show(ctx, |ui| {
+        let mut h = harness(|ui| {
+            let ctx = &ui.ctx().clone();
+            egui::Panel::right("thread")
+                .default_size(380.0)
+                .show(ui, |ui| {
                     ui.heading("Thread");
                     ui.separator();
                     row(ui);
                     row(ui);
                 });
-            egui::CentralPanel::default().show(ctx, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 ui.label("conversation");
             });
         });
+        // The central area is what the thread panel leaves: its width is
+        // stable exactly when the panel's is.
+        let thread_w = |h: &egui_kittest::Harness<'_, bool>| {
+            egui::PanelState::load(&h.ctx, test_root_id().with("thread"))
+                .expect("the thread panel stored its state")
+                .outer_rect
+                .width()
+        };
         h.run();
-        let first = h.ctx.available_rect().width();
+        let first = thread_w(&h);
         h.run();
-        let second = h.ctx.available_rect().width();
+        let second = thread_w(&h);
         assert!(
             (first - second).abs() < 1.0,
             "the central area changed width between frames ({first} -> {second}): \
@@ -12362,8 +12465,9 @@ mod snapshot_tests {
         for (label, title, text, expect_bar) in cases {
             let (_rt, mut gui) = demo_gui();
             let a = mk(title, text);
-            let mut h = harness(move |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let mut h = harness(move |ui| {
+                let ctx = &ui.ctx().clone();
+                egui::CentralPanel::default().show(ui, |ui| {
                     gui.attachment(ui, &a, 400.0);
                 });
             });
@@ -12390,9 +12494,9 @@ mod snapshot_tests {
             s.thread_parent_ts = None;
             s.thread_messages.clear();
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "main_conversation");
+        snapshot(&mut h, "main_conversation");
     }
 
     /// System notices (a join, a huddle) are one muted line each, with an icon
@@ -12450,14 +12554,14 @@ mod snapshot_tests {
                 entry("U_ANA", "1700000100.000100", "", "e poi passo a Marco"),
             ];
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
         // A huddle's notice is its thread (#65): with replies it shows them,
         // without, a way to start one.
         use egui_kittest::kittest::Queryable;
         h.get_by_label("2 risposte");
         h.get_by_label("Rispondi nel thread");
-        snapshot(&h, "system_notices");
+        snapshot(&mut h, "system_notices");
     }
 
     /// The header of a direct message: presence, the person's name in bold,
@@ -12475,9 +12579,9 @@ mod snapshot_tests {
                 .expect("demo DM");
             s.messages_channel = Some("D_ANA".to_string());
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "dm_header");
+        snapshot(&mut h, "dm_header");
     }
 
     /// Folders: their conversations indented under the header, channels
@@ -12506,22 +12610,22 @@ mod snapshot_tests {
         });
         let mut h = driven_gui(gui);
         h.run();
+        snapshot(&mut h, "sidebar_folders");
         use egui_kittest::kittest::Queryable;
         let y = |label: &str| {
             h.get_all_by_label_contains(label)
-                .filter_map(|n| n.raw_bounds())
+                .filter_map(|n| n.accesskit_node().raw_bounds())
                 .filter(|b| b.x0 < 230.0)
                 .map(|b| b.y0)
                 .fold(f64::MIN, f64::max)
         };
         // Inside Working (the lowest copy of each name): general, random
         // (channels), then Marco (a person), then the group.
-        snapshot(&h, "sidebar_folders");
         assert!(y("general") < y("random"));
         // Exact for Marco: the group's name contains his too.
         let marco = h
             .get_all_by_label("Marco Bianchi")
-            .filter_map(|n| n.raw_bounds())
+            .filter_map(|n| n.accesskit_node().raw_bounds())
             .filter(|b| b.x0 < 230.0)
             .map(|b| b.y0)
             .fold(f64::MIN, f64::max);
@@ -12532,7 +12636,7 @@ mod snapshot_tests {
         // and still in Working.
         let in_sidebar = |label: &str| {
             h.get_all_by_label(label)
-                .filter_map(|n| n.raw_bounds())
+                .filter_map(|n| n.accesskit_node().raw_bounds())
                 .filter(|b| b.x0 < 230.0)
                 .count()
         };
@@ -12547,7 +12651,7 @@ mod snapshot_tests {
         let ys = |label: &str| {
             let mut v: Vec<f64> = h
                 .get_all_by_label(label)
-                .filter_map(|n| n.raw_bounds())
+                .filter_map(|n| n.accesskit_node().raw_bounds())
                 .filter(|b| b.x0 < 230.0)
                 .map(|b| b.y0)
                 .collect();
@@ -12564,7 +12668,7 @@ mod snapshot_tests {
         // A short name is not cut when there is room for it.
         assert!(
             h.get_all_by_label("Marco Bianchi")
-                .filter_map(|n| n.raw_bounds())
+                .filter_map(|n| n.accesskit_node().raw_bounds())
                 .any(|b| b.x0 < 230.0),
             "Marco Bianchi is cut in the sidebar"
         );
@@ -12588,9 +12692,14 @@ mod snapshot_tests {
         use egui_kittest::kittest::Queryable;
         let topic = h
             .get_by_label_contains("Company-wide")
+            .accesskit_node()
             .bounding_box()
             .unwrap();
-        let info = h.get_by_label("Info").bounding_box().unwrap();
+        let info = h
+            .get_by_label("Info")
+            .accesskit_node()
+            .bounding_box()
+            .unwrap();
         assert!(
             topic.x1 <= info.x0,
             "the topic ends at {} but Info starts at {}",
@@ -12641,7 +12750,7 @@ mod snapshot_tests {
             ],
         );
         h.run();
-        snapshot(&h, "staged_strip");
+        snapshot(&mut h, "staged_strip");
 
         assert!(h.state().can_send(Some(&key), ""));
         let other: StageKey = ("C_OTHER".into(), None);
@@ -12673,7 +12782,7 @@ mod snapshot_tests {
         );
         h.ctx.memory_mut(|m| m.request_focus(main_composer_id()));
         h.run();
-        h.press_key(egui::Key::Escape);
+        h.key_press(egui::Key::Escape);
         h.run();
         assert!(
             !h.state().staged.contains_key(&key),
@@ -12748,6 +12857,7 @@ mod snapshot_tests {
         use egui_kittest::kittest::Queryable;
         let x = |h: &egui_kittest::Harness<'_, Gui>, text: &str| {
             h.get_by_label_contains(text)
+                .accesskit_node()
                 .raw_bounds()
                 .unwrap_or_else(|| panic!("{text} has no bounds"))
                 .x0
@@ -12765,9 +12875,9 @@ mod snapshot_tests {
     #[test]
     fn thread_panel() {
         let (_rt, mut gui) = demo_gui();
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "thread_panel");
+        snapshot(&mut h, "thread_panel");
     }
 
     /// A date divider heads each new local day in the conversation, like the
@@ -12786,9 +12896,9 @@ mod snapshot_tests {
                 msg("1700100000.000100", "Il giorno dopo: ci torno su."),
             ];
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "day_divider");
+        snapshot(&mut h, "day_divider");
     }
 
     /// The "New" line sits above the first message newer than the read
@@ -12808,7 +12918,7 @@ mod snapshot_tests {
                 msg("1700000180.000100", "E anche questo."),
             ];
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
         // The line is painted, not a widget: the snapshot shows it. What a
         // query can check is its effect on the rows: the first new message
@@ -12816,15 +12926,15 @@ mod snapshot_tests {
         // same author a minute later.
         use egui_kittest::kittest::Queryable;
         let gap = |a: &str, b: &str| {
-            let a = h.get_by_label(a).raw_bounds().unwrap();
-            let b = h.get_by_label(b).raw_bounds().unwrap();
+            let a = h.get_by_label(a).accesskit_node().raw_bounds().unwrap();
+            let b = h.get_by_label(b).accesskit_node().raw_bounds().unwrap();
             b.y0 - a.y1
         };
         assert!(
             gap("Letto anche questo.", "Questo è nuovo.")
                 > gap("Questo è nuovo.", "E anche questo.") + 20.0
         );
-        snapshot(&h, "new_line");
+        snapshot(&mut h, "new_line");
     }
 
     /// Scrolled back, the list offers a way down, counting what arrived since.
@@ -12850,7 +12960,7 @@ mod snapshot_tests {
             h.state().scrolled_back,
             "the list should still be reading back"
         );
-        snapshot(&h, "to_latest");
+        snapshot(&mut h, "to_latest");
     }
 
     /// No message body may spill past the right edge of its column, whatever
@@ -12895,10 +13005,11 @@ mod snapshot_tests {
             let col_left = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
             let content_right = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
             let (cl, cr) = (col_left.clone(), content_right.clone());
-            let mut h = harness(move |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    egui::Frame::none()
-                        .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+            let mut h = harness(move |ui| {
+                let ctx = &ui.ctx().clone();
+                egui::CentralPanel::default().show(ui, |ui| {
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::symmetric(12, 8))
                         .show(ui, |ui| {
                             let inner = ui.allocate_ui(egui::vec2(COL, 0.0), |ui| {
                                 cl.set(ui.max_rect().left());
@@ -12937,8 +13048,9 @@ mod snapshot_tests {
         let col_left = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
         let content_right = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
         let (cl, cr) = (col_left.clone(), content_right.clone());
-        let mut h = harness(move |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut h = harness(move |ui| {
+            let ctx = &ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
                 let inner = ui.allocate_ui(egui::vec2(COL, 0.0), |ui| {
                     cl.set(ui.max_rect().left());
                     day_divider(ui, "1700000000.000100");
@@ -12964,12 +13076,15 @@ mod snapshot_tests {
     #[test]
     fn the_sidebar_keeps_its_width() {
         let (_rt, mut gui) = demo_gui();
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
         h.run();
         // The central area begins at the sidebar's right edge, so its left is
         // the sidebar width.
-        let width = h.ctx.available_rect().left();
+        let width = egui::PanelState::load(&h.ctx, test_root_id().with("channels"))
+            .expect("the sidebar stored its state")
+            .outer_rect
+            .right();
         assert!(
             (crate::app::SIDEBAR_WIDTH_MIN..=crate::app::SIDEBAR_WIDTH_MAX).contains(&width),
             "the sidebar width {width} left its bounds \
@@ -13010,7 +13125,7 @@ mod snapshot_tests {
         }
         use egui_kittest::kittest::Queryable;
         h.get_by_label("Rientra");
-        snapshot(&h, "rejoin_bar");
+        snapshot(&mut h, "rejoin_bar");
     }
 
     /// Who is muted in a huddle: the room's muted participants (here Ana) and
@@ -13033,15 +13148,16 @@ mod snapshot_tests {
             ..Default::default()
         });
         let people: Vec<String> = vec!["U_ME".into(), "U_MARCO".into(), "U_ANA".into()];
-        let mut h = the_harness(egui::vec2(520.0, 200.0), move |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut h = the_harness(egui::vec2(520.0, 200.0), move |ui| {
+            let ctx = &ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
                 gui.huddle_tiles(ui, &people);
             });
         });
         for _ in 0..3 {
             h.run();
         }
-        snapshot(&h, "huddle_muted");
+        snapshot(&mut h, "huddle_muted");
     }
 
     /// A raised hand shows on the person's tile, and so does our own.
@@ -13063,15 +13179,16 @@ mod snapshot_tests {
         // No download in a test: an empty image URL leaves the glyph.
         gui.snap.emoji = std::sync::Arc::new([("raised_hand".to_string(), String::new())].into());
         let people: Vec<String> = vec!["U_ME".into(), "U_MARCO".into(), "U_ANA".into()];
-        let mut h = the_harness(egui::vec2(520.0, 200.0), move |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut h = the_harness(egui::vec2(520.0, 200.0), move |ui| {
+            let ctx = &ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
                 gui.huddle_tiles(ui, &people);
             });
         });
         for _ in 0..3 {
             h.run();
         }
-        snapshot(&h, "huddle_hands");
+        snapshot(&mut h, "huddle_hands");
     }
 
     /// The huddle participants strip must always show one full row of tiles.
@@ -13085,8 +13202,8 @@ mod snapshot_tests {
         let fit = std::rc::Rc::new(std::cell::Cell::new((0.0_f32, 0.0_f32)));
         let f = fit.clone();
         // A short huddle window, the reported case.
-        let mut h = the_harness(egui::vec2(640.0, 300.0), move |ctx| {
-            f.set(gui.huddle_people_strip(ctx, &people));
+        let mut h = the_harness(egui::vec2(640.0, 300.0), move |ui| {
+            f.set(gui.huddle_people_strip(ui, &people));
         });
         for _ in 0..4 {
             h.run();
@@ -13118,12 +13235,13 @@ mod snapshot_tests {
         let panel_left = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
         let row_left = std::rc::Rc::new(std::cell::Cell::new(f32::MAX));
         let (pl, rl) = (panel_left.clone(), row_left.clone());
-        let mut h = harness(move |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut h = harness(move |ui| {
+            let ctx = &ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
                 pl.set(ui.max_rect().left());
                 // The conversation's inset Frame + a message row + its body.
-                let frame = egui::Frame::none()
-                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                let frame = egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.allocate_ui_with_layout(
                             egui::vec2(550.0, 0.0),
@@ -13170,18 +13288,24 @@ mod snapshot_tests {
         });
         let mut ready = false;
         let mut h = egui_kittest::Harness::builder()
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .with_max_steps(16)
             .with_size(egui::vec2(1200.0, 820.0))
             .with_pixels_per_point(1.0)
-            .build_state(
-                move |ctx, gui: &mut Gui| {
-                    rust_i18n::set_locale("it");
-                    if !ready {
-                        install_fonts(ctx);
-                        install_style(ctx);
-                        ready = true;
-                        return;
-                    }
-                    gui.draw(ctx);
+            .build_ui_state(
+                move |kui, gui: &mut Gui| {
+                    full_viewport(kui, |ui| {
+                        let ctx = &ui.ctx().clone();
+                        rust_i18n::set_locale("it");
+                        if !ready {
+                            install_fonts(ctx);
+                            install_style(ctx);
+                            ready = true;
+                            return;
+                        }
+                        gui.draw(ui);
+                    });
                 },
                 gui,
             );
@@ -13244,18 +13368,24 @@ mod snapshot_tests {
         });
         let mut ready = false;
         let mut h = egui_kittest::Harness::builder()
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .with_max_steps(16)
             .with_size(egui::vec2(1200.0, 820.0))
             .with_pixels_per_point(1.0)
-            .build_state(
-                move |ctx, gui: &mut Gui| {
-                    rust_i18n::set_locale("it");
-                    if !ready {
-                        install_fonts(ctx);
-                        install_style(ctx);
-                        ready = true;
-                        return;
-                    }
-                    gui.draw(ctx);
+            .build_ui_state(
+                move |kui, gui: &mut Gui| {
+                    full_viewport(kui, |ui| {
+                        let ctx = &ui.ctx().clone();
+                        rust_i18n::set_locale("it");
+                        if !ready {
+                            install_fonts(ctx);
+                            install_style(ctx);
+                            ready = true;
+                            return;
+                        }
+                        gui.draw(ui);
+                    });
                 },
                 gui,
             );
@@ -13268,7 +13398,7 @@ mod snapshot_tests {
             n.role() == egui::accesskit::Role::TextInput
                 && n.raw_bounds().map(|b| b.y0 < 47.0).unwrap_or(false)
         })
-        .simulate_click();
+        .click();
         h.run();
 
         let type_char = |h: &mut egui_kittest::Harness<'_, Gui>, c: &str| {
@@ -13293,19 +13423,25 @@ mod snapshot_tests {
     fn driven_gui<'a>(gui: Gui) -> egui_kittest::Harness<'a, Gui> {
         let mut ready = false;
         egui_kittest::Harness::builder()
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .with_max_steps(16)
             .with_size(egui::vec2(1200.0, 820.0))
             .with_pixels_per_point(1.0)
-            .build_state(
-                move |ctx, gui: &mut Gui| {
-                    rust_i18n::set_locale("it");
-                    if !ready {
-                        install_fonts(ctx);
-                        install_style(ctx);
-                        ctx.style_mut(|s| s.animation_time = 0.0);
-                        ready = true;
-                        return;
-                    }
-                    gui.draw(ctx);
+            .build_ui_state(
+                move |kui, gui: &mut Gui| {
+                    full_viewport(kui, |ui| {
+                        let ctx = &ui.ctx().clone();
+                        rust_i18n::set_locale("it");
+                        if !ready {
+                            install_fonts(ctx);
+                            install_style(ctx);
+                            ctx.global_style_mut(|s| s.animation_time = 0.0);
+                            ready = true;
+                            return;
+                        }
+                        gui.draw(ui);
+                    });
                 },
                 gui,
             )
@@ -13334,7 +13470,7 @@ mod snapshot_tests {
         h.run();
         // Somewhere else entirely: the search field, as Ctrl+F leaves it.
         h.ctx
-            .memory_mut(|m| m.request_focus(egui::Id::new("qualcosa_altro")));
+            .memory_mut(|m| m.request_focus(egui::Id::unique("qualcosa_altro")));
         h.run();
 
         let before = h.state().snap.selected;
@@ -13388,7 +13524,8 @@ mod snapshot_tests {
             .char_range()
             .expect("the composer has a caret")
             .primary
-            .index;
+            .index
+            .0;
         assert_eq!(
             caret,
             "ciao".chars().count(),
@@ -13442,7 +13579,7 @@ mod snapshot_tests {
         let mut h = driven_gui(gui);
         h.run();
         h.ctx
-            .memory_mut(|m| m.request_focus(egui::Id::new("qualcosa_altro")));
+            .memory_mut(|m| m.request_focus(egui::Id::unique("qualcosa_altro")));
         h.run();
 
         // The open conversation moves down one slot because another is
@@ -13492,12 +13629,15 @@ mod snapshot_tests {
     fn copied(h: &mut egui_kittest::Harness<'_, Gui>) -> String {
         h.input_mut().events.push(egui::Event::Copy);
         h.step();
-        h.output().platform_output.copied_text.clone()
+        copied_text(&h.output().platform_output)
     }
 
     /// The horizontal middle of a node, inset so the drag starts on the glyphs.
-    fn span_ends(node: &egui_kittest::kittest::Node<'_>) -> (egui::Pos2, egui::Pos2) {
-        let b = node.raw_bounds().expect("the node has bounds");
+    fn span_ends(node: &egui_kittest::Node<'_>) -> (egui::Pos2, egui::Pos2) {
+        let b = node
+            .accesskit_node()
+            .raw_bounds()
+            .expect("the node has bounds");
         let y = ((b.y0 + b.y1) / 2.0) as f32;
         (
             egui::pos2((b.x0 + 2.0) as f32, y),
@@ -13517,6 +13657,7 @@ mod snapshot_tests {
         for _ in 0..30 {
             let b = h
                 .get_by_label_contains(label)
+                .accesskit_node()
                 .raw_bounds()
                 .expect("the node has bounds");
             let delta = if b.y0 < 140.0 {
@@ -13541,6 +13682,8 @@ mod snapshot_tests {
         h.input_mut().events.push(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, points),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
             modifiers: Default::default(),
         });
         for _ in 0..4 {
@@ -13568,7 +13711,7 @@ mod snapshot_tests {
         });
         for _ in 0..4 {
             h.step();
-            let t = h.output().platform_output.copied_text.clone();
+            let t = copied_text(&h.output().platform_output);
             if !t.is_empty() {
                 return t;
             }
@@ -13618,6 +13761,7 @@ mod snapshot_tests {
         let over_code = {
             let b = h
                 .get_by_label_contains("fn main()")
+                .accesskit_node()
                 .raw_bounds()
                 .expect("the code block has bounds");
             egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
@@ -13629,6 +13773,7 @@ mod snapshot_tests {
         let at = {
             let b = h
                 .get_by_label_contains("Copia il codice")
+                .accesskit_node()
                 .raw_bounds()
                 .expect("the copy button has bounds");
             egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
@@ -13680,6 +13825,7 @@ mod snapshot_tests {
         use egui_kittest::kittest::Queryable;
         let bounds = |h: &egui_kittest::Harness<'_, Gui>, text: &str| {
             h.get_by_label_contains(text)
+                .accesskit_node()
                 .raw_bounds()
                 .unwrap_or_else(|| panic!("{text} has no bounds"))
         };
@@ -13758,6 +13904,7 @@ mod snapshot_tests {
                 n.role() == egui::accesskit::Role::TextInput
                     && n.raw_bounds().map(|b| b.x0 < 20.0).unwrap_or(false)
             })
+            .accesskit_node()
             .raw_bounds()
             .expect("the sidebar filter has bounds")
             .x1 as f32;
@@ -13768,7 +13915,7 @@ mod snapshot_tests {
         // panel's: take instead the rightmost column that is still untouched
         // sidebar background — past it lies the separator and the conversation.
         let _rendering = render_lock();
-        let img = egui_kittest::wgpu::TestRenderer::new().render(&h);
+        let img = h.render().expect("render the frame");
         let bg = *img.get_pixel(8, 700);
         let (top, bottom) = (260u32, 760u32);
         let band = |x: u32, f: &dyn Fn(&image::Rgba<u8>) -> bool| {
@@ -13810,7 +13957,7 @@ mod snapshot_tests {
                 let ctx = egui::Context::default();
                 let tex = ctx.load_texture(
                     "emoji",
-                    egui::ColorImage::new([4, 4], pal().accent),
+                    egui::ColorImage::filled([4, 4], pal().accent),
                     egui::TextureOptions::LINEAR,
                 );
                 gui.textures.insert("test://shipit".into(), tex);
@@ -13838,12 +13985,12 @@ mod snapshot_tests {
             let count = h
                 .query_all_by_value("1")
                 .find(|n| {
-                    n.raw_bounds().is_some_and(|b| {
+                    n.accesskit_node().raw_bounds().is_some_and(|b| {
                         b.x0 > 300.0 && b.x0 < 700.0 && b.y0 > 120.0 && b.y1 < 700.0
                     })
                 })
                 .expect("the reaction is drawn");
-            let b = count.raw_bounds().expect("bounds");
+            let b = count.accesskit_node().raw_bounds().expect("bounds");
             let at = egui::pos2((b.x0 - 9.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
             h.input_mut().events.push(egui::Event::PointerMoved(at));
             // Past the tooltip delay: the harness does not move the clock.
@@ -13852,9 +13999,13 @@ mod snapshot_tests {
                 h.step();
             }
             assert!(
-                h.query_all_by_label_contains("").any(|n| n
-                    .value()
-                    .is_some_and(|v| v.contains("Marco Bianchi ha reagito"))),
+                h.query_all_by_label_contains("Marco Bianchi ha reagito")
+                    .next()
+                    .is_some()
+                    || h.query_all_by_label_contains("").any(|n| n
+                        .accesskit_node()
+                        .value()
+                        .is_some_and(|v| v.contains("Marco Bianchi ha reagito"))),
                 ":{name}: hovering the emoji must show who reacted"
             );
         }
@@ -13900,7 +14051,7 @@ mod snapshot_tests {
         });
         let mut h = driven_gui(gui);
         h.run();
-        snapshot(&h, "broadcast_reply");
+        snapshot(&mut h, "broadcast_reply");
         use egui_kittest::kittest::Queryable;
         // The parent opens with a mention: it reads as the name, and its
         // lines run on as one.
@@ -13975,9 +14126,14 @@ mod snapshot_tests {
                 h.run();
             }
             use egui_kittest::kittest::Queryable;
-            let x = h.get_by_label("Thread").raw_bounds().expect("bounds").x0;
+            let x = h
+                .get_by_label("Thread")
+                .accesskit_node()
+                .raw_bounds()
+                .expect("bounds")
+                .x0;
             if many {
-                snapshot(&h, "thread_many_reactions");
+                snapshot(&mut h, "thread_many_reactions");
             }
             x
         };
@@ -14021,12 +14177,17 @@ mod snapshot_tests {
                 h.run();
             }
             use egui_kittest::kittest::Queryable;
-            let x = h.get_by_label("Thread").raw_bounds().expect("bounds").x0;
+            let x = h
+                .get_by_label("Thread")
+                .accesskit_node()
+                .raw_bounds()
+                .expect("bounds")
+                .x0;
             if long {
-                let right = h.ctx.screen_rect().right() as f64;
+                let right = h.ctx.content_rect().right() as f64;
                 for b in h
                     .get_all_by_label_contains("Waldemar")
-                    .filter_map(|n| n.raw_bounds())
+                    .filter_map(|n| n.accesskit_node().raw_bounds())
                 {
                     // In the header: before the thread panel. In the panel's
                     // title: before the close button.
@@ -14038,7 +14199,7 @@ mod snapshot_tests {
                         b.x1
                     );
                 }
-                snapshot(&h, "thread_long_group_name");
+                snapshot(&mut h, "thread_long_group_name");
             }
             x
         };
@@ -14067,7 +14228,7 @@ mod snapshot_tests {
             .events
             .push(egui::Event::PointerMoved(egui::pos2(5.0, 810.0)));
         h.run();
-        snapshot(&h, "replies_row");
+        snapshot(&mut h, "replies_row");
     }
 
     /// A link inside a message must be selectable like the text around it.
@@ -14145,6 +14306,7 @@ mod snapshot_tests {
         let at = {
             let b = h
                 .get_by_label_contains("Copia indirizzo")
+                .accesskit_node()
                 .raw_bounds()
                 .expect("the menu entry has bounds");
             egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
@@ -14169,7 +14331,7 @@ mod snapshot_tests {
         let mut copied = String::new();
         for _ in 0..4 {
             h.step();
-            let t = h.output().platform_output.copied_text.clone();
+            let t = copied_text(&h.output().platform_output);
             if !t.is_empty() {
                 copied = t;
                 break;
@@ -14203,7 +14365,7 @@ mod snapshot_tests {
         );
 
         use egui_kittest::kittest::Queryable;
-        h.get_by_label("@Giulia Conti").simulate_click();
+        h.get_by_label("@Giulia Conti").click();
         h.run();
         assert_eq!(
             h.state().input,
@@ -14241,7 +14403,7 @@ mod snapshot_tests {
             "the thread composer did not take the typing"
         );
 
-        h.press_key(egui::Key::Enter);
+        h.key_press(egui::Key::Enter);
         h.run();
         assert_eq!(
             h.state().thread_input,
@@ -14268,15 +14430,16 @@ mod snapshot_tests {
         // frame (per-conversation drafts), so set ours *after* that frame or it is
         // immediately cleared.
         let mut seeded = false;
-        let mut h = app_harness(move |ctx| {
-            gui.draw(ctx);
+        let mut h = app_harness(move |ui| {
+            let ctx = &ui.ctx().clone();
+            gui.draw(ui);
             if !seeded {
                 seeded = true;
                 gui.input = long.clone();
             }
         });
         h.run();
-        snapshot(&h, "composer_long_text");
+        snapshot(&mut h, "composer_long_text");
     }
 
     /// The same for the (narrow) thread composer, where a long reply wraps into
@@ -14295,9 +14458,9 @@ mod snapshot_tests {
             campo si fermi, scorra al suo interno e lasci il bottone di invio ben visibile \
             in fondo alla riga."
             .to_string();
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "thread_composer_long_text");
+        snapshot(&mut h, "thread_composer_long_text");
     }
 
     /// A mod decoration must render under the right message in the timeline, and
@@ -14344,9 +14507,9 @@ mod snapshot_tests {
             );
             s.decorations = Arc::new(decos);
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "decorations_in_conversation");
+        snapshot(&mut h, "decorations_in_conversation");
     }
 
     /// A mod decoration must render under the right reply in the thread panel.
@@ -14385,9 +14548,9 @@ mod snapshot_tests {
             );
             s.decorations = Arc::new(decos);
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "decorations_in_thread");
+        snapshot(&mut h, "decorations_in_thread");
     }
 
     /// No unpainted column may separate the panels.
@@ -14417,10 +14580,10 @@ mod snapshot_tests {
             if filter {
                 gui.search = "e".to_string();
             }
-            let mut h = app_harness(move |ctx| gui.draw(ctx));
+            let mut h = app_harness(move |ui| gui.draw(ui));
             h.run();
             let _rendering = render_lock();
-            let image = egui_kittest::wgpu::TestRenderer::new().render(&h);
+            let image = h.render().expect("render the frame");
             assert_no_unpainted_column(&image, open_thread);
         }
     }
@@ -14440,7 +14603,7 @@ mod snapshot_tests {
         // rects it recorded.
         let gui = Rc::new(RefCell::new(gui));
         let drawn = gui.clone();
-        let mut h = app_harness(move |ctx| drawn.borrow_mut().draw(ctx));
+        let mut h = app_harness(move |ui| drawn.borrow_mut().draw(ui));
         h.run();
         let gui = gui.borrow();
         let (bar, profile) = (gui.top_rect, gui.profile_rect);
@@ -14468,9 +14631,9 @@ mod snapshot_tests {
             s.thread_parent_ts = None;
             s.thread_messages.clear();
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        let id = egui::Id::new("sidebar_search");
+        let id = egui::Id::unique("sidebar_search");
         assert!(!h.ctx.memory(|m| m.has_focus(id)), "focus starts elsewhere");
 
         // Ctrl+K. The modifiers live on the input, the key on the events.
@@ -14480,7 +14643,7 @@ mod snapshot_tests {
         };
         {
             let input = h.input_mut();
-            input.modifiers = mods;
+            input.events.push(egui::Event::ModifiersChanged(mods));
             for pressed in [true, false] {
                 input.events.push(egui::Event::Key {
                     key: egui::Key::K,
@@ -14511,9 +14674,10 @@ mod snapshot_tests {
         type Rects = std::rc::Rc<std::cell::RefCell<Vec<(&'static str, egui::Rect)>>>;
         let rects: Rects = Default::default();
         let recorder = rects.clone();
-        let mut h = harness(move |ctx| {
+        let mut h = harness(move |ui| {
+            let ctx = &ui.ctx().clone();
             recorder.borrow_mut().clear();
-            egui::CentralPanel::default().show(ctx, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let mut note = |name: &'static str, r: egui::Response| {
                     recorder.borrow_mut().push((name, r.rect));
                 };
@@ -14597,8 +14761,9 @@ mod snapshot_tests {
             user: None,
             ..Default::default()
         };
-        let mut h = harness(move |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut h = harness(move |ui| {
+            let ctx = &ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
                 // A narrow column, like the sidebar.
                 ui.allocate_ui(egui::vec2(150.0, 40.0), |ui| {
                     gui.channel_row(ui, 0, &row);
@@ -14608,18 +14773,29 @@ mod snapshot_tests {
         h.run();
         // The row draws the name cut to the column (screen readers still get
         // the whole of it)…
-        let label = h.get_by_label(full);
-        let right = label.raw_bounds().expect("bounds").x1;
+        // egui also names the clickable row after the text in it, so the
+        // drawn name is the `Label` node.
+        let label = h
+            .query_all_by_label(full)
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Label)
+            .expect("the name is drawn as a label");
+        let right = label.accesskit_node().raw_bounds().expect("bounds").x1;
         assert!(
             right <= 160.0,
             "the name runs to x={right}, past the column"
         );
-        // …and hovering it shows the full name in a tooltip, a second node.
-        label.hover();
-        h.step();
-        h.step();
+        let before = h.query_all_by_label_contains("europe-and-more").count();
+        // …and hovering it shows the full name in a tooltip, a further node.
+        h.query_all_by_label(full)
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Label)
+            .expect("the name is drawn as a label")
+            .hover();
+        // Past egui's tooltip delay (each step advances the clock 0.25s).
+        for _ in 0..4 {
+            h.step();
+        }
         assert!(
-            h.query_all_by_label_contains("europe-and-more").count() > 1,
+            h.query_all_by_label_contains("europe-and-more").count() > before,
             "hovering the truncated row must show the full name"
         );
     }
@@ -14660,30 +14836,36 @@ mod snapshot_tests {
         });
         let mut ready = false;
         let mut h = egui_kittest::Harness::builder()
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .with_max_steps(16)
             .with_size(egui::vec2(1200.0, 820.0))
             .with_pixels_per_point(1.0)
-            .build_state(
-                move |ctx, gui: &mut Gui| {
-                    rust_i18n::set_locale("it");
-                    if !ready {
-                        install_fonts(ctx);
-                        install_style(ctx);
-                        ready = true;
-                        return;
-                    }
-                    gui.draw(ctx);
+            .build_ui_state(
+                move |kui, gui: &mut Gui| {
+                    full_viewport(kui, |ui| {
+                        let ctx = &ui.ctx().clone();
+                        rust_i18n::set_locale("it");
+                        if !ready {
+                            install_fonts(ctx);
+                            install_style(ctx);
+                            ready = true;
+                            return;
+                        }
+                        gui.draw(ui);
+                    });
                 },
                 gui,
             );
         h.run();
-        let id = egui::Id::new("sidebar_search");
+        let id = egui::Id::unique("sidebar_search");
 
         // A query with a match (#engineering in the demo): Enter opens it and
         // the filter resets.
         h.state_mut().search = "eng".to_string();
         h.ctx.memory_mut(|m| m.request_focus(id));
         h.run();
-        h.press_key(egui::Key::Enter);
+        h.key_press(egui::Key::Enter);
         h.run();
         assert!(
             h.state().search.is_empty(),
@@ -14694,7 +14876,7 @@ mod snapshot_tests {
         h.state_mut().search = "zzzznomatch".to_string();
         h.ctx.memory_mut(|m| m.request_focus(id));
         h.run();
-        h.press_key(egui::Key::Enter);
+        h.key_press(egui::Key::Enter);
         h.run();
         assert_eq!(
             h.state().search,
@@ -14708,9 +14890,9 @@ mod snapshot_tests {
     fn login_screen() {
         let (_rt, mut gui) = demo_gui();
         with_state(&gui, |s| s.authenticated = false);
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "login_screen");
+        snapshot(&mut h, "login_screen");
     }
 
     /// Renders `docs/screenshot.png`, the README's screenshot: the English
@@ -14732,8 +14914,9 @@ mod snapshot_tests {
         let state = app.state().clone();
         crate::app::demo::seed_showcase(&mut state.try_write().expect("state not locked"));
         let mut gui = Gui::new(app, None, rt.handle().clone());
-        let mut h = harness_in("en", egui::vec2(1440.0, 1040.0), 2.0, move |ctx| {
-            gui.draw(ctx)
+        let mut h = harness_in("en", egui::vec2(1440.0, 1040.0), 2.0, move |ui| {
+            let ctx = &ui.ctx().clone();
+            gui.draw(ui)
         });
         // Each frame asks for the emoji it draws; the downloads run while the
         // runtime is driven, then the next frame turns them into textures.
@@ -14750,7 +14933,7 @@ mod snapshot_tests {
         }
         h.run();
         let _rendering = render_lock();
-        let image = egui_kittest::wgpu::TestRenderer::new().render(&h);
+        let image = h.render().expect("render the frame");
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/screenshot.png");
         image.save(&out).expect("save the screenshot");
         eprintln!(
@@ -14837,9 +15020,9 @@ mod snapshot_tests {
         });
         // The host editor open; the channel editor shows its summary.
         gui.access_ui.open.insert("dev.slaq.example/hosts".into());
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "mods_consent");
+        snapshot(&mut h, "mods_consent");
     }
 
     /// The consent dialog's channel/host editors: the user picks channels beyond
@@ -14886,9 +15069,9 @@ mod snapshot_tests {
             });
         });
         gui.access_ui.open.insert(format!("dev.slaq.brain/{open}"));
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, name);
+        snapshot(&mut h, name);
     }
 
     #[cfg(feature = "mods")]
@@ -14919,9 +15102,9 @@ mod snapshot_tests {
             }];
         });
         let mut gui = gui;
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "mods_secrets");
+        snapshot(&mut h, "mods_secrets");
     }
 
     /// The consent dialog with many mods (and many capabilities each): the list
@@ -14976,14 +15159,14 @@ mod snapshot_tests {
                 cursor: 0,
             });
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
         // The image **snapshot** is the guard here: the Apply/Later row is the
         // dialog's only control (no keyboard dismissal, non-resizable window), and
         // a list that over-budgets the window pushes it off — the diff catches it.
         // A widget query cannot: egui reports *unclipped* AccessKit bounds, so a
         // clipped button still "exists on screen" as far as the tree is concerned.
-        snapshot(&h, "mods_consent_many");
+        snapshot(&mut h, "mods_consent_many");
     }
 
     /// The "Running mods" window: a live mod with its background lane, and a
@@ -15033,9 +15216,9 @@ mod snapshot_tests {
         let (_rt, mut gui) = demo_gui();
         with_state(&gui, |s| s.mods = Some(std::sync::Arc::new(host)));
         gui.running_open = true;
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "mods_running");
+        snapshot(&mut h, "mods_running");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -15081,9 +15264,9 @@ mod snapshot_tests {
                 save_gen: 0,
             });
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "mods_settings");
+        snapshot(&mut h, "mods_settings");
     }
 
     /// The composer with a mod-declared composer action: a button row above the
@@ -15102,9 +15285,9 @@ mod snapshot_tests {
                 icon: Some("\u{1f524}".into()),
             }]);
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "composer_actions");
+        snapshot(&mut h, "composer_actions");
     }
 
     /// The modal dialog a mod showed (`ui.dialog`): title, blocks, actions and the
@@ -15129,9 +15312,9 @@ mod snapshot_tests {
                 ]),
             });
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "mod_dialog");
+        snapshot(&mut h, "mod_dialog");
     }
 
     /// The "find in conversation" bar, with a query that matches the demo.
@@ -15140,9 +15323,9 @@ mod snapshot_tests {
         let (_rt, mut gui) = demo_gui();
         gui.find_open = true;
         gui.find = "deploy".to_string();
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "find_bar");
+        snapshot(&mut h, "find_bar");
     }
 
     /// The notification centre popover, anchored under the bell.
@@ -15152,9 +15335,9 @@ mod snapshot_tests {
         gui.notif_open = true;
         gui.notif_rect =
             egui::Rect::from_min_size(egui::pos2(1140.0, 18.0), egui::vec2(24.0, 24.0));
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "notification_center");
+        snapshot(&mut h, "notification_center");
     }
 
     /// The notification centre with many entries: the panel grows to the space
@@ -15181,9 +15364,9 @@ mod snapshot_tests {
                 })
                 .collect();
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "notification_center_many");
+        snapshot(&mut h, "notification_center_many");
     }
 
     /// The panel must also grow on a **reopen**: egui keeps the popover's area
@@ -15202,7 +15385,8 @@ mod snapshot_tests {
         with_state(&gui, |s| s.notifications = notifs(2, false));
         let frame = Rc::new(Cell::new(0usize));
         let f = frame.clone();
-        let mut h = app_harness(move |ctx| {
+        let mut h = app_harness(move |ui| {
+            let ctx = &ui.ctx().clone();
             let n = f.get();
             f.set(n + 1);
             match n {
@@ -15218,12 +15402,12 @@ mod snapshot_tests {
                 }
                 _ => {}
             }
-            gui.draw(ctx);
+            gui.draw(ui);
         });
         for _ in 0..8 {
             h.step();
         }
-        snapshot(&h, "notification_center_reopen");
+        snapshot(&mut h, "notification_center_reopen");
     }
 
     /// `n` notifications, `long` ones with the multi-line text a real bot sends.
@@ -15275,9 +15459,9 @@ mod snapshot_tests {
                 })
                 .collect();
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "notification_center_long_entries");
+        snapshot(&mut h, "notification_center_long_entries");
     }
 
     /// The profile popover, anchored under the avatar button.
@@ -15287,9 +15471,9 @@ mod snapshot_tests {
         gui.profile_open = true;
         gui.profile_rect =
             egui::Rect::from_min_size(egui::pos2(1080.0, 18.0), egui::vec2(24.0, 24.0));
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "profile_popover");
+        snapshot(&mut h, "profile_popover");
     }
 
     /// The settings window: language, interface scale, desktop notifications
@@ -15303,14 +15487,14 @@ mod snapshot_tests {
         gui.settings_open = true;
         gui.settings_rect =
             egui::Rect::from_min_size(egui::pos2(1100.0, 18.0), egui::vec2(24.0, 24.0));
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
         // The "Mods…" entry is `mods`-gated, so the window differs per build;
         // keep a baseline for each so both CI builds have one.
         #[cfg(feature = "mods")]
-        snapshot(&h, "settings_window_mods");
+        snapshot(&mut h, "settings_window_mods");
         #[cfg(not(feature = "mods"))]
-        snapshot(&h, "settings_window");
+        snapshot(&mut h, "settings_window");
     }
 
     /// The notification switch flips the state the panel shows (the notifier
@@ -15350,16 +15534,16 @@ mod snapshot_tests {
         });
         let mut h = driven_gui(gui);
         h.run();
-        snapshot(&h, "update_notice");
+        snapshot(&mut h, "update_notice");
     }
 
     #[test]
     fn error_toast() {
         let (_rt, mut gui) = demo_gui();
         with_state(&gui, |s| s.fail("Non sei in #canale".to_string()));
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "error_toast");
+        snapshot(&mut h, "error_toast");
     }
 
     /// The re-login dialog: the chat stays visible (the app is still
@@ -15373,9 +15557,9 @@ mod snapshot_tests {
             gui.app.state().try_read().unwrap().authenticated,
             "the chat is not replaced by the login screen"
         );
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "session_expired_dialog");
+        snapshot(&mut h, "session_expired_dialog");
     }
 
     /// "Later" closes the dialog; it comes back on the next failure.
@@ -15438,9 +15622,9 @@ mod snapshot_tests {
                 "ciao <@U_ME> e <@U_ANA>, guardate il diff?",
             )];
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "self_mention");
+        snapshot(&mut h, "self_mention");
     }
 
     /// Arrows and other symbols Noto Sans lacks must fall back to a font that
@@ -15458,9 +15642,9 @@ mod snapshot_tests {
                  frecce ← ↑ ↓, math ⇒ ≤ ≥ ≠ ∞ ≈, box ─ │ ═, geometrici ● ■.",
             )];
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "symbols");
+        snapshot(&mut h, "symbols");
     }
 
     /// The symbols the interface itself hardcodes must all have a glyph: a
@@ -15470,9 +15654,9 @@ mod snapshot_tests {
     #[test]
     fn interface_symbols_have_glyphs() {
         let (_rt, mut gui) = demo_gui();
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        let missing: Vec<String> = h.ctx.fonts(|f| {
+        let missing: Vec<String> = h.ctx.fonts_mut(|f| {
             let id = egui::FontId::proportional(14.0);
             ["\u{1f50d}", "●", "○", "✕", "×", "·", "…"]
                 .iter()
@@ -15492,12 +15676,12 @@ mod snapshot_tests {
     #[test]
     fn text_glyphs_are_covered() {
         let (_rt, mut gui) = demo_gui();
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
         const SAMPLE: &str = "àèìòùéçñüöäß αβγΩ Привет \
              →⇒←↑↓↔ ≤≥≠∞≈∑√∂±×÷ ○●■□▲▼◆◇★☆ ─│═┌┐└┘ ✓✗ \
              ☀☁☂☎☺ ♥♦♣♠ ✂✈✎✦ €£¥₽₹¢ 😀👍🎉✅🔥⚠🚀";
-        let missing: Vec<String> = h.ctx.fonts(|f| {
+        let missing: Vec<String> = h.ctx.fonts_mut(|f| {
             let id = egui::FontId::proportional(14.0);
             SAMPLE
                 .chars()
@@ -15547,9 +15731,9 @@ mod snapshot_tests {
                 ),
             ]);
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "search_results");
+        snapshot(&mut h, "search_results");
     }
 
     /// The sidebar filter — the quick channel switcher — with a query: the
@@ -15562,9 +15746,9 @@ mod snapshot_tests {
             s.thread_messages.clear();
         });
         gui.search = "e".to_string();
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "sidebar_filter");
+        snapshot(&mut h, "sidebar_filter");
     }
 
     /// The "new channel" dialog.
@@ -15579,9 +15763,9 @@ mod snapshot_tests {
             name: "marketing".to_string(),
             private: false,
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "new_channel_dialog");
+        snapshot(&mut h, "new_channel_dialog");
     }
 
     /// The people picker for a new group DM, with a couple of people chosen.
@@ -15596,9 +15780,9 @@ mod snapshot_tests {
         pick.selected.insert("U_ANA".to_string());
         pick.selected.insert("U_MARCO".to_string());
         gui.people_pick = Some(pick);
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "people_pick_dialog");
+        snapshot(&mut h, "people_pick_dialog");
     }
 
     /// The "is typing…" line above the composer.
@@ -15616,9 +15800,9 @@ mod snapshot_tests {
                 )]),
             )]));
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "typing_indicator");
+        snapshot(&mut h, "typing_indicator");
     }
 
     /// The confirmation before removing a member from a channel.
@@ -15630,9 +15814,9 @@ mod snapshot_tests {
             s.thread_messages.clear();
         });
         gui.kick_pending = Some(("C_ENG".into(), "U_ANA".into(), "Ana Rossi".into()));
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "remove_member_dialog");
+        snapshot(&mut h, "remove_member_dialog");
     }
 
     /// The "saved for later" view.
@@ -15644,9 +15828,9 @@ mod snapshot_tests {
             s.thread_messages.clear();
         });
         gui.saved_open = true;
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "saved_view");
+        snapshot(&mut h, "saved_view");
     }
 
     /// The "pinned" tab of the saved view.
@@ -15659,9 +15843,9 @@ mod snapshot_tests {
         });
         gui.saved_open = true;
         gui.saved_tab = SavedTab::Pinned;
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "pinned_view");
+        snapshot(&mut h, "pinned_view");
     }
 
     /// The "Threads" inbox.
@@ -15673,9 +15857,9 @@ mod snapshot_tests {
             s.thread_messages.clear();
         });
         gui.threads_open = true;
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "threads_view");
+        snapshot(&mut h, "threads_view");
     }
 
     /// The "Mentions" view.
@@ -15687,9 +15871,9 @@ mod snapshot_tests {
             s.thread_messages.clear();
         });
         gui.mentions_open = true;
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "mentions_view");
+        snapshot(&mut h, "mentions_view");
     }
 
     /// The "Scheduled" view.
@@ -15701,9 +15885,9 @@ mod snapshot_tests {
             s.thread_messages.clear();
         });
         gui.scheduled_open = true;
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "scheduled_view");
+        snapshot(&mut h, "scheduled_view");
     }
 
     /// A quote: a faint background and a left bar spanning the whole block.
@@ -15719,9 +15903,9 @@ mod snapshot_tests {
                 "Ecco cosa aveva detto:\n> prima riga della citazione\n> seconda riga, per vedere che la barra sia alta quanto il blocco\n> e una terza riga per sicurezza.\n\nFuori dalla citazione.",
             )];
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "quote_style");
+        snapshot(&mut h, "quote_style");
     }
 
     /// The channel-info side panel: topic, purpose and the member list.
@@ -15764,9 +15948,9 @@ mod snapshot_tests {
                 "U_LUCA".into(),
             ];
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "channel_info");
+        snapshot(&mut h, "channel_info");
     }
 
     /// The emoji/reaction picker popup.
@@ -15774,14 +15958,14 @@ mod snapshot_tests {
     fn emoji_picker() {
         let (_rt, mut gui) = demo_gui();
         gui.emoji_popup = Some(EmojiPopup {
-            toolbar_id: egui::Id::new("snapshot-emoji"),
+            toolbar_id: egui::Id::unique("snapshot-emoji"),
             channel: "C_ENG".into(),
             ts: "1700000001.000100".into(),
             anchor: egui::Rect::from_min_size(egui::pos2(320.0, 520.0), egui::vec2(24.0, 24.0)),
         });
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "emoji_picker");
+        snapshot(&mut h, "emoji_picker");
     }
 
     /// Editing a message replaces the composer with the edit box and a save
@@ -15793,9 +15977,9 @@ mod snapshot_tests {
             "1700000001.000100".to_string(),
             "Ciao! Ho aggiornato il *deploy* — bozza di modifica.".to_string(),
         ));
-        let mut h = app_harness(move |ctx| gui.draw(ctx));
+        let mut h = app_harness(move |ui| gui.draw(ui));
         h.run();
-        snapshot(&h, "editing");
+        snapshot(&mut h, "editing");
     }
 
     /// The `/` autocompletion popup. It needs the composer focused, so the
@@ -15811,20 +15995,26 @@ mod snapshot_tests {
         });
         let mut ready = false;
         let mut h = egui_kittest::Harness::builder()
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .with_max_steps(16)
             .with_size(egui::vec2(1200.0, 820.0))
             .with_pixels_per_point(1.0)
-            .build_state(
-                move |ctx, gui: &mut Gui| {
-                    // Pin the locale, as `the_harness` does: other tests set
-                    // `rust_i18n`'s process-global, and the labels would flip.
-                    rust_i18n::set_locale("it");
-                    if !ready {
-                        install_fonts(ctx);
-                        install_style(ctx);
-                        ready = true;
-                        return;
-                    }
-                    gui.draw(ctx);
+            .build_ui_state(
+                move |kui, gui: &mut Gui| {
+                    full_viewport(kui, |ui| {
+                        let ctx = &ui.ctx().clone();
+                        // Pin the locale, as `the_harness` does: other tests set
+                        // `rust_i18n`'s process-global, and the labels would flip.
+                        rust_i18n::set_locale("it");
+                        if !ready {
+                            install_fonts(ctx);
+                            install_style(ctx);
+                            ready = true;
+                            return;
+                        }
+                        gui.draw(ui);
+                    });
                 },
                 gui,
             );
@@ -15840,7 +16030,7 @@ mod snapshot_tests {
         // empty — and the completion sees no command before the caret.
         h.state().set_cursor(&h.ctx, "/rem".chars().count());
         h.run();
-        snapshot(&h, "slash_completion");
+        snapshot(&mut h, "slash_completion");
     }
 
     /// Switching conversation must stash the draft and bring it back, not carry
@@ -15854,18 +16044,24 @@ mod snapshot_tests {
         });
         let mut ready = false;
         let mut h = egui_kittest::Harness::builder()
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .with_max_steps(16)
             .with_size(egui::vec2(1200.0, 820.0))
             .with_pixels_per_point(1.0)
-            .build_state(
-                move |ctx, gui: &mut Gui| {
-                    rust_i18n::set_locale("it");
-                    if !ready {
-                        install_fonts(ctx);
-                        install_style(ctx);
-                        ready = true;
-                        return;
-                    }
-                    gui.draw(ctx);
+            .build_ui_state(
+                move |kui, gui: &mut Gui| {
+                    full_viewport(kui, |ui| {
+                        let ctx = &ui.ctx().clone();
+                        rust_i18n::set_locale("it");
+                        if !ready {
+                            install_fonts(ctx);
+                            install_style(ctx);
+                            ready = true;
+                            return;
+                        }
+                        gui.draw(ui);
+                    });
                 },
                 gui,
             );
