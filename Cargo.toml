@@ -91,8 +91,8 @@ libc = "0.2"
 ratatui = "0.30"
 # `accesskit` is required for the UI snapshot tests to type check: egui_kittest
 # pulls `egui` with `accesskit`, and `egui-winit` (via eframe) must match it.
-eframe = { version = "0.30", optional = true, default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit"] }
-egui = { version = "0.30", optional = true }
+eframe = { version = "0.38", optional = true, default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit"] }
+egui = { version = "0.38", optional = true }
 rfd = { version = "0.15", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
 crossterm = "0.28"
 anyhow = "1"
@@ -133,7 +133,7 @@ keyring-core = "1"
 proptest = "1"
 # UI regression snapshots (egui_kittest drives `Gui` headless and compares the
 # rendered image against `tests/snapshots/`).
-egui_kittest = { version = "0.30", features = ["snapshot", "wgpu"] }
+egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
 
 [profile.release]
 opt-level = "z"

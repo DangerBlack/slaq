@@ -244,7 +244,7 @@ impl Palette {
         v.window_stroke = Stroke::new(1.0_f32, self.border_subtle);
         v.extreme_bg_color = self.bg_input;
         v.faint_bg_color = self.bg_hover;
-        v.code_bg_color = self.code_bg;
+        v.code.bg_color = self.code_bg;
         v.hyperlink_color = self.link;
         v.warn_fg_color = self.warning;
         v.error_fg_color = self.danger;

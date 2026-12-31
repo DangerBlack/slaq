@@ -5,11 +5,6 @@
 
 [advisories]
 ignore = [
-    # `quick-xml` 0.30 via `zbus_xml` (the `accesskit` accessibility stack).
-    # No upgrade path in that graph; the input is the local AT-SPI D-Bus
-    # introspection XML, never message content.
-    "RUSTSEC-2026-0194",
-    "RUSTSEC-2026-0195",
     # `crypto-bigint` 0.5 — timing variability, reached through the huddle's
     # DTLS key exchange (`webrtc` -> `webrtc-dtls` -> `p256`/`p384`). Accepted
     # with a plan, not dismissed: the fix is a major that `elliptic-curve` and
@@ -23,10 +18,4 @@ ignore = [
     "RUSTSEC-2026-0543",
     "RUSTSEC-2026-0441",
     "RUSTSEC-2026-0620",
-    # `zbus` 4.4 / `zvariant` 4.2 — only egui 0.30's accessibility bridge on
-    # the user's own session bus: denial of service, no secrets. Fixed by the
-    # eframe upgrade (#86). Reasons in `deny.toml`.
-    "RUSTSEC-2026-0724",
-    "RUSTSEC-2026-0740",
-    "RUSTSEC-2026-0741",
 ]
