@@ -16,6 +16,16 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 unmaintained = "all"
 yanked = "deny"
 ignore = [
+  # `zbus` 4.4 / `zvariant` 4.2 — through egui 0.30's accessibility bridge
+  # (`accesskit_unix`, AT-SPI) and the keyring (`keyring` 3 /
+  # `secret-service` 4), both on the user's own session bus. A hostile peer
+  # on that bus can make the connection stop reading, use up memory or
+  # panic: a denial of service, not a way to read the stored secrets. Fixed
+  # in zbus 5.19+ / zvariant 5.15.2+, which need eframe and keyring upgrades:
+  # tracked separately.
+  "RUSTSEC-2026-0724",
+  "RUSTSEC-2026-0740",
+  "RUSTSEC-2026-0741",
   # `paste` — build-time proc-macro pulled by `exr`/`image` (through `arboard`).
   # Not compiled into the shipped code path we exercise.
   "RUSTSEC-2024-0436",
