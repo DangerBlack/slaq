@@ -94,7 +94,7 @@ has the details (system libraries, where the files go, uninstalling).
 **Windows** (x86_64, community-tested): download
 `slaq-X.Y.Z-windows-x86_64.zip` from the
 [latest release](https://github.com/DangerBlack/slaq/releases/latest), unzip
-it and run `slaq.exe gui`. Its `INSTALL.md` covers the rest; building from
+it and double-click `slaq.exe`. Its `INSTALL.md` covers the rest; building from
 source is in [`docs/windows.md`](docs/windows.md).
 
 From source:
@@ -105,7 +105,7 @@ cargo build --release                   # the same without mods
 cargo build --release --no-default-features   # TUI only, no graphics stack
 
 ./target/release/slaq login        # store the session token
-./target/release/slaq gui          # or `tui`
+./target/release/slaq              # the GUI; `slaq tui` for the terminal UI
 ```
 
 What to install first (distro packages, a browser for the login, etc.):

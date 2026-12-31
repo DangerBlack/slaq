@@ -77,7 +77,7 @@ sets it; `cmd`/Explorer do not, so set it when launching from there:
 set "HOME=%USERPROFILE%"
 ```
 
-Then `slaq.exe gui`, `slaq.exe --help`, etc.
+Then `slaq.exe` (the GUI; double-clicking it works too), `slaq.exe --help`, etc.
 
 ## 4. Login
 

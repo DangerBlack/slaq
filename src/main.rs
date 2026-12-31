@@ -109,8 +109,34 @@ fn redact_secrets(text: &str) -> String {
     about = "Lightweight native Slack client with call support"
 )]
 struct Cli {
+    /// What to run. Without one, slaq starts the app: the GUI, or the TUI in a
+    /// build without the GUI (#90).
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
+}
+
+impl Cli {
+    fn command(self) -> Command {
+        self.command.unwrap_or_else(default_command)
+    }
+}
+
+/// `slaq` alone: the app, as a double-click or a bare `slaq` in a terminal
+/// expects, instead of the help (still at `slaq --help`).
+fn default_command() -> Command {
+    #[cfg(feature = "gui")]
+    {
+        Command::Gui {
+            workspace: None,
+            channel: None,
+            thread: None,
+            demo: false,
+        }
+    }
+    #[cfg(not(feature = "gui"))]
+    {
+        Command::Tui { workspace: None }
+    }
 }
 
 #[derive(Subcommand)]
@@ -1180,6 +1206,24 @@ fn windows_home_fallback() {
     }
 }
 
+/// Started from Explorer, `slaq.exe` (a console program, so its CLI prints
+/// normally in a terminal) gets a console window of its own, which would sit
+/// behind the GUI for the whole session (#91). When slaq is the only process
+/// on its console, nobody is reading it: let it go. Started from a shell, the
+/// console is shared and stays.
+#[cfg(windows)]
+fn detach_own_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut pids = [0u32; 2];
+    // SAFETY: the buffer outlives the call and its length is passed with it.
+    let attached = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
+    if attached == 1 {
+        // SAFETY: no Rust code holds the console handles at this point; later
+        // writes to stdout/stderr fail quietly, which is fine for the GUI.
+        unsafe { FreeConsole() };
+    }
+}
+
 async fn async_main() -> Result<()> {
     // Running as the out-of-process mod compile worker: do the compile and exit
     // before starting the UI or parsing arguments. Keyed on an explicit hidden
@@ -1244,7 +1288,7 @@ const FATAL: &str = "slaq::fatal";
 
 /// Runs the command asked for on the command line.
 async fn run(cli: Cli) -> Result<()> {
-    match cli.command {
+    match cli.command() {
         Command::Logs => match logs::dir() {
             Some(d) => println!("{}", d.display()),
             None => anyhow::bail!("neither XDG_DATA_HOME nor HOME is set"),
@@ -1261,6 +1305,8 @@ async fn run(cli: Cli) -> Result<()> {
             thread,
             demo,
         } => {
+            #[cfg(windows)]
+            detach_own_console();
             let app = if demo {
                 app::App::demo(channel.clone())
             } else {
@@ -2328,6 +2374,23 @@ fn humanize_age(secs: i64) -> String {
 /// input — they do not pin down what the output should be.
 #[cfg(test)]
 mod robustness {
+
+    /// #90: `slaq` alone starts the app; subcommands and `--help` still work.
+    #[test]
+    fn no_arguments_starts_the_app() {
+        use clap::Parser;
+        let cmd = super::Cli::try_parse_from(["slaq"]).unwrap().command();
+        #[cfg(feature = "gui")]
+        assert!(matches!(cmd, super::Command::Gui { demo: false, .. }));
+        #[cfg(not(feature = "gui"))]
+        assert!(matches!(cmd, super::Command::Tui { workspace: None }));
+
+        let tui = super::Cli::try_parse_from(["slaq", "tui"])
+            .unwrap()
+            .command();
+        assert!(matches!(tui, super::Command::Tui { .. }));
+        assert!(super::Cli::try_parse_from(["slaq", "--help"]).is_err());
+    }
 
     #[cfg(feature = "mods")]
     #[test]

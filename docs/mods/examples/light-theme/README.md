@@ -25,7 +25,7 @@ From a release (every GitHub release since 0.11.0 carries it):
 slaq mods install https://github.com/DangerBlack/slaq/releases/download/v0.14.0/light-theme-0.1.2.zip --grant
 # optional: pin the exact archive (its .sha256 is published next to it)
 #   --sha256 32c4552d2167e469d1489a656c2933088425b7fffd4b90abc8cf53facdba715c
-slaq gui
+slaq
 ```
 
 By hand, from this folder:
@@ -35,7 +35,7 @@ d="$HOME/.config/slaq/mods/light-theme"      # or "$SLAQ_MODS_DIR/light-theme"
 mkdir -p "$d"
 cp manifest.json mod.wasm "$d/"
 slaq mods grant dev.danger.light-theme ui.theme
-slaq gui
+slaq
 ```
 
 Revert: `slaq mods revoke dev.danger.light-theme ui.theme`, or delete the folder.
