@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-15 (the latest update entry is first). The order is by *how often it forces you to reopen
+Status as of 2027-01-01 (the latest update entry is first). The order is by *how often it forces you to reopen
 Slack*, not by difficulty.
 
 Effort legend: **S** a few hours · **M** a day · **L** several days.
@@ -8,6 +8,24 @@ Effort legend: **S** a few hours · **M** a day · **L** several days.
 The phases below are kept as they were written, because they document the
 reasoning. A few claims inside them are older than this header: where they have
 been overtaken, an inline note says so.
+
+## Update — 2027-01-01 — 0.17.0
+
+- **Windows (experimental).** Each release now ships
+  `slaq-X.Y.Z-windows-x86_64.zip` next to the Linux one: `slaq.exe` with the
+  runtime DLLs it needs, built and attested by the release workflow (#84).
+  The browser login works on Windows too (Chrome, Edge, Brave or Chromium),
+  and the session goes to Windows Credential Manager (#79, #80, thanks to
+  masaykh). Not yet tried on many machines: reports are welcome.
+- **`slaq` alone starts the app (#90).** No subcommand opens the GUI (the TUI
+  in a build without it) instead of printing the help, so a double-click
+  works; `slaq gui`, `slaq tui` and `slaq --help` still do. On Windows,
+  started from Explorer, no console window stays behind the GUI (#91).
+- **egui 0.38 (#86).** The interface moves to the current egui: text is drawn
+  by a new font renderer, a little sharper; the layout is unchanged.
+- **Dependencies (#83, #85).** wasmtime 51.0.2, keyring 4, secret-service 5:
+  the RustSec advisories on zbus 4 no longer apply, with no ignores left.
+  Sessions saved by earlier versions are still read.
 
 ## Update — 2026-12-15 — 0.16.0
 
