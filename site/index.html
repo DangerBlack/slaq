@@ -817,6 +817,7 @@ const showOs = os => {
   $('#win-note').hidden = os !== 'windows';
   $('#dlbtn').hidden = os !== 'linux';
   $('#dlwin').hidden = os !== 'windows';
+  $('#herolbl').textContent = os === 'windows' ? 'Download for Windows' : 'Download for Linux';
 };
 document.querySelectorAll('#os-tabs button').forEach(b => b.addEventListener('click', () => showOs(b.dataset.os)));
 fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } })
@@ -841,7 +842,6 @@ fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accep
       $('#os-tabs').hidden = false;
       // A visitor on Windows gets Windows first.
       if (/Windows/.test(navigator.userAgent)) {
-        $('#herolbl').textContent = 'Download for Windows';
         showOs('windows');
       }
     }
