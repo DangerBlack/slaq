@@ -86,6 +86,7 @@ nav .wrap { display: flex; align-items: center; justify-content: space-between; 
   transition: transform .15s, box-shadow .2s, background .2s, border-color .2s;
 }
 .btn:hover { transform: translateY(-2px); box-shadow: 0 12px 30px -10px rgba(110,139,255,0.7); text-decoration: none; }
+[hidden] { display: none !important; }
 .btn.ghost { background: transparent; color: var(--text); border-color: var(--line-2); }
 .btn.ghost:hover { border-color: var(--muted); box-shadow: none; }
 .btn.small { padding: 8px 15px; font-size: 14px; }
@@ -242,6 +243,9 @@ h2 { font-size: clamp(32px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.
 }
 .rel { font-size: 14px; color: var(--muted); margin: 10px 0 22px; min-height: 1.6em; }
 .rel b { color: var(--text); }
+.os-tabs { display: inline-flex; gap: 4px; padding: 4px; margin: 0 0 18px; border: 1px solid var(--line-2); border-radius: 10px; }
+.os-tabs button { background: transparent; color: var(--muted); border: 0; border-radius: 7px; padding: 7px 16px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.os-tabs button[aria-selected="true"] { background: var(--line-2); color: var(--text); }
 .steps { counter-reset: s; margin: 0; padding: 0; list-style: none; }
 .steps li { min-width: 0; counter-increment: s; position: relative; padding-left: 38px; margin-bottom: 16px; color: var(--text-2); font-size: 14.5px; }
 .steps li::before {
@@ -284,13 +288,13 @@ footer a { color: var(--text-2); }
 <header class="hero" id="top">
   <div class="wrap hero-grid">
     <div>
-      <div class="eyebrow"><span class="dot"></span><span id="eyebrow-ver">Open source · Linux · written in Rust</span></div>
+      <div class="eyebrow"><span class="dot"></span><span id="eyebrow-ver">Open source · Linux · Windows · written in Rust</span></div>
       <h1>Slack with <span class="num">89%</span> less memory.</h1>
       <p class="lede">The official client is a web page inside Electron and sits at <b>around 1&nbsp;GB of RAM</b> all day. slaq is a native client: same workspace, same channels, <b>huddles and screen sharing included</b>, in 113&nbsp;MiB.</p>
       <div class="cta">
         <a class="btn" href="#download">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
-          Download for Linux
+          <span id="herolbl">Download for Linux</span>
         </a>
         <a class="btn ghost" href="#demo">See it</a>
       </div>
@@ -420,17 +424,26 @@ footer a { color: var(--text-2); }
       <div>
         <div class="kicker">Download</div>
         <h2>Get slaq.</h2>
-        <div class="rel" id="rel">Linux x86_64 · the newest release from GitHub</div>
+        <div class="rel" id="rel">Linux and Windows x86_64 · the newest release from GitHub</div>
         <div class="cta">
           <a class="btn" id="dlbtn" href="https://github.com/DangerBlack/slaq/releases/latest">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
             <span id="dllbl">Download for Linux</span>
           </a>
+          <a class="btn" id="dlwin" href="https://github.com/DangerBlack/slaq/releases/latest" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+            <span id="winlbl">Download for Windows</span>
+          </a>
           <a class="btn ghost" href="https://github.com/DangerBlack/slaq">Source on GitHub</a>
         </div>
         <p style="color:var(--muted);font-size:13.5px;margin:22px 0 0">Releases are built by a public GitHub workflow that attaches a build provenance attestation. The Light theme mod ships in the same release.</p>
       </div>
-      <ol class="steps">
+      <div>
+        <div class="os-tabs" id="os-tabs" role="tablist" hidden>
+          <button role="tab" data-os="linux" aria-selected="true">Linux</button>
+          <button role="tab" data-os="windows" aria-selected="false">Windows</button>
+        </div>
+      <ol class="steps" id="steps-linux">
         <li>Install the system libraries (Debian, Ubuntu, Mint):
           <div class="copy"><code>sudo apt install -y libxcb1 libgl1 libegl1 libgbm1 libssl3t64 libasound2t64</code><button>copy</button></div>
         </li>
@@ -443,6 +456,14 @@ footer a { color: var(--text-2); }
         </li>
         <li>Other distributions, building from source: <a href="https://github.com/DangerBlack/slaq/blob/main/docs/install.md">docs/install.md</a>.</li>
       </ol>
+      <ol class="steps" id="steps-windows" hidden>
+        <li>Download the Windows zip (button on the left) and unzip it anywhere, for example in <code>%LOCALAPPDATA%\Programs\slaq</code>. Keep the <code>.dll</code> files next to <code>slaq.exe</code>: it needs them.</li>
+        <li>Double-click <code>slaq.exe</code>. It is not code-signed yet, so the first time Windows SmartScreen says "Windows protected your PC": choose <b>More info</b>, then <b>Run anyway</b>.</li>
+        <li>Sign in with the button in the window: it opens Chrome, Edge, Brave or Chromium (one of them must be installed) for Slack's own sign-in.</li>
+        <li>To update, replace the folder with the new release: your session and settings live outside it. Building from source: <a href="https://github.com/DangerBlack/slaq/blob/main/docs/windows.md">docs/windows.md</a>.</li>
+      </ol>
+        <p class="os-note" id="win-note" hidden style="color:var(--muted);font-size:13.5px;margin:4px 0 0">The Windows build is new and experimental: it has not been tried on many machines yet. Reports are welcome on <a href="https://github.com/DangerBlack/slaq/issues">GitHub</a>.</p>
+      </div>
     </div>
   </div>
 </section>
@@ -788,17 +809,41 @@ document.querySelectorAll('.copy button').forEach(b => b.addEventListener('click
   catch { b.textContent = 'select it'; }
   setTimeout(() => { b.textContent = 'copy'; b.classList.remove('ok'); }, 1600);
 }));
+// Linux or Windows: only the chosen platform's steps and main button.
+const showOs = os => {
+  document.querySelectorAll('#os-tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.os === os)));
+  $('#steps-linux').hidden = os !== 'linux';
+  $('#steps-windows').hidden = os !== 'windows';
+  $('#win-note').hidden = os !== 'windows';
+  $('#dlbtn').hidden = os !== 'linux';
+  $('#dlwin').hidden = os !== 'windows';
+  $('#herolbl').textContent = os === 'windows' ? 'Download for Windows' : 'Download for Linux';
+};
+document.querySelectorAll('#os-tabs button').forEach(b => b.addEventListener('click', () => showOs(b.dataset.os)));
 fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } })
   .then(r => r.ok ? r.json() : Promise.reject(r.status))
   .then(rel => {
+    const ours = a => a && a.browser_download_url.startsWith(`https://github.com/${REPO}/`);
     const zip = (rel.assets || []).find(a => /linux-x86_64\.zip$/.test(a.name));
+    const win = (rel.assets || []).find(a => /windows-x86_64\.zip$/.test(a.name));
+    const mb = a => `${(a.size / 1048576).toFixed(1)} MB`;
     const date = new Date(rel.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
     const ver = esc(rel.tag_name);
-    $('#rel').innerHTML = `<b>${ver}</b> · released ${esc(date)}${zip ? ` · ${(zip.size / 1048576).toFixed(1)} MB zip` : ''} · Linux x86_64`;
-    $('#eyebrow-ver').textContent = `${rel.tag_name} · open source · Linux · written in Rust`;
-    if (zip && zip.browser_download_url.startsWith(`https://github.com/${REPO}/`)) {
+    const sizes = [zip && `Linux ${mb(zip)}`, ours(win) && `Windows ${mb(win)}`].filter(Boolean).join(' · ');
+    $('#rel').innerHTML = `<b>${ver}</b> · released ${esc(date)}${sizes ? ` · ${sizes}` : ''} · x86_64`;
+    $('#eyebrow-ver').textContent = `${rel.tag_name} · open source · Linux${ours(win) ? ' · Windows' : ''} · written in Rust`;
+    if (ours(zip)) {
       $('#dlbtn').href = zip.browser_download_url;
-      $('#dllbl').textContent = `Download ${rel.tag_name}`;
+      $('#dllbl').textContent = `Download ${rel.tag_name} for Linux`;
+    }
+    if (ours(win)) {
+      $('#dlwin').href = win.browser_download_url;
+      $('#winlbl').textContent = `Download ${rel.tag_name} for Windows`;
+      $('#os-tabs').hidden = false;
+      // A visitor on Windows gets Windows first.
+      if (/Windows/.test(navigator.userAgent)) {
+        showOs('windows');
+      }
     }
   })
   .catch(() => {});
