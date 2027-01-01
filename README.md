@@ -91,7 +91,7 @@ script is [`site/install.sh`](site/install.sh). **Downloaded the zip
 yourself?** Unzip it and run `./install.sh`: `INSTALL.md` in the same folder
 has the details (system libraries, where the files go, uninstalling).
 
-**Windows** (x86_64, community-tested): download
+**Windows** (x86_64, experimental): download
 `slaq-X.Y.Z-windows-x86_64.zip` from the
 [latest release](https://github.com/DangerBlack/slaq/releases/latest), unzip
 it and double-click `slaq.exe`. Its `INSTALL.md` covers the rest; building from
